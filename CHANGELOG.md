@@ -22,6 +22,12 @@ the commit message says why.
   effects and rumble; TEKKEN 8 works as an XInput pad (Xbox prompts; with Steam Input on it keeps PlayStation ones).
 - **"Disable hidraw" for non-Steam games** too (settings → Controllers), applied to the game's own bottle at launch.
   God of War now gets PlayStation prompts and rumble over Bluetooth with it off.
+- **TEKKEN 8: PlayStation prompts**, with Steam Input off as well as on, and after Steam's overlay too, with
+  *DualSense as an XInput controller* on. With Steam Input off the DualSense's own lights (blue, player 1) replace
+  Steam's colour.
+- **DualSense options for non-Steam games with a Steam app id**, and *DualSense as a DualShock 4* for games whose Sony
+  library predates the DualSense: Batman: Arkham Knight (GOG) now reads the DualSense, with PlayStation prompts and
+  rumble.
 
 ### Fixed
 - Before a launch, the registry update for Steam Input's controllers no longer opens the controllers for a few

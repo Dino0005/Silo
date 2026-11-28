@@ -177,6 +177,9 @@ struct ManualGameSettingsSheet: View {
                     DepthFixSection(flags: $game.envFlags)
                 }
                 ManualControllersSection(flags: $game.envFlags)
+                if game.steamAppID != nil {
+                    DualSenseSection(flags: $game.envFlags)
+                }
                 LaunchOptionsSection(text: $game.launchOptionsString)
                 ShaderCacheSection(gameID: game.id.uuidString, executables: [game.executablePath.lastPathComponent])
             }

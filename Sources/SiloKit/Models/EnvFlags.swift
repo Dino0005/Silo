@@ -118,6 +118,9 @@ public struct EnvFlags: Codable, Sendable, Hashable {
     public var dualSenseRumbleOnActuators: Bool
     /// the pad also offered to XInput, for a game that reads only XInput (TEKKEN 8 with Steam Input off).
     public var dualSenseAsXInput: Bool
+    /// The DualSense shown to the game as a USB DualShock 4 (Silo Wine patch 0031's `pad_as=dualshock4`): for games
+    /// whose Sony library predates the DualSense, such as Batman: Arkham Knight's `libScePad`.
+    public var dualSenseAsDualShock4: Bool
     /// Free-form extra environment variables — a config.json-only escape hatch (no UI). Merged last in
     /// `environment()`, so it overrides the flags above — EXCEPT the sync keys (`WINEMSYNC`/`WINEESYNC`),
     /// which `LaunchOrchestrator.makePlan` force-overrides afterward for shared-bottle co-residency.
@@ -139,6 +142,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         dualSenseBluetoothAsWired: Bool = true,
         dualSenseRumbleOnActuators: Bool = false,
         dualSenseAsXInput: Bool = false,
+        dualSenseAsDualShock4: Bool = false,
         extra: [String: String] = [:]
     ) {
         self.syncMode = syncMode
@@ -156,6 +160,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         self.dualSenseBluetoothAsWired = dualSenseBluetoothAsWired
         self.dualSenseRumbleOnActuators = dualSenseRumbleOnActuators
         self.dualSenseAsXInput = dualSenseAsXInput
+        self.dualSenseAsDualShock4 = dualSenseAsDualShock4
         self.extra = extra
     }
 
@@ -208,7 +213,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
     private enum CodingKeys: String, CodingKey {
         case syncMode, advertiseAVX, metalHUD, metalFX, dxr, metalBackend, mediaFoundationNative, depthFix
         case disableHidraw, spiderMan2Fix, unchartedFix, pipelineCache, extra
-        case dualSenseBluetoothAsWired, dualSenseRumbleOnActuators, dualSenseAsXInput
+        case dualSenseBluetoothAsWired, dualSenseRumbleOnActuators, dualSenseAsXInput, dualSenseAsDualShock4
         case esync, msync   // legacy fields from configs written before the SyncMode enum
     }
 
@@ -241,6 +246,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         dualSenseBluetoothAsWired = try c.decodeIfPresent(Bool.self, forKey: .dualSenseBluetoothAsWired) ?? true
         dualSenseRumbleOnActuators = try c.decodeIfPresent(Bool.self, forKey: .dualSenseRumbleOnActuators) ?? false
         dualSenseAsXInput = try c.decodeIfPresent(Bool.self, forKey: .dualSenseAsXInput) ?? false
+        dualSenseAsDualShock4 = try c.decodeIfPresent(Bool.self, forKey: .dualSenseAsDualShock4) ?? false
         extra = try c.decodeIfPresent([String: String].self, forKey: .extra) ?? [:]
     }
 
@@ -261,6 +267,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         try c.encode(dualSenseBluetoothAsWired, forKey: .dualSenseBluetoothAsWired)
         try c.encode(dualSenseRumbleOnActuators, forKey: .dualSenseRumbleOnActuators)
         try c.encode(dualSenseAsXInput, forKey: .dualSenseAsXInput)
+        try c.encode(dualSenseAsDualShock4, forKey: .dualSenseAsDualShock4)
         try c.encode(extra, forKey: .extra)
     }
 }

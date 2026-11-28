@@ -106,6 +106,15 @@ struct ControllersSection: View {
             Text("For games started from macOS Steam. While Steam Input handles a controller, Silo hides it from the game so the two don't drive it together, and the game gets Steam's virtual controller instead, as an Xbox controller (games that ask Steam for the controller type still show PlayStation glyphs). \"Disable hidraw\" reads every controller through SDL (Xbox glyphs), for a pad that misbehaves — use it with Steam Input off.")
                 .font(.caption).foregroundStyle(.secondary)
         }
+        DualSenseSection(flags: $flags)
+    }
+}
+
+/// The DualSense options of Silo's Wine (`DualSenseOptions`), for a Steam game or a manual one with a Steam app id.
+struct DualSenseSection: View {
+    @Binding var flags: EnvFlags
+
+    var body: some View {
         Section {
             Toggle(isOn: $flags.dualSenseBluetoothAsWired) {
                 Text("Bluetooth DualSense as wired")
@@ -115,6 +124,10 @@ struct ControllersSection: View {
                 Text("Rumble on the HD actuators")
                 Text("Over Bluetooth, the game's rumble played on the DualSense's HD actuators instead of its motors' emulation: stronger. A game's own haptics come first.")
             }
+            Toggle(isOn: $flags.dualSenseAsDualShock4) {
+                Text("DualSense as a DualShock 4")
+                Text("For games whose Sony library knows only the PS4's pad, such as Batman: Arkham Knight: the DualSense is shown to them as a DualShock 4, with PlayStation prompts and rumble.")
+            }
             Toggle(isOn: $flags.dualSenseAsXInput) {
                 Text("DualSense as an XInput controller")
                 Text("For games that read only Xbox controllers, such as TEKKEN 8: the DualSense is offered to them as one, and reported to Steam Input as a DualSense, so games that ask Steam show PlayStation prompts. The game isn't told when Steam's overlay opens (TEKKEN 8 dropped those prompts on it), so it may not pause then.")
@@ -122,7 +135,7 @@ struct ControllersSection: View {
         } header: {
             Text("DualSense")
         } footer: {
-            Text("With Steam Input off for the game, from Steam for macOS or Silo's Steam: then Wine reads the DualSense itself. With Steam Input on, the game gets Steam's controller and these don't apply. From MacGameFix, by Mathias Kowoll.")
+            Text("For a Steam game with Steam Input off (from Steam for macOS or Silo's Steam), or a non-Steam game with a Steam app id and \"Disable hidraw\" off: then Wine reads the DualSense itself. With Steam Input on, the game gets Steam's controller and these don't apply. From MacGameFix, by Mathias Kowoll.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

@@ -6,8 +6,13 @@ import Foundation
 /// the game's file from its settings before each launch, so what the game runs with is what its settings say.
 ///
 /// They matter only for a pad Wine reads itself, that is with Steam Input off for the game; with it on, the game gets
-/// Steam's virtual pad. A manual game has no Steam app id, so only `pad.conf` applies to it.
+/// Steam's virtual pad. A manual game gets its own file only with a Steam app id set (Silo hands that id to the
+/// bottle's Wine as `STEAM_COMPAT_APP_ID`); otherwise only `pad.conf` applies to it.
 public enum DualSenseOptions {
+    /// One of the names Silo's Wine reads a game's Steam app id from (`pad_game` in patch 0022's winebus), the one
+    /// Silo sets for a manual game with a Steam app id: Steam's own name for it, which a non-Steam game ignores.
+    public static let gameIDKey = "STEAM_COMPAT_APP_ID"
+
     /// The folder the modules read (Silo patch 0035): `DualSense` in Silo's support folder, which is
     /// `~/Library/Application Support/Silo` — the path the patch has fixed.
     public static func folder(supportDir: URL) -> URL {
@@ -19,7 +24,8 @@ public enum DualSenseOptions {
     static func lines(for flags: EnvFlags) -> [String] {
         ["bluetooth=" + (flags.dualSenseBluetoothAsWired ? "wired" : "off"),
          "rumble=" + (flags.dualSenseRumbleOnActuators ? "haptics" : "motors"),
-         "xinput=" + (flags.dualSenseAsXInput ? "pad" : "off")]
+         "xinput=" + (flags.dualSenseAsXInput ? "pad" : "off"),
+         "pad_as=" + (flags.dualSenseAsDualShock4 ? "dualshock4" : "dualsense")]
     }
 
     /// The defaults for a game with no file of its own (a manual game): a Bluetooth pad shown as wired.

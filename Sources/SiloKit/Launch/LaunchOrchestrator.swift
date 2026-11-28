@@ -390,7 +390,8 @@ public struct LaunchOrchestrator: Sendable {
 
     private func prepareAltLoader(
         target: AltLoaderSession.Target?, gameExe: URL, prefix: URL, wine: URL, syncMode: SyncMode = .msync,
-        hostEnvironment: [String: String] = [:], launcherChildren: [URL] = []
+        hostEnvironment: [String: String] = [:], serverEnvironment: [String: String] = [:],
+        launcherChildren: [URL] = []
     ) async -> URL? {
         guard let target else { return nil }
         // The process that will own the window. For an Unreal launcher that is NOT the exe being launched
@@ -405,7 +406,8 @@ public struct LaunchOrchestrator: Sendable {
         return await altLoader.prepare(
             gameName: target.gameName, gameID: target.gameID, gameExe: windowOwner, iconICO: icon,
             playLink: target.playLink, prefix: prefix, wine: wine, hostAppsDir: target.hostAppsDir,
-            syncMode: syncMode, hostEnvironment: hostEnvironment, alsoWhitelisted: Array(owners.dropFirst()))
+            syncMode: syncMode, hostEnvironment: hostEnvironment, serverEnvironment: serverEnvironment,
+            alsoWhitelisted: Array(owners.dropFirst()))
     }
 
     /// The game's identity for a launch from macOS Steam (`GameAppLoader`): a game app in `gameAppsDir` — the game's
@@ -489,12 +491,20 @@ public struct LaunchOrchestrator: Sendable {
     ///   the prior rootless behavior; callers pass `ScreenGeometry.nativeResolution()` to get the fix.
     @discardableResult
     public func launchManualGame(
-        _ game: ManualGame, backend: BackendConfig,
+        _ manualGame: ManualGame, backend: BackendConfig,
         graphics: GraphicsBackend, wine: URL? = nil, prefix: URL, logURL: URL, desktopGeometry: String? = nil,
         altLoaderSocket: URL? = nil,
         altLoaderTarget: AltLoaderSession.Target? = nil
     ) async throws -> Int32 {
         guard let launchWine = wine ?? backend.wineBinaryPath else { throw LaunchError.wineNotConfigured }
+        // The game's Steam app id, when set, names its DualSense settings (`DualSenseOptions`) for the bottle's
+        // Wine: `winebus.sys` reads it from the environment of the services the first import below starts.
+        var game = manualGame
+        let padEnvironment = game.steamAppID.map { [DualSenseOptions.gameIDKey: String($0)] } ?? [:]
+        for (key, value) in padEnvironment { game.envFlags.extra[key] = value }
+        let dualSense = game.steamAppID.flatMap { id in
+            dualSenseFolder.map { DualSenseOptions.write(game.envFlags, appID: id, folder: $0) }
+        }
         guard FileManager.default.fileExists(atPath: game.executablePath.path) else {
             throw LaunchError.executableNotFound(game.executablePath)
         }
@@ -512,7 +522,8 @@ public struct LaunchOrchestrator: Sendable {
             // and the host's registry import runs just before it on the same wineserver.
             socket = await prepareAltLoader(
                 target: altLoaderTarget, gameExe: game.executablePath, prefix: prefix, wine: launchWine,
-                syncMode: game.envFlags.syncMode, hostEnvironment: Self.hostEnvironment(for: game.envFlags))
+                syncMode: game.envFlags.syncMode, hostEnvironment: Self.hostEnvironment(for: game.envFlags),
+                serverEnvironment: padEnvironment)
         }
         let plan = try Self.makePlan(
             config: game.gameConfig, backend: backend, graphics: graphics, wine: launchWine,
@@ -520,7 +531,7 @@ public struct LaunchOrchestrator: Sendable {
             sharedBottle: false, desktopGeometry: desktopGeometry, altLoaderSocket: socket,
             dxmtDLSS: graphics == .dxmt && game.envFlags.metalFX
                 && Self.dxmtDLSS(backend: backend, gameExe: game.executablePath))
-        return try await spawn(plan, notes: [controllers].compactMap { $0 })
+        return try await spawn(plan, notes: [controllers, dualSense].compactMap { $0 })
     }
 
     /// Run an installer (`.exe` or `.msi`) in the bottle prefix and **WAIT for it to finish**. Unlike a game

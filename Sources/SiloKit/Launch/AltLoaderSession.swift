@@ -124,6 +124,7 @@ public struct AltLoaderSession: Sendable {
         hostAppsDir: URL,
         syncMode: SyncMode = .msync,
         hostEnvironment: [String: String] = [:],
+        serverEnvironment: [String: String] = [:],
         alsoWhitelisted: [URL] = [],
         fileManager: FileManager = .default
     ) async -> URL? {
@@ -134,6 +135,7 @@ public struct AltLoaderSession: Sendable {
             bundle: GameHostBundle(name: gameName, id: gameID, playLink: playLink),
             whitelist: ([gameExe] + alsoWhitelisted).map { AltLoaderWhitelist.exeName(for: $0.lastPathComponent) },
             iconICO: iconICO, socketID: gameID, syncMode: syncMode, hostEnvironment: hostEnvironment,
+            serverEnvironment: serverEnvironment,
             prefix: prefix, wine: wine, hostAppsDir: hostAppsDir, fileManager: fileManager)
     }
 
@@ -188,6 +190,7 @@ public struct AltLoaderSession: Sendable {
         activate: Bool = true,
         syncMode: SyncMode = .msync,
         hostEnvironment: [String: String] = [:],
+        serverEnvironment: [String: String] = [:],
         prefix: URL,
         wine: URL,
         hostAppsDir: URL,
@@ -204,7 +207,7 @@ public struct AltLoaderSession: Sendable {
 
         guard await applyRegistry(AltLoaderWhitelist.enableReg(exeNames: exeNames),
                                   named: "silo-altloader.reg", prefix: prefix, wine: wine,
-                                  syncMode: syncMode, fileManager: fileManager)
+                                  syncMode: syncMode, extraEnvironment: serverEnvironment, fileManager: fileManager)
         else { return nil }
 
         let socket = Self.socketPath(forGameID: socketID, temporaryDirectory: temporaryDirectory)
@@ -282,15 +285,19 @@ public struct AltLoaderSession: Sendable {
 
     /// Import a `.reg` through `wine regedit /S`, the same way `SteamBottle.applyWineDefaults` does —
     /// one import instead of per-value `reg add` calls, which hung repeatedly when driven by hand.
+    /// `extraEnvironment`: for the bottle's services this import starts, which the game then joins — `winebus.sys`
+    /// reads the game's DualSense settings from their environment (`serverEnvironment` in `prepare`).
     private func applyRegistry(_ text: String, named name: String, prefix: URL, wine: URL,
-                               syncMode: SyncMode, fileManager: FileManager) async -> Bool {
+                               syncMode: SyncMode, extraEnvironment: [String: String] = [:],
+                               fileManager: FileManager) async -> Bool {
         let driveC = prefix.appendingPathComponent("drive_c")
         try? fileManager.createDirectory(at: driveC, withIntermediateDirectories: true)
         let file = driveC.appendingPathComponent(name)
         guard (try? text.write(to: file, atomically: true, encoding: .utf8)) != nil else { return false }
         let result = try? await runner.run(
             executable: wine, arguments: ["regedit", "/S", "C:\\\(name)"],
-            environment: Silo.syncWineEnvironment(prefix: prefix, wine: wine, syncMode: syncMode),
+            environment: Silo.syncWineEnvironment(prefix: prefix, wine: wine, syncMode: syncMode)
+                .merging(extraEnvironment) { _, extra in extra },
             currentDirectory: prefix)
         try? fileManager.removeItem(at: file)
         return result?.succeeded == true
