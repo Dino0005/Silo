@@ -540,3 +540,6 @@
 "Wine reads every controller through SDL instead of reading PlayStation and Switch pads directly: Xbox button prompts, but a steadier pad for games such as God of War and Batman: Arkham Knight. Takes effect next launch." = "Wine legge ogni controller tramite SDL invece di leggere direttamente i pad PlayStation e Switch: simboli dei tasti Xbox, ma un pad più stabile per giochi come God of War e Batman: Arkham Knight. Ha effetto dal prossimo avvio.";
 "DualSense as a DualShock 4" = "DualSense come DualShock 4";
 "For games whose Sony library knows only the PS4's pad, such as Batman: Arkham Knight: the DualSense is shown to them as a DualShock 4, with PlayStation prompts and rumble." = "Per i giochi la cui libreria Sony conosce solo il pad della PS4, come Batman: Arkham Knight: il DualSense viene mostrato come un DualShock 4, con i tasti PlayStation e la vibrazione.";
+"Light bar colour" = "Colore della barra luminosa";
+"The DualSense's light bar while the game has it: blue unless you choose a colour here. A colour the game sets itself still wins." = "La barra luminosa del DualSense mentre il gioco ha il pad: blu, se qui non scegli un colore. Un colore impostato dal gioco vince comunque.";
+"Colour" = "Colore";

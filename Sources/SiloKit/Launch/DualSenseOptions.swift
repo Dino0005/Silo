@@ -25,7 +25,15 @@ public enum DualSenseOptions {
         ["bluetooth=" + (flags.dualSenseBluetoothAsWired ? "wired" : "off"),
          "rumble=" + (flags.dualSenseRumbleOnActuators ? "haptics" : "motors"),
          "xinput=" + (flags.dualSenseAsXInput ? "pad" : "off"),
-         "pad_as=" + (flags.dualSenseAsDualShock4 ? "dualshock4" : "dualsense")]
+         "pad_as=" + (flags.dualSenseAsDualShock4 ? "dualshock4" : "dualsense"),
+         "lightbar=" + (lightbarHex(flags.dualSenseLightbar) ?? "default")]
+    }
+
+    /// Pure: `RRGGBB` (lowercased) when `value` is six hex digits, a leading `#` allowed; nil otherwise (the default).
+    public static func lightbarHex(_ value: String) -> String? {
+        let hex = value.hasPrefix("#") ? String(value.dropFirst()) : value
+        guard hex.count == 6, hex.allSatisfy(\.isHexDigit) else { return nil }
+        return hex.lowercased()
     }
 
     /// The defaults for a game with no file of its own (a manual game): a Bluetooth pad shown as wired.

@@ -114,6 +114,25 @@ struct ControllersSection: View {
 struct DualSenseSection: View {
     @Binding var flags: EnvFlags
 
+    /// On when a colour is chosen (`EnvFlags.dualSenseLightbar`); turning it on starts from the DualSense blue.
+    private var lightbarChosen: Binding<Bool> {
+        Binding(get: { DualSenseOptions.lightbarHex(flags.dualSenseLightbar) != nil },
+                set: { flags.dualSenseLightbar = $0 ? "000080" : "" })
+    }
+
+    /// The chosen colour, as `RRGGBB` in sRGB.
+    private var lightbarColor: Binding<Color> {
+        Binding(get: {
+            let value = Int(DualSenseOptions.lightbarHex(flags.dualSenseLightbar) ?? "000080", radix: 16) ?? 0x80
+            return Color(.sRGB, red: Double((value >> 16) & 0xff) / 255, green: Double((value >> 8) & 0xff) / 255,
+                         blue: Double(value & 0xff) / 255)
+        }, set: { color in
+            guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return }
+            let parts = [rgb.redComponent, rgb.greenComponent, rgb.blueComponent].map { Int(($0 * 255).rounded()) }
+            flags.dualSenseLightbar = parts.map { String(format: "%02x", min(max($0, 0), 255)) }.joined()
+        })
+    }
+
     var body: some View {
         Section {
             Toggle(isOn: $flags.dualSenseBluetoothAsWired) {
@@ -127,6 +146,13 @@ struct DualSenseSection: View {
             Toggle(isOn: $flags.dualSenseAsDualShock4) {
                 Text("DualSense as a DualShock 4")
                 Text("For games whose Sony library knows only the PS4's pad, such as Batman: Arkham Knight: the DualSense is shown to them as a DualShock 4, with PlayStation prompts and rumble.")
+            }
+            Toggle(isOn: lightbarChosen) {
+                Text("Light bar colour")
+                Text("The DualSense's light bar while the game has it: blue unless you choose a colour here. A colour the game sets itself still wins.")
+            }
+            if lightbarChosen.wrappedValue {
+                ColorPicker("Colour", selection: lightbarColor, supportsOpacity: false)
             }
             Toggle(isOn: $flags.dualSenseAsXInput) {
                 Text("DualSense as an XInput controller")

@@ -1,0 +1,67 @@
+Silo patch 0037 — the DualSense's light bar: Silo's chosen colour, and a game's black is no colour
+
+Why: patch 0036 keeps the lights a game sets, and FATAL FURY, God of War and UNCHARTED set the light bar black
+(measured 2026-11-28 with diagnostics: 0x02 reports with the light bar flag and 00 00 00), so the bar stayed dark
+where it had a colour before. So a black light bar from the game no longer replaces the lights (a real colour, as
+Batman: Arkham Knight's red, still does), and the default is the colour Silo's settings chose for the game,
+"lightbar=RRGGBB" in its pad.d file, or the DualSense blue without one. And the black the game writes goes out
+to the pad as that colour: UNCHARTED writes it with every menu move, and the bar went dark, flashing back only on
+0036's 2 s rewrite (measured 2026-11-30). Verified: FATAL FURY, God of War, TEKKEN 8, Marvel's Spider-Man 2 blue;
+UNCHARTED blue and steady; Batman: Arkham Knight red and The Last of Us Part II white (theirs).
+
+--- a/dlls/winebus.sys/bus_iohid.c
++++ b/dlls/winebus.sys/bus_iohid.c
+@@ -1444,11 +1444,19 @@
+     report[39] = 0x02;  /* valid flag 2: light bar setup */
+     report[42] = 0x02;  /* light out: the firmware lets go of the light bar */
+     pad_write_output(impl, report);
++    const char *chosen = pad_value("lightbar");
++    unsigned int rgb = 0x000080;
++
++    /* Silo patch 0037: the colour Silo's settings chose for this game,
++     * "lightbar=RRGGBB", instead of the blue. */
++    if (strlen(chosen) == 6 && strspn(chosen, "0123456789abcdefABCDEF") == 6) sscanf(chosen, "%x", &rgb);
+     impl->lights[0] = 0x04;  /* player 1: the middle LED */
+-    impl->lights[1] = impl->lights[2] = 0x00;
+-    impl->lights[3] = 0x80;
++    impl->lights[1] = rgb >> 16;
++    impl->lights[2] = rgb >> 8;
++    impl->lights[3] = rgb;
+     pad_lights_write(impl);
+-    pad_log("the %s's lights: blue, player 1, kept while the game has the pad\n", impl->model);
++    pad_log("the %s's lights: %s %06x, player 1, kept while the game has the pad\n", impl->model,
++            rgb == 0x000080 ? "blue" : "the chosen colour", rgb);
+ }
+ 
+ static void pad_lights_follow(struct iohid_device *impl)
+@@ -1908,7 +1916,7 @@
+     IOReturn result;
+     struct iohid_device *impl = impl_from_unix_device(iface);
+ 
+-    BYTE *report = packet->reportBuffer, copy[64], motors[64], translated[64];
++    BYTE *report = packet->reportBuffer, copy[64], motors[64], translated[64], lit[64];
+     UINT length = packet->reportBufferLen;
+     BOOL output, from_game;
+ 
+@@ -1992,8 +2000,20 @@
+     /* Silo: the lights the game sets are the ones kept (see pad_lights). */
+     if (output && from_game)
+     {
+-        if (report[2] & 0x04) memcpy(impl->lights + 1, report + 45, 3);
++        /* Silo patch 0037: a black light bar is no colour. FATAL FURY, God of
++         * War and UNCHARTED write it (measured 2026-11-28): the bar stayed dark,
++         * where the default or the chosen colour belongs. */
++        if ((report[2] & 0x04) && (report[45] || report[46] || report[47])) memcpy(impl->lights + 1, report + 45, 3);
+         if (report[2] & 0x10) impl->lights[0] = report[44];
++        /* And the black the game writes goes out as that colour: UNCHARTED writes
++         * it with every menu move, and the bar went dark, flashing back only on
++         * the 2 s rewrite (measured 2026-11-30). */
++        if ((report[2] & 0x04) && !report[45] && !report[46] && !report[47] && length <= sizeof(lit))
++        {
++            memcpy(lit, report, length);
++            memcpy(lit + 45, impl->lights + 1, 3);
++            report = lit;
++        }
+     }
+ 
+     /* How the game drives the pad, said once each, for MacGameFix's list of what

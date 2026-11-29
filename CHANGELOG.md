@@ -28,6 +28,9 @@ the commit message says why.
 - **DualSense options for non-Steam games with a Steam app id**, and *DualSense as a DualShock 4* for games whose Sony
   library predates the DualSense: Batman: Arkham Knight (GOG) now reads the DualSense, with PlayStation prompts and
   rumble.
+- **The DualSense's light bar** while a game has it (Steam Input off, or a non-Steam game): the game's own colour, or
+  blue when it sets none (a game's black counts as none, so the bar no longer goes dark), or a colour chosen per game
+  in its settings (DualSense → Light bar colour).
 
 ### Fixed
 - Before a launch, the registry update for Steam Input's controllers no longer opens the controllers for a few

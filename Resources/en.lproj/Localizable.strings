@@ -538,3 +538,6 @@
 "Wine reads every controller through SDL instead of reading PlayStation and Switch pads directly: Xbox button prompts, but a steadier pad for games such as God of War and Batman: Arkham Knight. Takes effect next launch." = "Wine reads every controller through SDL instead of reading PlayStation and Switch pads directly: Xbox button prompts, but a steadier pad for games such as God of War and Batman: Arkham Knight. Takes effect next launch.";
 "DualSense as a DualShock 4" = "DualSense as a DualShock 4";
 "For games whose Sony library knows only the PS4's pad, such as Batman: Arkham Knight: the DualSense is shown to them as a DualShock 4, with PlayStation prompts and rumble." = "For games whose Sony library knows only the PS4's pad, such as Batman: Arkham Knight: the DualSense is shown to them as a DualShock 4, with PlayStation prompts and rumble.";
+"Light bar colour" = "Light bar colour";
+"The DualSense's light bar while the game has it: blue unless you choose a colour here. A colour the game sets itself still wins." = "The DualSense's light bar while the game has it: blue unless you choose a colour here. A colour the game sets itself still wins.";
+"Colour" = "Colour";
