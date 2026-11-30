@@ -4,9 +4,12 @@ Silo's own `d3d11.dll`, placed in front of D3DMetal's or DXMT's `d3d11`. God of 
 G-buffer with an EQUAL test against the depth prepass; on Metal a few pixels round differently between the two
 passes and fail it — white specks. Every depth-stencil state with `DepthFunc = EQUAL` and depth writes off is
 created as asked plus a `GREATER_EQUAL` twin, and `OMSetDepthStencilState` binds the twin only for the stencil
-references in `SILO_DEPTH_FIX_REFS` (default `0x01,0x03`: small objects and characters). Reference `0x05` — grass
-and leaves, alpha-tested cards that the twin draws solid — keeps EQUAL. The references were measured by MacGameFix
-(`legacy/wiki/God-of-War.md`, 2026-11-16); the code is ours. Everything else is passed through.
+references in `SILO_DEPTH_FIX_REFS` (default `0x01,0x03`: small objects and characters). Reference `0x05` holds both
+the grass and leaves — alpha-tested cards that the twin draws solid — and the rocks, which kept their specks with
+EQUAL. It gets the twin only while the bound rasterizer state culls faces (`SILO_DEPTH_FIX_CULLED_REFS`, default
+`0x05`): foliage cards are drawn two-sided (`CullMode NONE`), rocks are not, so `RSSetState` is hooked too and either
+call re-decides. The references were measured by MacGameFix (`legacy/wiki/God-of-War.md`, 2026-11-16); the
+culling split is Silo's; the code is ours. Everything else is passed through.
 
 **How Silo uses it** (per game, `EnvFlags.depthFix`, the "Depth fix" toggle in the game's settings):
 - `GraphicsLinker.overlayGPTK` and `overlayDXMT` keep `d3dm_d3d11.dll` — a copy of the runtime's own `d3d11.dll`
@@ -22,7 +25,7 @@ and leaves, alpha-tested cards that the twin draws solid — keeps EQUAL. The re
   DXMT patch 0003 changes the test for every draw (grass solid) and DXMT's profile turns it on for `GoW.exe`.
 
 Environment the proxy reads: `SILO_REAL_D3D11`, `SILO_DEPTH_EQUAL_FIX=0` (disable, for A/B),
-`SILO_DEPTH_FIX_REFS` (`all`, `none` or a list), `SILO_DEPTH_FIX_LOG=<DOS path>` (log file; off when unset — it
+`SILO_DEPTH_FIX_REFS` (`all`, `none` or a list), `SILO_DEPTH_FIX_CULLED_REFS` (`none` or a list), `SILO_DEPTH_FIX_LOG=<DOS path>` (log file; off when unset — it
 also counts the binds every 200,000).
 
 **Build:** `Scripts/build-depth-proxy.sh` → the committed resource `Sources/SiloKit/Resources/silo-depth-fix-d3d11.dll`
@@ -34,5 +37,7 @@ correct lighting, no specks, FSR Quality and DLSS Quality; 88 `EQUAL / write 0 /
 The `system32` placement and `d3d11=b` co-residency were measured 2026-10-13 with a test program.
 **Stencil filter verified 2026-11-30** on God of War (GOG) on DXMT: no specks on Kratos, grass, leaves and branches
 drawn right; the proxy loaded DXMT's own d3d11 and made one twin per device.
+**Culling split verified 2026-11-30** on God of War (GOG) on D3DMetal: rocks clean (they kept specks with 0x05 left
+EQUAL), leaves and plants drawn right; of the 0x05 binds about 60% had faces culled, 40% were two-sided.
 
 Our own code, loading the user's own D3DMetal at run time — not an Apple or CodeWeavers binary.

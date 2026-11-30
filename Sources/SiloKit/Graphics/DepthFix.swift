@@ -3,8 +3,9 @@ import Foundation
 /// The depth fix (Correzione profondità, `EnvFlags.depthFix`) is God of War's (2018): the game redraws its G-buffer
 /// with an EQUAL depth test against its depth prepass, and on Metal a few pixels round differently between the two
 /// passes and fail it — white specks on characters. On both backends Silo's d3d11 proxy (`Proxy/d3d11-depth-fix`) runs
-/// that test as GREATER_EQUAL for the characters and small objects only (stencil references 0x01 and 0x03): applied to
-/// every draw it also painted the grass and leaves as solid cards — what DXMT's own `d3d11.depthEqualAsGreaterEqual`
+/// that test as GREATER_EQUAL for the characters and small objects (stencil references 0x01 and 0x03), and for 0x05 only
+/// while faces are culled — rocks, not the two-sided grass and leaf cards: applied to every draw it painted those as
+/// solid cards — what DXMT's own `d3d11.depthEqualAsGreaterEqual`
 /// (Silo's DXMT patch 0003) does, so that one is now switched off for God of War. On another game the
 /// same change can draw things through walls, so it is offered and applied for God of War only (user, 2026-11-23) —
 /// the Steam release and the GOG one alike: both start `GoW.exe`.

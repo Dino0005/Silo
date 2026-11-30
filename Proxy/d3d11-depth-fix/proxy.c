@@ -7,8 +7,10 @@
  * (solid triangles near the camera). The pass writes a stencil reference per kind of object, so, as
  * MacGameFix's GoW fix measured (legacy/wiki/God-of-War.md, 2026-11-16; reimplemented here, not copied):
  * every read-only EQUAL state gets a GREATER_EQUAL twin, and OMSetDepthStencilState binds the twin only for
- * the references 0x01 (small objects, the axe) and 0x03 (characters); 0x05 (grass, leaves) stays EQUAL.
- * Everything else is passed through untouched.
+ * the references 0x01 (small objects, the axe) and 0x03 (characters). 0x05 holds both the grass and leaves and
+ * the rocks, which then kept their specks (seen 2026-11-30): it gets the twin only while the bound rasterizer
+ * state culls back or front faces — foliage cards are drawn two-sided (CullMode NONE), rocks are not. So
+ * RSSetState is hooked too, and either call re-decides. Everything else is passed through untouched.
  *
  * Silo puts this file in the game bottle's system32 and launches with d3d11=n,b; the real d3d11 is loaded
  * from the copy Silo keeps beside it in the runtime (d3dm_d3d11.dll — the proxy can't load a second module
@@ -17,6 +19,8 @@
  *   SILO_DEPTH_EQUAL_FIX  "0" disables the change (for an A/B comparison)
  *   SILO_DEPTH_FIX_REFS   stencil references that get the twin: "all", "none", or a list such as
  *                         "0x01,0x03" (the default)
+ *   SILO_DEPTH_FIX_CULLED_REFS  references that get it only with face culling on: a list, "none", or the
+ *                         default "0x05"
  *   SILO_DEPTH_FIX_LOG    DOS path of a log file (off when unset)
  * Built by Scripts/build-depth-proxy.sh. Verified on God of War (GPTK) 2026-10-12; stencil filter 2026-11-30. */
 #define COBJMACROS
@@ -24,6 +28,7 @@
 #include <windows.h>
 #include <d3d11_4.h>
 #include <d3d11on12.h>
+#include <stddef.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,20 +40,29 @@ __attribute__((used)) static const char silo_marker[] = "Silo depth-fix d3d11 pr
 typedef HRESULT (WINAPI *PFN_CDSS)(ID3D11Device *, const D3D11_DEPTH_STENCIL_DESC *, ID3D11DepthStencilState **);
 typedef HRESULT (WINAPI *PFN_CDC)(ID3D11Device *, UINT, ID3D11DeviceContext **);
 typedef void (WINAPI *PFN_OMSDSS)(ID3D11DeviceContext *, ID3D11DepthStencilState *, UINT);
+typedef void (WINAPI *PFN_RSSS)(ID3D11DeviceContext *, ID3D11RasterizerState *);
+
+/* A method's index in its COM vtable, from the SDK's own vtable struct rather than a counted number. */
+#define SLOT(iface, method) ((int)(offsetof(iface##Vtbl, method) / sizeof(void *)))
+_Static_assert(SLOT(ID3D11Device, CreateDepthStencilState) == 21, "ID3D11Device layout");
+_Static_assert(SLOT(ID3D11DeviceContext, OMSetDepthStencilState) == 36, "ID3D11DeviceContext layout");
+_Static_assert(SLOT(ID3D11DeviceContext, RSSetState) == 43, "ID3D11DeviceContext layout");
 
 static HMODULE real;
 static int fix_enabled = 1;
 /* Bit r set: stencil reference r gets the twin. References above 255 are never written by the 8-bit
  * stencil, so only those can be listed; "all" sets every bit. */
 static unsigned char twin_refs[32];
+/* The same, for references that get the twin only while faces are culled. */
+static unsigned char culled_refs[32];
 static char log_path[MAX_PATH];
 static CRITICAL_SECTION lock;
 
 /* One hooked vtable slot: the vtable, and the function that was there. */
 #define MAX_VTBLS 8
 struct hook { void **vt; void *orig; };
-static struct hook cdss_hooks[MAX_VTBLS], cdc_hooks[MAX_VTBLS], omsdss_hooks[MAX_VTBLS];
-static volatile int ncdss, ncdc, nomsdss;
+static struct hook cdss_hooks[MAX_VTBLS], cdc_hooks[MAX_VTBLS], omsdss_hooks[MAX_VTBLS], rsss_hooks[MAX_VTBLS];
+static volatile int ncdss, ncdc, nomsdss, nrsss;
 
 /* EQUAL state -> its GREATER_EQUAL twin. The game creates it about forty times (D3DMetal answers all of them
  * with one object), so a small table is enough. Each original is AddRef'd: freed, its address could come back
@@ -57,6 +71,15 @@ static volatile int ncdss, ncdc, nomsdss;
 static ID3D11DepthStencilState *twin_from[MAX_TWINS], *twin_to[MAX_TWINS];
 static volatile LONG ntwins;
 static volatile LONG binds_total, binds_twinned;
+/* Binds of a culled-only reference, by whether faces were culled then: the check that the guess holds. */
+static volatile LONG binds_culled_on, binds_culled_off;
+
+/* What each context was last asked to bind, so a change of rasterizer state can re-decide. A context is the
+ * immediate one or a deferred one: a handful per game. Entries are written before the count covers them. */
+#define MAX_CTXS 16
+struct ctx_state { ID3D11DeviceContext *ctx; ID3D11DepthStencilState *equal; UINT ref; int cull_none; };
+static struct ctx_state ctxs[MAX_CTXS];
+static volatile LONG nctxs;
 
 static void plog(const char *fmt, ...) {
     if (!log_path[0]) return;
@@ -69,23 +92,30 @@ static void plog(const char *fmt, ...) {
     fclose(f);
 }
 
-static void set_ref(unsigned long r) { if (r < 256) twin_refs[r >> 3] |= (unsigned char)(1u << (r & 7)); }
-static int ref_twinned(UINT r) { return r < 256 && (twin_refs[r >> 3] >> (r & 7)) & 1; }
+static void set_ref(unsigned char *bits, unsigned long r) { if (r < 256) bits[r >> 3] |= (unsigned char)(1u << (r & 7)); }
+static int has_ref(const unsigned char *bits, UINT r) { return r < 256 && (bits[r >> 3] >> (r & 7)) & 1; }
+static int ref_twinned(UINT r) { return has_ref(twin_refs, r); }
 
-/* SILO_DEPTH_FIX_REFS, or the default 0x01,0x03. */
-static void read_refs(void) {
+/* A reference list from `name`: "all", "none", or numbers; `fallback` (a list, ended by -1) when unset. */
+static void read_ref_list(const char *name, unsigned char *bits, const int *fallback) {
     char v[256];
-    DWORD n = GetEnvironmentVariableA("SILO_DEPTH_FIX_REFS", v, sizeof v);
-    if (!n || n >= sizeof v) { set_ref(0x01); set_ref(0x03); return; }
-    if (!lstrcmpiA(v, "all")) { memset(twin_refs, 0xff, sizeof twin_refs); return; }
+    DWORD n = GetEnvironmentVariableA(name, v, sizeof v);
+    if (!n || n >= sizeof v) { for (; *fallback >= 0; fallback++) set_ref(bits, (unsigned long)*fallback); return; }
+    if (!lstrcmpiA(v, "all")) { memset(bits, 0xff, 32); return; }
     if (!lstrcmpiA(v, "none")) return;
     for (char *p = v; *p; ) {
         char *end;
         unsigned long r = strtoul(p, &end, 0);
         if (end == p) { p++; continue; }
-        set_ref(r);
+        set_ref(bits, r);
         p = end;
     }
+}
+
+static void read_refs(void) {
+    static const int twin_default[] = { 0x01, 0x03, -1 }, culled_default[] = { 0x05, -1 };
+    read_ref_list("SILO_DEPTH_FIX_REFS", twin_refs, twin_default);
+    read_ref_list("SILO_DEPTH_FIX_CULLED_REFS", culled_refs, culled_default);
 }
 
 /* Lock-free: OMSetDepthStencilState runs thousands of times a second. An entry is complete before the count
@@ -171,26 +201,85 @@ static HRESULT WINAPI hooked_cdss(ID3D11Device *This, const D3D11_DEPTH_STENCIL_
     return hr;
 }
 
+/* The context's entry, made on first use; NULL only if the table is full (then nothing is re-decided). */
+static struct ctx_state *ctx_of(ID3D11DeviceContext *ctx) {
+    LONG n = nctxs;
+    for (LONG i = 0; i < n; i++) if (ctxs[i].ctx == ctx) return &ctxs[i];
+    struct ctx_state *found = NULL;
+    EnterCriticalSection(&lock);
+    for (LONG i = 0; i < nctxs; i++) if (ctxs[i].ctx == ctx) found = &ctxs[i];
+    if (!found && nctxs < MAX_CTXS) {
+        found = &ctxs[nctxs];
+        memset(found, 0, sizeof *found);
+        found->ctx = ctx;
+        MemoryBarrier();
+        nctxs++;
+    }
+    LeaveCriticalSection(&lock);
+    return found;
+}
+
+/* What to bind for an EQUAL state that has a twin: the twin for the chosen references, and for the culled-only
+ * ones while faces are culled; the game's own state otherwise. */
+static ID3D11DepthStencilState *choose(ID3D11DepthStencilState *equal, ID3D11DepthStencilState *twin, UINT ref,
+                                       int cull_none) {
+    if (ref_twinned(ref)) return twin;
+    if (has_ref(culled_refs, ref)) return cull_none ? equal : twin;
+    return equal;
+}
+
+static void count_bind(ID3D11DepthStencilState *chosen, ID3D11DepthStencilState *twin, UINT ref, int cull_none) {
+    LONG total = InterlockedIncrement(&binds_total);
+    if (chosen == twin) InterlockedIncrement(&binds_twinned);
+    if (has_ref(culled_refs, ref) && !ref_twinned(ref))
+        InterlockedIncrement(cull_none ? &binds_culled_off : &binds_culled_on);
+    /* Counted while the game runs: nothing is written once the process is exiting. */
+    if (log_path[0] && total % 200000 == 0)
+        plog("silo-depth-fix: %ld binds of an EQUAL state, %ld with its twin; culled-only refs: %ld culled, "
+             "%ld two-sided\n", total, binds_twinned, binds_culled_on, binds_culled_off);
+}
+
 /* The twin is bound in place of its EQUAL state for the chosen stencil references only. */
 static void WINAPI hooked_omsdss(ID3D11DeviceContext *This, ID3D11DepthStencilState *state, UINT ref) {
     PFN_OMSDSS orig = (PFN_OMSDSS)find_orig(omsdss_hooks, &nomsdss, *(void ***)This);
     if (!orig) return;
-    if (state && ntwins) {
-        ID3D11DepthStencilState *equal = original_of(state);
-        if (equal) state = equal;
-        ID3D11DepthStencilState *twin = twin_of(state);
-        if (twin) {
-            LONG total = InterlockedIncrement(&binds_total);
-            if (ref_twinned(ref)) { InterlockedIncrement(&binds_twinned); state = twin; }
-            /* Counted while the game runs: nothing is written once the process is exiting. */
-            if (log_path[0] && total % 200000 == 0)
-                plog("silo-depth-fix: %ld binds of an EQUAL state, %ld with its twin\n", total, binds_twinned);
-        }
+    struct ctx_state *st = ctx_of(This);
+    ID3D11DepthStencilState *equal = state ? original_of(state) : NULL;
+    if (equal) state = equal;       /* a twin got back from OMGetDepthStencilState */
+    if (st) { st->equal = state; st->ref = ref; }
+    ID3D11DepthStencilState *twin = state && ntwins ? twin_of(state) : NULL;
+    if (twin) {
+        int cull_none = st ? st->cull_none : 0;
+        state = choose(state, twin, ref, cull_none);
+        count_bind(state, twin, ref, cull_none);
     }
     orig(This, state, ref);
 }
 
-/* OMSetDepthStencilState is slot 36 of ID3D11DeviceContext (and of every ID3D11DeviceContextN). */
+/* A new rasterizer state can change the decision for a culled-only reference already bound: bind again. */
+static void WINAPI hooked_rsss(ID3D11DeviceContext *This, ID3D11RasterizerState *rs) {
+    PFN_RSSS orig = (PFN_RSSS)find_orig(rsss_hooks, &nrsss, *(void ***)This);
+    if (!orig) return;
+    orig(This, rs);
+    int cull_none = 0;      /* no state: D3D11's default, which culls back faces */
+    if (rs) {
+        D3D11_RASTERIZER_DESC d;
+        ID3D11RasterizerState_GetDesc(rs, &d);
+        cull_none = d.CullMode == D3D11_CULL_NONE;
+    }
+    struct ctx_state *st = ctx_of(This);
+    if (!st || st->cull_none == cull_none) return;
+    st->cull_none = cull_none;
+    if (!st->equal || ref_twinned(st->ref) || !has_ref(culled_refs, st->ref)) return;
+    ID3D11DepthStencilState *twin = twin_of(st->equal);
+    PFN_OMSDSS om = (PFN_OMSDSS)find_orig(omsdss_hooks, &nomsdss, *(void ***)This);
+    if (!twin || !om) return;
+    ID3D11DepthStencilState *chosen = choose(st->equal, twin, st->ref, cull_none);
+    count_bind(chosen, twin, st->ref, cull_none);
+    om(This, chosen, st->ref);
+}
+
+/* OMSetDepthStencilState and RSSetState of ID3D11DeviceContext and of every ID3D11DeviceContextN. */
 static void hook_context(ID3D11DeviceContext *ctx) {
     static const IID *iids[] = { &IID_ID3D11DeviceContext, &IID_ID3D11DeviceContext1, &IID_ID3D11DeviceContext2,
                                  &IID_ID3D11DeviceContext3, &IID_ID3D11DeviceContext4 };
@@ -198,7 +287,10 @@ static void hook_context(ID3D11DeviceContext *ctx) {
     for (unsigned i = 0; i < sizeof iids / sizeof *iids; i++) {
         IUnknown *u = NULL;
         if (SUCCEEDED(ID3D11DeviceContext_QueryInterface(ctx, iids[i], (void **)&u)) && u) {
-            hook_slot(omsdss_hooks, &nomsdss, *(void ***)u, 36, (void *)hooked_omsdss, "OMSetDepthStencilState");
+            hook_slot(omsdss_hooks, &nomsdss, *(void ***)u, SLOT(ID3D11DeviceContext, OMSetDepthStencilState),
+                      (void *)hooked_omsdss, "OMSetDepthStencilState");
+            hook_slot(rsss_hooks, &nrsss, *(void ***)u, SLOT(ID3D11DeviceContext, RSSetState),
+                      (void *)hooked_rsss, "RSSetState");
             IUnknown_Release(u);
         }
     }
@@ -213,7 +305,7 @@ static HRESULT WINAPI hooked_cdc(ID3D11Device *This, UINT flags, ID3D11DeviceCon
     return hr;
 }
 
-/* Slots 21 (CreateDepthStencilState) and 27 (CreateDeferredContext) of ID3D11Device and every ID3D11DeviceN. */
+/* CreateDepthStencilState and CreateDeferredContext of ID3D11Device and every ID3D11DeviceN. */
 static void hook_device(ID3D11Device *dev) {
     static const IID *iids[] = { &IID_ID3D11Device, &IID_ID3D11Device1, &IID_ID3D11Device2,
                                  &IID_ID3D11Device3, &IID_ID3D11Device4, &IID_ID3D11Device5 };
@@ -222,8 +314,10 @@ static void hook_device(ID3D11Device *dev) {
         IUnknown *u = NULL;
         if (SUCCEEDED(ID3D11Device_QueryInterface(dev, iids[i], (void **)&u)) && u) {
             void **vt = *(void ***)u;
-            hook_slot(cdss_hooks, &ncdss, vt, 21, (void *)hooked_cdss, "CreateDepthStencilState");
-            hook_slot(cdc_hooks, &ncdc, vt, 27, (void *)hooked_cdc, "CreateDeferredContext");
+            hook_slot(cdss_hooks, &ncdss, vt, SLOT(ID3D11Device, CreateDepthStencilState),
+                      (void *)hooked_cdss, "CreateDepthStencilState");
+            hook_slot(cdc_hooks, &ncdc, vt, SLOT(ID3D11Device, CreateDeferredContext),
+                      (void *)hooked_cdc, "CreateDeferredContext");
             IUnknown_Release(u);
         }
     }

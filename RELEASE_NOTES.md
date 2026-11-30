@@ -44,9 +44,10 @@ prompts and rumble over Bluetooth.
 ## Fixed
 
 - **God of War: grass, leaves and branches drawn right with the depth fix.** The fix that removes the white specks on
-  Kratos now changes the depth test only for the characters and small objects (stencil references 0x01 and 0x03, as
-  measured by MacGameFix), not for the grass and leaves, which it used to draw as solid shapes near the camera. It
-  works the same way on DXMT as on D3DMetal, and switching it off on DXMT really switches it off.
+  Kratos and the rocks now changes the depth test only where it is needed: the characters and small objects (stencil
+  references 0x01 and 0x03, as measured by MacGameFix) and solid objects such as rocks, not the two-sided grass and
+  leaf cards, which it used to draw as solid shapes near the camera. It works the same way on DXMT as on D3DMetal, and
+  switching it off on DXMT really switches it off.
 - **A first launch that couldn't start the game's own app no longer hangs.** When the app that carries a game's icon
   fails to start, Silo tries once more before launching without it, and the game's log says why.
 - Before a launch, updating Steam Input's controllers no longer takes a Bluetooth DualSense away from Steam for a few

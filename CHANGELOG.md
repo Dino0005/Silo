@@ -36,9 +36,10 @@ the commit message says why.
 - Before a launch, the registry update for Steam Input's controllers no longer opens the controllers for a few
   seconds (it briefly took a Bluetooth DualSense away from Steam), and the game always starts its own Wine server.
 - **God of War: grass, leaves and branches drawn right with the depth fix.** The fix now changes the depth test only
-  for the characters and small objects (stencil references 0x01 and 0x03, as measured by MacGameFix), not for the
-  grass and leaves, which it used to draw as solid shapes near the camera. It now works the same way on DXMT as on
-  D3DMetal, and switching it off on DXMT really switches it off.
+  for the characters and small objects (stencil references 0x01 and 0x03, as measured by MacGameFix), and for
+  reference 0x05 only while the game culls faces: solid objects such as rocks, which kept white specks otherwise, but
+  not the two-sided grass and leaf cards, which it used to draw as solid shapes near the camera. It now works the same
+  way on DXMT as on D3DMetal, and switching it off on DXMT really switches it off.
 - When a game's own app (the one carrying its icon) fails to start, Silo tries once more before launching without it,
   and the game's log says why. The first launch after a Wine reinstall could otherwise hang with no window.
 - A game's open log window now follows its next launch instead of staying on the previous one, and *Wine Config…* in a
