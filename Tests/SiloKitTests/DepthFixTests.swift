@@ -186,24 +186,24 @@ struct DepthFixTests {
         #expect(env["WINEDLLOVERRIDES"] == GraphicsBackend.gptk.dllOverrides + ";d3d11=n,b;foo=d")
     }
 
-    @Test("DXMT + depth fix: DXMT's own option, merged with a DXMT_CONFIG the user already set")
+    @Test("DXMT + depth fix: the proxy too, at DXMT's renamed copy, and DXMT's own all-draws option off")
     func planDXMT() throws {
         let env = try plan(depthFix: true, graphics: .dxmt).environment
-        #expect(env["DXMT_CONFIG"] == "d3d11.depthEqualAsGreaterEqual=True")
-        #expect(env["SILO_REAL_D3D11"] == nil)
-        #expect(env["WINEDLLOVERRIDES"] == GraphicsBackend.dxmt.dllOverrides)
+        #expect(env["WINEDLLOVERRIDES"] == GraphicsBackend.dxmt.dllOverrides + ";d3d11=n,b")
+        #expect(env["SILO_REAL_D3D11"] == #"Z:\w\lib\wine\x86_64-windows\d3dm_d3d11.dll"#)
+        #expect(env["DXMT_CONFIG"] == "d3d11.depthEqualAsGreaterEqual=False")
         let merged = try plan(depthFix: true, graphics: .dxmt,
                               extra: ["DXMT_CONFIG": "d3d11.metalSpatialUpscaleFactor=2"]).environment
-        #expect(merged["DXMT_CONFIG"] == "d3d11.metalSpatialUpscaleFactor=2;d3d11.depthEqualAsGreaterEqual=True")
+        #expect(merged["DXMT_CONFIG"] == "d3d11.metalSpatialUpscaleFactor=2;d3d11.depthEqualAsGreaterEqual=False")
     }
 
-    @Test("Depth fix off: nothing of it in the plan, on either backend")
+    @Test("Depth fix off: no proxy on either backend; on DXMT, God of War's profile option is switched off too")
     func planOff() throws {
         for graphics in [GraphicsBackend.gptk, .dxmt] {
             let env = try plan(depthFix: false, graphics: graphics).environment
             #expect(env["WINEDLLOVERRIDES"] == graphics.dllOverrides)
             #expect(env["SILO_REAL_D3D11"] == nil)
-            #expect(env["DXMT_CONFIG"] == nil)
+            #expect(env["DXMT_CONFIG"] == (graphics == .dxmt ? "d3d11.depthEqualAsGreaterEqual=False" : nil))
         }
     }
 

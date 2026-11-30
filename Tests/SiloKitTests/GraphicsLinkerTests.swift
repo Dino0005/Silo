@@ -385,6 +385,28 @@ struct GraphicsLinkerTests {
         #expect(try String(contentsOf: d3d11, encoding: .utf8) == "PE:d3d11.dll v2")
     }
 
+    /// The DXMT runtime is a clone of the GPTK-overlaid one, so it starts out with D3DMetal's copy under the
+    /// depth-fix name; the proxy would then load D3DMetal under DXMT. Replaced on the first overlay and on a
+    /// runtime that already carries this DXMT alike.
+    @Test("overlayDXMT makes the depth fix's d3dm_d3d11.dll DXMT's d3d11, also when DXMT is already in place")
+    func overlayDXMTRefreshesDepthFixCopy() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let dxmtLibDir = try makeDXMT(tmp)
+        let wine = try makeWine(tmp)
+        let winDir = wine.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("lib/wine/x86_64-windows")
+        let copy = winDir.appendingPathComponent(GraphicsLinker.depthFixRealModuleName)
+        try FileManager.default.createDirectory(at: winDir, withIntermediateDirectories: true)
+        try Data("D3DMetal d3d11".utf8).write(to: copy)
+
+        try linker.overlayDXMT(wineBinary: wine, dxmtLibDir: dxmtLibDir)
+        #expect(try String(contentsOf: copy, encoding: .utf8) == "PE:d3d11.dll")
+
+        try Data("D3DMetal d3d11".utf8).write(to: copy)
+        try linker.overlayDXMT(wineBinary: wine, dxmtLibDir: dxmtLibDir)   // DXMT already there
+        #expect(try String(contentsOf: copy, encoding: .utf8) == "PE:d3d11.dll")
+    }
+
     @Test("overlayDXMT throws sourceMissing when DXMT's module dir does not exist")
     func overlayDXMTSourceMissing() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }

@@ -173,20 +173,21 @@ public struct LaunchOrchestrator: Sendable {
             // `extra`'s documented "overrides anything". First user: a per-game d3d11 proxy in front of
             // D3DMetal (`d3d11=n,b`), God of War, 2026-10-12.
             var overrides = graphics.dllOverrides
-            // The depth fix (`EnvFlags.depthFix`), God of War only (`DepthFix`). GPTK: d3d11 becomes Silo's proxy in system32 (native,
-            // placed by `linkGraphics`), which reaches D3DMetal through the renamed copy beside it — by full
-            // path, since a bottle booted by another runtime has no system32 placeholder for that name.
-            // DXMT: its own option, from Silo's DXMT patch 0003.
+            // The depth fix (`EnvFlags.depthFix`), God of War only (`DepthFix`), on either backend: d3d11 becomes Silo's
+            // proxy in system32 (native, placed by `linkGraphics`), which reaches the backend's own d3d11 through the
+            // renamed copy beside it in the runtime — by full path, since a bottle booted by another runtime has no
+            // system32 placeholder for that name. The proxy changes the depth test only for the stencil references
+            // that need it (`Proxy/d3d11-depth-fix`), so on DXMT Silo's older patch 0003, which changes it for every
+            // draw and makes grass solid, is switched off — and stays off with the fix off: DXMT's profile turns it
+            // on for `GoW.exe` by itself.
             if DepthFix.applies(config.envFlags, gameExe: gameExe) {
-                switch graphics {
-                case .gptk:
-                    overrides = mergeOverride(overrides, "d3d11=n,b")
-                    environment["SILO_REAL_D3D11"] = dosPath(for: WineRuntimeLayout(wineBinary: wine)
-                        .windowsModulesDir.appendingPathComponent(GraphicsLinker.depthFixRealModuleName))
-                case .dxmt:
-                    environment["DXMT_CONFIG"] = [environment["DXMT_CONFIG"], "d3d11.depthEqualAsGreaterEqual=True"]
-                        .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ";")
-                }
+                overrides = mergeOverride(overrides, "d3d11=n,b")
+                environment["SILO_REAL_D3D11"] = dosPath(for: WineRuntimeLayout(wineBinary: wine)
+                    .windowsModulesDir.appendingPathComponent(GraphicsLinker.depthFixRealModuleName))
+            }
+            if graphics == .dxmt, DepthFix.isGodOfWar(gameExe) {
+                environment["DXMT_CONFIG"] = [environment["DXMT_CONFIG"], "d3d11.depthEqualAsGreaterEqual=False"]
+                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ";")
             }
             // The Uncharted fix (`UnchartedFix`, already in the game folder when this is true): the game's d3d12
             // becomes Silo's proxy beside the exe, which reaches D3DMetal through the renamed copy in the runtime.
@@ -712,7 +713,7 @@ public struct LaunchOrchestrator: Sendable {
             try linker.overlayDXMT(wineBinary: wine, dxmtLibDir: libDir)
             try linker.installDXMTPrefixLoaders(prefix: prefix, dxmtLibDir: libDir)
         }
-        try linker.syncDepthFixProxy(prefix: prefix, enabled: depthFix && graphics == .gptk,
+        try linker.syncDepthFixProxy(prefix: prefix, enabled: depthFix,
                                      proxy: GraphicsLinker.bundledDepthFixProxy)
     }
 

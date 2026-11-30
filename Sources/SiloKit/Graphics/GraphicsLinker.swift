@@ -162,9 +162,10 @@ public struct GraphicsLinker: Sendable {
 
     // MARK: - Depth fix (Correzione profondità)
 
-    /// The name D3DMetal's `d3d11.dll` is ALSO kept under, beside itself, for Silo's depth-fix proxy: the proxy
-    /// is the game's `d3d11.dll`, and Wine won't load a second module of that base name, so it reaches
-    /// D3DMetal through this copy (measured 2026-10-12: it works without a matching `.so`).
+    /// The name the runtime's `d3d11.dll` — D3DMetal's, or DXMT's in the DXMT runtime — is ALSO kept under, beside
+    /// itself, for Silo's depth-fix proxy: the proxy is the game's `d3d11.dll`, and Wine won't load a second module
+    /// of that base name, so it reaches the real one through this copy (measured 2026-10-12 on D3DMetal: it works
+    /// without a matching `.so`). The "d3dm" is from when only D3DMetal had it.
     public static let depthFixRealModuleName = "d3dm_d3d11.dll"
     /// The string the proxy carries (`Proxy/d3d11-depth-fix/proxy.c`) — how Silo tells its own file apart.
     static let depthFixMarker = Data("Silo depth-fix d3d11 proxy".utf8)
@@ -414,7 +415,10 @@ public struct GraphicsLinker: Sendable {
             // d3d11.dll would otherwise never be copied in.
             if witnessMatches(modules, in: wineWinDir),
                modules.allSatisfy({ fileManager.fileExists(
-                   atPath: wineWinDir.appendingPathComponent($0.lastPathComponent).path) }) { continue }
+                   atPath: wineWinDir.appendingPathComponent($0.lastPathComponent).path) }) {
+                try syncDepthFixRealModule(in: wineWinDir)
+                continue
+            }
 
             let srcUnix = sourceRoot.appendingPathComponent("\(arch.rawValue)-unix")
             let wineUnixDir = wineLayout.unixModulesDir(arch)
@@ -426,6 +430,9 @@ public struct GraphicsLinker: Sendable {
                 try fileManager.createDirectory(at: wineUnixDir, withIntermediateDirectories: true)
             }
             try copyModules(modules, unixSource: srcUnix, toWin: wineWinDir, toUnix: wineUnixDir)
+            // The depth fix's proxy reaches DXMT's d3d11 through this copy. The DXMT runtime is a clone of the
+            // GPTK-overlaid one, so until this runs the copy there is D3DMetal's.
+            try syncDepthFixRealModule(in: wineWinDir)
         }
     }
 
