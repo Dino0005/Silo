@@ -5,7 +5,8 @@ import Foundation
 /// **Why (2026-09-25):** each launch truncated `<game>.log`, so only the latest run survived. When Tekken 8
 /// froze on one launch and ran on another, the working run's log was already gone and the two could not be
 /// compared — exactly the comparison the freeze investigation needed. Now a launch first shifts the
-/// previous logs down: `<game>.log` → `<game>.1.log` → … → `<game>.<keep-1>.log`, the oldest dropped.
+/// previous logs down: `<game>.log` → `<game>.1.log` (a copy, see `rotate`) → … → `<game>.<keep-1>.log`,
+/// the oldest dropped.
 ///
 /// `keep` counts the current launch too: 5 means this run plus the four before it. Best-effort — a
 /// rotation that fails must never stop a launch.
@@ -23,10 +24,14 @@ enum LogRotation {
     static func rotate(_ log: URL, keep: Int = defaultKeep, fileManager: FileManager = .default) {
         guard keep > 1, fileManager.fileExists(atPath: log.path) else { return }
         try? fileManager.removeItem(at: url(for: log, index: keep - 1))       // the oldest goes
-        for index in stride(from: keep - 2, through: 0, by: -1) {
+        for index in stride(from: keep - 2, through: 1, by: -1) {
             let from = url(for: log, index: index)
             guard fileManager.fileExists(atPath: from.path) else { continue }
             try? fileManager.moveItem(at: from, to: url(for: log, index: index + 1))
         }
+        // The CURRENT log is copied, not moved: an open log window watches this file (by its open
+        // descriptor), and the launch then truncates it in place — so the window follows the new run instead
+        // of staying on the renamed previous one. (Mikael Hug's fix in upstream Silo, 3a94abf.)
+        try? fileManager.copyItem(at: log, to: url(for: log, index: 1))
     }
 }
