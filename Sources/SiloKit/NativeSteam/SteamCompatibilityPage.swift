@@ -18,7 +18,7 @@ import Foundation
 /// gets the page with the menu disabled. A Windows-only game set to Default is mapped back to Silo by the guard.
 public enum SteamCompatibilityPage {
     /// Bumped whenever the script changes, so a running Steam gets the new one.
-    public static let version = 10
+    public static let version = 11
 
     /// JavaScript that answers whether this version of the page is live in Steam.
     public static let probe = "String(window.__siloCompat && window.__siloCompat.version === \(version) && window.__siloCompat.installed === true)"
@@ -111,6 +111,7 @@ public enum SteamCompatibilityPage {
         unchartedNote: "Corregge il crash quando esci dal menu del gioco, e la richiesta della modalità provvisoria che lasciava all'avvio successivo: il gioco rilascia alcune texture una volta di troppo, e Silo le tiene in vita un istante in più perché quel rilascio non faccia danni. Silo mette un piccolo d3d12.dll suo nella cartella del gioco prima di ogni avvio; disattivata, lo toglie. Solo GPTK.",
         dualSense: 'DualSense', dsWired: 'DualSense Bluetooth come via cavo', dsActuators: 'Vibrazione sugli attuatori HD',
         dsXInput: 'DualSense come controller XInput',
+        dsDS4: 'DualSense come DualShock 4', dsLightbar: 'Colore della barra luminosa',
         dsNote: 'Con Steam Input spento per il gioco: allora è Wine a leggere il DualSense. Da MacGameFix, di Mathias Kowoll.',
         controllers: 'Controller (Steam per macOS)', hidraw: 'Disattiva hidraw',
         hidrawNote: 'Quando Steam Input gestisce un controller, Silo lo nasconde al gioco, così i due non lo usano insieme, e il gioco riceve invece il controller virtuale di Steam, come controller Xbox (i giochi che chiedono a Steam il tipo di controller mostrano comunque i simboli PlayStation). «Disattiva hidraw» fa leggere ogni controller tramite SDL (simboli Xbox), per un pad che non funziona bene: usalo con Steam Input disattivato.',
@@ -137,6 +138,7 @@ public enum SteamCompatibilityPage {
         unchartedNote: "Fixes the crash when you quit from the game's menu, and the safe-mode prompt it left for the next start: the game releases some textures one time too many, and Silo keeps them alive a moment longer so the extra release does no harm. Silo puts a small d3d12.dll of its own in the game's folder before each launch; turned off, it takes it away. GPTK only.",
         dualSense: 'DualSense', dsWired: 'Bluetooth DualSense as wired', dsActuators: 'Rumble on the HD actuators',
         dsXInput: 'DualSense as an XInput controller',
+        dsDS4: 'DualSense as a DualShock 4', dsLightbar: 'Light bar colour',
         dsNote: 'With Steam Input off for the game: then Wine reads the DualSense itself. From MacGameFix, by Mathias Kowoll.',
         controllers: 'Controllers (macOS Steam)', hidraw: 'Disable hidraw',
         hidrawNote: "While Steam Input handles a controller, Silo hides it from the game so the two don't drive it together, and the game gets Steam's virtual controller instead, as an Xbox controller (games that ask Steam for the controller type still show PlayStation glyphs). \"Disable hidraw\" reads every controller through SDL (Xbox glyphs), for a pad that misbehaves — use it with Steam Input off.",
@@ -413,6 +415,30 @@ public enum SteamCompatibilityPage {
         header(T.dualSense);
         toggle('dualSenseBluetoothAsWired', T.dsWired);
         toggle('dualSenseRumbleOnActuators', T.dsActuators);
+        toggle('dualSenseAsDualShock4', T.dsDS4);
+        // As in Silo's sheet: a switch, and the colour once it is on ("" = the default blue).
+        {
+          const row = rowEl(T.dsLightbar);
+          const wrap = el('div');
+          wrap.style.cssText = 'display:flex;align-items:center;gap:10px';
+          const color = el('input');
+          color.type = 'color';
+          color.style.cssText = 'width:36px;height:22px;padding:0;border:1px solid #4b5059;border-radius:3px;background:#181d24;cursor:pointer';
+          const on = el('input');
+          on.type = 'checkbox';
+          on.className = 'silo-check';
+          ensureCheckStyle(doc);
+          on.addEventListener('change', () => change('dualSenseLightbar', on.checked ? color.value.slice(1) : ''));
+          color.addEventListener('change', () => change('dualSenseLightbar', color.value.slice(1)));
+          wrap.append(color, on);
+          row.append(wrap);
+          refreshers.push(() => {
+            const hex = valueOf(appid, 'dualSenseLightbar');
+            on.checked = hex !== '';
+            color.value = '#' + (hex || '000080');
+            color.style.display = hex ? 'block' : 'none';
+          });
+        }
         toggle('dualSenseAsXInput', T.dsXInput);
         noteEl().textContent = T.dsNote;
 

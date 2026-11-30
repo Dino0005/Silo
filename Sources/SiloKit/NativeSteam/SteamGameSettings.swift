@@ -14,7 +14,9 @@ public enum SteamGameSettings {
     public enum Field: String, CaseIterable, Sendable {
         case graphics, syncMode, advertiseAVX, metalHUD, metalFX, dxr, metalBackend, depthFix, disableHidraw
         case mediaFoundationNative, spiderMan2Fix, unchartedFix
-        case dualSenseBluetoothAsWired, dualSenseRumbleOnActuators, dualSenseAsXInput
+        case dualSenseBluetoothAsWired, dualSenseRumbleOnActuators, dualSenseAsXInput, dualSenseAsDualShock4
+        /// The light bar's colour as `rrggbb`, or "" for the default blue.
+        case dualSenseLightbar
     }
 
     /// The page's value of `field` for `config`.
@@ -37,6 +39,8 @@ public enum SteamGameSettings {
         case .dualSenseBluetoothAsWired: return bit(flags.dualSenseBluetoothAsWired)
         case .dualSenseRumbleOnActuators: return bit(flags.dualSenseRumbleOnActuators)
         case .dualSenseAsXInput: return bit(flags.dualSenseAsXInput)
+        case .dualSenseAsDualShock4: return bit(flags.dualSenseAsDualShock4)
+        case .dualSenseLightbar: return DualSenseOptions.lightbarHex(flags.dualSenseLightbar) ?? ""
         }
     }
 
@@ -53,8 +57,13 @@ public enum SteamGameSettings {
         case .metalBackend:
             guard let choice = MetalBackendChoice(rawValue: value) else { return false }
             config.envFlags.metalBackend = choice
+        case .dualSenseLightbar:
+            if value.isEmpty { config.envFlags.dualSenseLightbar = ""; return true }
+            guard let hex = DualSenseOptions.lightbarHex(value) else { return false }
+            config.envFlags.dualSenseLightbar = hex
         case .advertiseAVX, .metalHUD, .metalFX, .dxr, .depthFix, .disableHidraw, .mediaFoundationNative, .spiderMan2Fix,
-             .unchartedFix, .dualSenseBluetoothAsWired, .dualSenseRumbleOnActuators, .dualSenseAsXInput:
+             .unchartedFix, .dualSenseBluetoothAsWired, .dualSenseRumbleOnActuators, .dualSenseAsXInput,
+             .dualSenseAsDualShock4:
             guard let on = bit() else { return false }
             switch field {
             case .advertiseAVX: config.envFlags.advertiseAVX = on
@@ -68,6 +77,7 @@ public enum SteamGameSettings {
             case .dualSenseBluetoothAsWired: config.envFlags.dualSenseBluetoothAsWired = on
             case .dualSenseRumbleOnActuators: config.envFlags.dualSenseRumbleOnActuators = on
             case .dualSenseAsXInput: config.envFlags.dualSenseAsXInput = on
+            case .dualSenseAsDualShock4: config.envFlags.dualSenseAsDualShock4 = on
             default: config.envFlags.mediaFoundationNative = on
             }
         }

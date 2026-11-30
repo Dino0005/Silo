@@ -67,5 +67,20 @@ struct DualSenseOptionsTests {
         #expect(SteamGameSettings.set(.dualSenseAsXInput, to: "1", in: &config))
         #expect(config.envFlags.dualSenseAsXInput)
         #expect(SteamGameSettings.value(.dualSenseBluetoothAsWired, of: config) == "1")
+        #expect(SteamGameSettings.set(.dualSenseAsDualShock4, to: "1", in: &config))
+        #expect(config.envFlags.dualSenseAsDualShock4)
+    }
+
+    @Test("The Compatibility page sets the light bar colour, clears it, and refuses what isn't a colour")
+    func lightbarFromThePage() {
+        var config = GameConfig(appID: 208_650)
+        #expect(SteamGameSettings.value(.dualSenseLightbar, of: config) == "")
+        #expect(SteamGameSettings.set(.dualSenseLightbar, to: "FF8000", in: &config))
+        #expect(config.envFlags.dualSenseLightbar == "ff8000")
+        #expect(SteamGameSettings.value(.dualSenseLightbar, of: config) == "ff8000")
+        #expect(!SteamGameSettings.set(.dualSenseLightbar, to: "orange", in: &config))
+        #expect(config.envFlags.dualSenseLightbar == "ff8000")
+        #expect(SteamGameSettings.set(.dualSenseLightbar, to: "", in: &config))
+        #expect(config.envFlags.dualSenseLightbar.isEmpty)
     }
 }
