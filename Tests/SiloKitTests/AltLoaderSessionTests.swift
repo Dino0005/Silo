@@ -394,4 +394,94 @@ struct AltLoaderSessionTests {
         #expect(socket == nil)
         #expect(runner.invocations.last?.arguments == ["regedit", "/S", "C:\\silo-altloader-off.reg"])
     }
+    // MARK: - Why there is no host (the game's log says so)
+
+    /// A host that never binds is reported as such, not just as "no socket" — the line Batman's hung,
+    /// window-less launch of 2026-11-30 was missing.
+    @Test func prepareGameNamesAHostThatNeverBound() async throws {
+        let root = try tempDir(); defer { try? FileManager.default.removeItem(at: root) }
+        let host = try fakeHost(in: root)
+        let result = await AltLoaderSession(
+            runner: FakeProcessRunner(), environment: ["SILO_ALTLOADER_HOST": host.path],
+            temporaryDirectory: root, socketWaitTimeout: .milliseconds(60)
+        ).prepareGame(gameName: "Blocco Note", gameID: "220", gameExe: gameExe, iconICO: nil,
+                      prefix: try makePrefix(in: root), wine: wine,
+                      hostAppsDir: root.appendingPathComponent("HostApps", isDirectory: true))
+        #expect(result == .failure(.hostDidNotBind))
+    }
+
+    /// A failed registry import carries wine's exit code, and the host is never opened.
+    @Test func prepareGameNamesAFailedRegistryImport() async throws {
+        let root = try tempDir(); defer { try? FileManager.default.removeItem(at: root) }
+        let host = try fakeHost(in: root)
+        let runner = FakeProcessRunner()
+        runner.queueResult(ProcessResult(exitCode: 3))
+        let result = await AltLoaderSession(
+            runner: runner, environment: ["SILO_ALTLOADER_HOST": host.path],
+            temporaryDirectory: root, socketWaitTimeout: .zero
+        ).prepareGame(gameName: "Blocco Note", gameID: "220", gameExe: gameExe, iconICO: nil,
+                      prefix: try makePrefix(in: root), wine: wine,
+                      hostAppsDir: root.appendingPathComponent("HostApps", isDirectory: true))
+        #expect(result == .failure(.registryImportFailed(exitCode: 3)))
+        #expect(!runner.invocations.contains { $0.executable.path == "/usr/bin/open" })
+    }
+
+    @Test func onlyAFailureThatCanPassIsRetryable() {
+        #expect(!AltLoaderSession.Failure.disabled.isRetryable)
+        #expect(!AltLoaderSession.Failure.noHost.isRetryable)
+        #expect(!AltLoaderSession.Failure.socketPathTooLong.isRetryable)
+        #expect(AltLoaderSession.Failure.registryImportFailed(exitCode: 1).isRetryable)
+        #expect(AltLoaderSession.Failure.openFailed(exitCode: 1).isRetryable)
+        #expect(AltLoaderSession.Failure.hostDidNotBind.isRetryable)
+    }
+
+    // MARK: - One retry, then the old path (`LaunchOrchestrator.hostOutcome`)
+
+    private let socket = URL(fileURLWithPath: "/tmp/silo-al-test.sock")
+
+    @Test func aFirstAttemptThatWorksIsNotRetriedOrLogged() async {
+        let retries = Counter()
+        let outcome = await LaunchOrchestrator.hostOutcome(first: .success(socket)) {
+            await retries.bump(); return .success(socket)
+        }
+        #expect(outcome.socket == socket)
+        #expect(outcome.note == nil)
+        #expect(await retries.value == 0)
+    }
+
+    @Test func aRetryableFailureIsRetriedOnceAndLogged() async {
+        let retries = Counter()
+        let outcome = await LaunchOrchestrator.hostOutcome(first: .failure(.hostDidNotBind)) {
+            await retries.bump(); return .success(socket)
+        }
+        #expect(outcome.socket == socket)
+        #expect(outcome.note == "host: first attempt failed — the host did not get ready within the wait; the retry started it")
+        #expect(await retries.value == 1)
+    }
+
+    @Test func twoFailuresLaunchWithoutTheHostAndSayBoth() async {
+        let outcome = await LaunchOrchestrator.hostOutcome(first: .failure(.registryImportFailed(exitCode: 1))) {
+            .failure(.hostDidNotBind)
+        }
+        #expect(outcome.socket == nil)
+        #expect(outcome.note == "host: not started — the registry import failed (wine exit code 1), "
+                + "then on the retry the host did not get ready within the wait; launched without it")
+    }
+
+    @Test func aFailureThatWouldRepeatIsNotRetried() async {
+        let retries = Counter()
+        let outcome = await LaunchOrchestrator.hostOutcome(first: .failure(.noHost)) {
+            await retries.bump(); return .success(socket)
+        }
+        #expect(outcome.socket == nil)
+        #expect(outcome.note == "host: not started — no host binary in Silo's bundle; launched without it")
+        #expect(await retries.value == 0)
+        // Switched off on purpose: nothing to report.
+        #expect(await LaunchOrchestrator.hostOutcome(first: .failure(.disabled)) { .success(socket) }.note == nil)
+    }
+}
+
+private actor Counter {
+    private(set) var value = 0
+    func bump() { value += 1 }
 }

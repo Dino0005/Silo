@@ -100,8 +100,45 @@ public struct AltLoaderSession: Sendable {
         return String(h, radix: 16)
     }
 
+    /// Why a hand-over could not be prepared — written into the game's log, so a launch that went the old way
+    /// says so (a silent one cost a hung, window-less Batman on 2026-11-30, the first launch after a Wine
+    /// reinstall, while Wine was updating the bottle).
+    public enum Failure: Error, Sendable, Equatable {
+        case disabled
+        case noHost
+        case bundleNotWritten
+        /// `nil`: wine could not be run at all.
+        case registryImportFailed(exitCode: Int32?)
+        case socketPathTooLong
+        case openFailed(exitCode: Int32?)
+        case hostDidNotBind
+
+        /// Whether another attempt could go differently. A disabled or missing host, or a path that cannot
+        /// fit, fails the same way every time; the rest can be a passing state of the bottle or the system.
+        public var isRetryable: Bool {
+            switch self {
+            case .disabled, .noHost, .socketPathTooLong: false
+            case .bundleNotWritten, .registryImportFailed, .openFailed, .hostDidNotBind: true
+            }
+        }
+
+        public var logText: String {
+            switch self {
+            case .disabled: "disabled (\(AltLoaderSession.disableFlag)=1)"
+            case .noHost: "no host binary in Silo's bundle"
+            case .bundleNotWritten: "could not write the host bundle"
+            case .registryImportFailed(let code):
+                "the registry import failed (\(code.map { "wine exit code \($0)" } ?? "wine did not run"))"
+            case .socketPathTooLong: "the socket path is too long"
+            case .openFailed(let code):
+                "open could not start the host (\(code.map { "exit code \($0)" } ?? "did not run"))"
+            case .hostDidNotBind: "the host did not get ready within the wait"
+            }
+        }
+    }
+
     /// Prepare the hand-over and return the socket to publish as `CX_ALT_LOADER_SOCKET`, or `nil` to
-    /// launch the old way.
+    /// launch the old way. `prepareGame` is the same with the reason when there is no socket.
     ///
     /// - Parameters:
     ///   - gameName: shown as the process name and the bundle's `CFBundleName`.
@@ -128,6 +165,29 @@ public struct AltLoaderSession: Sendable {
         alsoWhitelisted: [URL] = [],
         fileManager: FileManager = .default
     ) async -> URL? {
+        try? await prepareGame(
+            gameName: gameName, gameID: gameID, gameExe: gameExe, iconICO: iconICO, playLink: playLink,
+            prefix: prefix, wine: wine, hostAppsDir: hostAppsDir, syncMode: syncMode,
+            hostEnvironment: hostEnvironment, serverEnvironment: serverEnvironment,
+            alsoWhitelisted: alsoWhitelisted, fileManager: fileManager
+        ).get()
+    }
+
+    public func prepareGame(
+        gameName: String,
+        gameID: String,
+        gameExe: URL,
+        iconICO: Data?,
+        playLink: SiloDeepLink? = nil,
+        prefix: URL,
+        wine: URL,
+        hostAppsDir: URL,
+        syncMode: SyncMode = .msync,
+        hostEnvironment: [String: String] = [:],
+        serverEnvironment: [String: String] = [:],
+        alsoWhitelisted: [URL] = [],
+        fileManager: FileManager = .default
+    ) async -> Result<URL, Failure> {
         // Gate Wine's hand-over to THIS exe. Without it the socket is consumed by the first process the
         // prefix creates — on a cold bottle `wineboot.exe --init`, which owns no window (measured).
         // `alsoWhitelisted`: further exes of which exactly one will run (a launcher's possible children).
@@ -165,11 +225,11 @@ public struct AltLoaderSession: Sendable {
         hostAppsDir: URL,
         fileManager: FileManager = .default
     ) async -> URL? {
-        await prepare(
+        try? await prepare(
             bundle: GameHostBundle(name: "Steam", id: clientID, category: nil),
             whitelist: [webHelperName], iconICO: steamIconICO, socketID: clientID,
             hostWaitSeconds: Self.steamClientHostWait, activate: activate, prefix: prefix, wine: wine,
-            hostAppsDir: hostAppsDir, fileManager: fileManager)
+            hostAppsDir: hostAppsDir, fileManager: fileManager).get()
     }
 
     /// How long the Steam client's host waits for its webhelper. Steam only creates it after its start-up
@@ -195,27 +255,28 @@ public struct AltLoaderSession: Sendable {
         wine: URL,
         hostAppsDir: URL,
         fileManager: FileManager
-    ) async -> URL? {
-        guard environment[Self.disableFlag] != "1" else { return nil }
+    ) async -> Result<URL, Failure> {
+        guard environment[Self.disableFlag] != "1" else { return .failure(.disabled) }
         guard let host = AltLoaderHost.resolved(environment: environment, fileManager: fileManager)
-        else { return nil }
+        else { return .failure(.noHost) }
 
         guard let hostInBundle = try? bundle.write(
             into: hostAppsDir, hostBinary: host, iconICO: iconICO, fileManager: fileManager)
-        else { return nil }
+        else { return .failure(.bundleNotWritten) }
         _ = hostInBundle   // the bundle is what we launch; the path is only useful for diagnostics
 
-        guard await applyRegistry(AltLoaderWhitelist.enableReg(exeNames: exeNames),
-                                  named: "silo-altloader.reg", prefix: prefix, wine: wine,
-                                  syncMode: syncMode, extraEnvironment: serverEnvironment, fileManager: fileManager)
-        else { return nil }
+        let imported = await applyRegistry(AltLoaderWhitelist.enableReg(exeNames: exeNames),
+                                           named: "silo-altloader.reg", prefix: prefix, wine: wine,
+                                           syncMode: syncMode, extraEnvironment: serverEnvironment,
+                                           fileManager: fileManager)
+        guard imported?.succeeded == true else { return .failure(.registryImportFailed(exitCode: imported?.exitCode)) }
 
         let socket = Self.socketPath(forGameID: socketID, temporaryDirectory: temporaryDirectory)
         // Better no hand-over than a truncated one: a truncated bind looks like it worked and then
         // silently costs the icon (see `maxSocketPathLength`).
         guard socket.path.utf8.count <= Self.maxSocketPathLength else {
             await cleanup(prefix: prefix, wine: wine, syncMode: syncMode, fileManager: fileManager)
-            return nil
+            return .failure(.socketPathTooLong)
         }
         // Remove any socket left by an earlier run BEFORE starting the host. The host cannot clean up
         // after itself — it becomes the game and never returns — so the file outlives it. Left in place
@@ -224,7 +285,7 @@ public struct AltLoaderSession: Sendable {
         try? fileManager.removeItem(at: socket)
 
         let app = bundle.bundleURL(in: hostAppsDir)
-        guard let result = try? await runner.run(
+        let opened = try? await runner.run(
             executable: Self.openTool,
             // `-n` forces a NEW instance. Without it LaunchServices sees an app with this bundle id
             // already running — the previous run of the same game, or a leftover that outlived it — and
@@ -240,11 +301,10 @@ public struct AltLoaderSession: Sendable {
                 + hostEnvironment.sorted { $0.key < $1.key }.flatMap { ["--env", "\($0.key)=\($0.value)"] }
                 + ["-a", app.path, "--args", socket.path]
                 + (hostWaitSeconds.map { [String($0)] } ?? []),
-            environment: [:], currentDirectory: nil),
-              result.succeeded
-        else {
+            environment: [:], currentDirectory: nil)
+        guard opened?.succeeded == true else {
             await cleanup(prefix: prefix, wine: wine, syncMode: syncMode, fileManager: fileManager)
-            return nil
+            return .failure(.openFailed(exitCode: opened?.exitCode))
         }
 
         // `open` returns as soon as LaunchServices has taken the request — the host still has to start
@@ -253,9 +313,9 @@ public struct AltLoaderSession: Sendable {
         // signal: it comes into existence at `bind`, and `listen` follows immediately.
         guard await waitForSocket(socket, fileManager: fileManager) else {
             await cleanup(prefix: prefix, wine: wine, syncMode: syncMode, fileManager: fileManager)
-            return nil
+            return .failure(.hostDidNotBind)
         }
-        return socket
+        return .success(socket)
     }
 
     /// Poll for the host's socket. A zero timeout means "don't wait" — what the unit tests use, since no
@@ -289,18 +349,18 @@ public struct AltLoaderSession: Sendable {
     /// reads the game's DualSense settings from their environment (`serverEnvironment` in `prepare`).
     private func applyRegistry(_ text: String, named name: String, prefix: URL, wine: URL,
                                syncMode: SyncMode, extraEnvironment: [String: String] = [:],
-                               fileManager: FileManager) async -> Bool {
+                               fileManager: FileManager) async -> ProcessResult? {
         let driveC = prefix.appendingPathComponent("drive_c")
         try? fileManager.createDirectory(at: driveC, withIntermediateDirectories: true)
         let file = driveC.appendingPathComponent(name)
-        guard (try? text.write(to: file, atomically: true, encoding: .utf8)) != nil else { return false }
+        guard (try? text.write(to: file, atomically: true, encoding: .utf8)) != nil else { return nil }
         let result = try? await runner.run(
             executable: wine, arguments: ["regedit", "/S", "C:\\\(name)"],
             environment: Silo.syncWineEnvironment(prefix: prefix, wine: wine, syncMode: syncMode)
                 .merging(extraEnvironment) { _, extra in extra },
             currentDirectory: prefix)
         try? fileManager.removeItem(at: file)
-        return result?.succeeded == true
+        return result
     }
 
     /// Filesystem-safe token for the socket file name.

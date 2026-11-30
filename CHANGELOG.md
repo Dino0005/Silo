@@ -35,6 +35,8 @@ the commit message says why.
 ### Fixed
 - Before a launch, the registry update for Steam Input's controllers no longer opens the controllers for a few
   seconds (it briefly took a Bluetooth DualSense away from Steam), and the game always starts its own Wine server.
+- When a game's own app (the one carrying its icon) fails to start, Silo tries once more before launching without it,
+  and the game's log says why. The first launch after a Wine reinstall could otherwise hang with no window.
 
 ## 0.7.9
 

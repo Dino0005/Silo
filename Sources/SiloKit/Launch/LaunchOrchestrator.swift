@@ -350,8 +350,9 @@ public struct LaunchOrchestrator: Sendable {
         // The game's DualSense options for Silo's Wine, read by its winebus/winecoreaudio when the game starts.
         let dualSense = dualSenseFolder.map { DualSenseOptions.write(config.envFlags, appID: app.appID, folder: $0) }
         var socket = altLoaderSocket
+        var hostNote: String?
         if socket == nil {
-            socket = await prepareAltLoader(
+            (socket, hostNote) = await prepareAltLoader(
                 target: altLoaderTarget, gameExe: gameExe, prefix: prefix, wine: launchWine,
                 hostEnvironment: Self.hostEnvironment(for: config.envFlags)
                     .merging(steamBridge?.hostEnvironment ?? [:]) { $1 },
@@ -367,7 +368,7 @@ public struct LaunchOrchestrator: Sendable {
             altLoaderSocket: socket,
             dxmtDLSS: graphics == .dxmt && config.envFlags.metalFX && Self.dxmtDLSS(backend: backend, gameExe: gameExe),
             steamBridge: steamBridge, unchartedFix: uncharted.isActive)
-        return try await spawn(plan, notes: [fix.logLine, uncharted.logLine, dualSense].compactMap { $0 })
+        return try await spawn(plan, notes: [hostNote, fix.logLine, uncharted.logLine, dualSense].compactMap { $0 })
     }
 
     /// Prepare the alt-loader hand-over for `target`, returning the socket to publish — or `nil`, which
@@ -392,8 +393,8 @@ public struct LaunchOrchestrator: Sendable {
         target: AltLoaderSession.Target?, gameExe: URL, prefix: URL, wine: URL, syncMode: SyncMode = .msync,
         hostEnvironment: [String: String] = [:], serverEnvironment: [String: String] = [:],
         launcherChildren: [URL] = []
-    ) async -> URL? {
-        guard let target else { return nil }
+    ) async -> (socket: URL?, note: String?) {
+        guard let target else { return (nil, nil) }
         // The process that will own the window. For an Unreal launcher that is NOT the exe being launched
         // but the Shipping executable it starts — see `UnrealLauncher`; for another publisher's launcher, the
         // game's other Steam launch exes (`GameLauncherExe`). The launch itself is unchanged: the launcher
@@ -403,11 +404,36 @@ public struct LaunchOrchestrator: Sendable {
         let windowOwner = owners[0]
         let icon = (try? Data(contentsOf: windowOwner, options: .mappedIfSafe))
             .flatMap(PEIcon.icoData(fromExecutable:))
-        return await altLoader.prepare(
-            gameName: target.gameName, gameID: target.gameID, gameExe: windowOwner, iconICO: icon,
-            playLink: target.playLink, prefix: prefix, wine: wine, hostAppsDir: target.hostAppsDir,
-            syncMode: syncMode, hostEnvironment: hostEnvironment, serverEnvironment: serverEnvironment,
-            alsoWhitelisted: Array(owners.dropFirst()))
+        let attempt = {
+            await altLoader.prepareGame(
+                gameName: target.gameName, gameID: target.gameID, gameExe: windowOwner, iconICO: icon,
+                playLink: target.playLink, prefix: prefix, wine: wine, hostAppsDir: target.hostAppsDir,
+                syncMode: syncMode, hostEnvironment: hostEnvironment, serverEnvironment: serverEnvironment,
+                alsoWhitelisted: Array(owners.dropFirst()))
+        }
+        return await Self.hostOutcome(first: attempt(), retry: attempt)
+    }
+
+    /// One retry, then the old launch path — and a log line either way when the first attempt failed.
+    ///
+    /// **Why the retry (measured 2026-11-30):** the first launch of Batman after a Wine reinstall went without a
+    /// host while Wine was updating the bottle to the new runtime, and the game then sat window-less with no
+    /// output; the next launch, same everything, came up normally. Another attempt costs seconds; a hung launch
+    /// costs a force-quit. A failure that would repeat (`Failure.isRetryable`) is not retried.
+    static func hostOutcome(
+        first: Result<URL, AltLoaderSession.Failure>,
+        retry: () async -> Result<URL, AltLoaderSession.Failure>
+    ) async -> (socket: URL?, note: String?) {
+        guard case .failure(let failure) = first else { return (try? first.get(), nil) }
+        guard failure.isRetryable else {
+            return (nil, failure == .disabled ? nil : "host: not started — \(failure.logText); launched without it")
+        }
+        switch await retry() {
+        case .success(let socket):
+            return (socket, "host: first attempt failed — \(failure.logText); the retry started it")
+        case .failure(let second):
+            return (nil, "host: not started — \(failure.logText), then on the retry \(second.logText); launched without it")
+        }
     }
 
     /// The game's identity for a launch from macOS Steam (`GameAppLoader`): a game app in `gameAppsDir` — the game's
@@ -517,10 +543,11 @@ public struct LaunchOrchestrator: Sendable {
             environment: [:], flags: game.envFlags, prefix: prefix, wine: launchWine, runner: runner,
             hideSteamInputPads: false)
         var socket = altLoaderSocket
+        var hostNote: String?
         if socket == nil {
             // The game's own sync mode: its isolated bottle honors it (`makePlan`, `sharedBottle: false`),
             // and the host's registry import runs just before it on the same wineserver.
-            socket = await prepareAltLoader(
+            (socket, hostNote) = await prepareAltLoader(
                 target: altLoaderTarget, gameExe: game.executablePath, prefix: prefix, wine: launchWine,
                 syncMode: game.envFlags.syncMode, hostEnvironment: Self.hostEnvironment(for: game.envFlags),
                 serverEnvironment: padEnvironment)
@@ -531,7 +558,7 @@ public struct LaunchOrchestrator: Sendable {
             sharedBottle: false, desktopGeometry: desktopGeometry, altLoaderSocket: socket,
             dxmtDLSS: graphics == .dxmt && game.envFlags.metalFX
                 && Self.dxmtDLSS(backend: backend, gameExe: game.executablePath))
-        return try await spawn(plan, notes: [controllers, dualSense].compactMap { $0 })
+        return try await spawn(plan, notes: [hostNote, controllers, dualSense].compactMap { $0 })
     }
 
     /// Run an installer (`.exe` or `.msi`) in the bottle prefix and **WAIT for it to finish**. Unlike a game
