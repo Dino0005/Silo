@@ -1,58 +1,64 @@
-# Silo 0.7.9
+# Silo 0.8.0
 
-See how much space each game's shaders take, clear them, and find the caches games left behind when you uninstalled
-them. Also: icon tiles like Apple's Games app, and a new license.
+The DualSense, properly: over Bluetooth as if on a cable, rumble on its HD actuators, trigger effects, the light bar,
+and PlayStation prompts in more games. Also: God of War's grass drawn right with the depth fix.
 
-No runtime changed in this release: the Wine, DXMT and GPTK you have keep working as they are.
+## Reinstall Wine first
 
-## Manage Caches
+The DualSense support is in Silo's Wine, which was rebuilt under the same name. In **Settings → Wine**, click
+**Remove** on `wine-cx-26.3.0`, then **Install** — without removing it first, Silo sees it as already installed.
+Then check that `wine-cx-26.3.0` is the Wine selected there: while it was removed, Silo may have switched to another
+one you have, such as one imported from CrossOver. DXMT and GPTK don't change.
 
-Games keep the shaders they compiled on your Mac, and they can take a lot of space: UNCHARTED's took about 10 GB
-here. Neither Steam nor Silo removes them when a game is uninstalled.
+The first launch of each game after the reinstall can be slower: Wine updates the game's bottle, and the first video
+can stay black for a few seconds behind its sound while GStreamer catalogues its plugins again. From the second launch
+on, it's as before.
 
-- **Settings → General → Manage Caches…** lists every game's caches with the space they take, the biggest first,
-  and a *Clear…* for each. A filter shows *All*, *Installed* or *Not installed* games: games you uninstalled are found
-  by the caches they left behind.
-- **In a game's settings**, *Shader cache* (at the end) shows the same for that game, one row per cache:
-  - Metal's, one for launches from Silo and one for launches from Steam for macOS, with a warning when one is full;
-  - D3DMetal's translation of the game's shaders, the biggest one;
-  - Silo's pipeline cache, if you turn it on (below).
+## DualSense
 
-Clearing frees the space, and the next launch compiles the shaders again, so it loads slower and stutters for a
-while. Silo refuses to clear a cache while its game runs. D3DMetal's cache is shared with CrossOver and any other app
-that uses GPTK, so clearing it makes them translate the game's shaders again too.
+[MacGameFix](https://github.com/MathiasKowoll/MacGameFix)'s DualSense modules, by Mathias Kowoll, are now part of
+Silo's Wine. They work when Wine reads the pad itself: a Steam game with **Steam Input off** (from Steam for macOS or
+Silo's Steam), or a non-Steam game. Nothing changes for a game until its options say so.
 
-## Silo's pipeline cache (being tested, off by default)
+A game's settings have a new **DualSense** section, also on the Compatibility page in Steam for macOS:
+- **Bluetooth DualSense as wired** (on by default): the game reads a DualSense on Bluetooth as if it were on a cable,
+  so Sony's code in games such as UNCHARTED reads it, with its trigger effects. Before, UNCHARTED saw the pad over
+  Bluetooth but got no input from it.
+- **Rumble on the HD actuators**: over Bluetooth, the game's rumble is played on the DualSense's HD actuators instead
+  of an emulation of its motors: stronger.
+- **DualSense as a DualShock 4**: for games whose Sony library knows only the PS4's pad. Batman: Arkham Knight (GOG)
+  now reads the DualSense, with PlayStation prompts and rumble.
+- **Light bar colour**: the light bar while the game has the pad. A colour the game sets itself wins; otherwise it's
+  blue, or the colour you choose here. A game that writes black no longer turns the bar off.
+- **DualSense as an XInput controller**: for games that read only Xbox controllers, such as TEKKEN 8. The DualSense is
+  offered to them as one, and reported to Steam Input as a DualSense, so TEKKEN 8 shows PlayStation prompts — with
+  Steam Input off as well as on, and after Steam's overlay too.
 
-Metal keeps at most about 1.1 GB of shaders per game, and it never throws any away. Once a game's cache is full,
-every shader that doesn't fit is compiled again at every launch.
+Verified with Steam Input off: UNCHARTED and The Last of Us Part II read the DualSense over Bluetooth with trigger
+effects and rumble.
 
-A new switch in a game's *Shader cache* keeps the pipelines Metal had to compile in a cache of Silo's own, and uses
-them at the next launch. It only keeps what Metal's cache didn't have, so it costs little while Metal's cache has
-room:
-- on TEKKEN 8, it kept 560 pipelines (42 MB), and fights ran as smoothly as without it;
-- with Metal's cache unable to help, the intro played without stutter, and the game's compute pipelines were ready
-  in 3 ms instead of 83.
-
-It works in games started from Steam for macOS with GPTK. Try it on a game whose Metal cache shows *Full*. It is
-[MacGameFix](https://github.com/MathiasKowoll/MacGameFix)'s pipeline cache, by Mathias Kowoll, adapted for Silo.
-
-## Changed
-
-- **Silo is now licensed under the GPL-3.0-or-later**, instead of the LGPL-2.1-or-later. The code that comes from
-  upstream is carried under the GPL, as the LGPL allows; [NOTICE](NOTICE) has the details. Wine keeps its own license.
-- **The library's icon tiles look like Apple's Games app.** Every icon has the same size, and the *Play* button is
-  always in the same place, whatever the length of the title. The ⋯ menu moved next to *Play*, so long titles are
-  no longer cut short.
+Non-Steam games get these options too when they have a Steam app id (set for their artwork), and **Disable hidraw**
+(settings → Controllers), applied to the game's own bottle at launch. With it off, God of War (GOG) gets PlayStation
+prompts and rumble over Bluetooth.
 
 ## Fixed
 
-- **A game you only start from Steam for macOS shows its own icon in the library.** Marvel's Spider-Man 2 showed
-  Steam's artwork cropped to a square.
-- **God of War and Batman: Arkham Knight (non-Steam) no longer show a cache for Steam for macOS**, which they never
-  use.
+- **God of War: grass, leaves and branches drawn right with the depth fix.** The fix that removes the white specks on
+  Kratos now changes the depth test only for the characters and small objects (stencil references 0x01 and 0x03, as
+  measured by MacGameFix), not for the grass and leaves, which it used to draw as solid shapes near the camera. It
+  works the same way on DXMT as on D3DMetal, and switching it off on DXMT really switches it off.
+- **A first launch that couldn't start the game's own app no longer hangs.** When the app that carries a game's icon
+  fails to start, Silo tries once more before launching without it, and the game's log says why.
+- Before a launch, updating Steam Input's controllers no longer takes a Bluetooth DualSense away from Steam for a few
+  seconds.
+- A game's open log window follows its next launch instead of staying on the previous one, and *Wine Config…* in a
+  game's menu stays disabled until Wine is set up. Both are Mikael Hug's fixes in upstream Silo.
 
 ## Known issues
 
+- **No rumble with Steam Input on.** Since Steam's mid-November update, no game vibrates while Steam Input drives the
+  controller, over Bluetooth or the cable, from Steam for macOS or the Windows Steam in the bottle. Wine sends the
+  rumble to Steam's virtual controller, but Steam doesn't pass it on to the pad, as in Valve's own open report about
+  DualSense rumble. Until Steam fixes it, turn Steam Input off for the game and use the DualSense options above.
 - **UNCHARTED with Steam Input on:** while a button hint is on screen, the DualSense touchpad opens the game's
   settings instead of the journal. Press **J** on the keyboard, or press the touchpad again once the hint is gone.
