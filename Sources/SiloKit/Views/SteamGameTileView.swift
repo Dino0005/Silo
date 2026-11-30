@@ -186,6 +186,7 @@ struct SteamGameTileView: View {
         // Both carry the appID so they open the bottle this game actually runs in — with Media
         // Foundation on, that's the MF bottle, and configuring the other one would be meaningless.
         Button("Wine Config…") { Task { await env.gameLibrary.openWinecfg(appID: game.appID) } }
+            .disabled(!env.gameLibrary.canLaunch)
         Button("Game Controllers…") {
             Task { await env.gameLibrary.openGameControllers(appID: game.appID) }
         }

@@ -64,6 +64,7 @@ struct ManualGameTileView: View {
             }
         }
         Button("Wine Config…") { Task { await env.gameLibrary.openManualWinecfg(game) } }
+            .disabled(!env.gameLibrary.canLaunch)
         Button("Game Controllers…") {
             Task { await env.gameLibrary.openManualGameControllers(game) }
         }
