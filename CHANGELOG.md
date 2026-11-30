@@ -41,6 +41,16 @@ the commit message says why.
   D3DMetal, and switching it off on DXMT really switches it off.
 - When a game's own app (the one carrying its icon) fails to start, Silo tries once more before launching without it,
   and the game's log says why. The first launch after a Wine reinstall could otherwise hang with no window.
+- A game's open log window now follows its next launch instead of staying on the previous one, and *Wine Config…* in a
+  game's menu stays disabled until Wine is set up. Both are Mikael Hug's fixes in upstream Silo (3a94abf, efa6813).
+
+### Known issues
+- **No rumble with Steam Input on.** Since the Steam client update of mid-November (1794536281), no game vibrates
+  while Steam Input drives the controller — UNCHARTED and TEKKEN 8, over Bluetooth and over the cable alike, from
+  Steam for macOS and from the Windows Steam in the bottle. Wine does send the rumble to Steam's virtual controller
+  (checked, and unchanged with October's input modules); Steam doesn't pass it on to the pad, which matches Valve's
+  own open report that Steam never dispatches DualSense rumble. Until Steam fixes it: turn Steam Input off for the
+  game, and the DualSense options above give rumble, trigger effects and the light bar.
 
 ## 0.7.9
 
