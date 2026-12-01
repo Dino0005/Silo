@@ -43,7 +43,7 @@ struct SiloEnvironmentTests {
         #expect(cxEnv["CX_APPLEGPTK_LIBD3DSHARED_PATH"]
             == cxRoot.appendingPathComponent("lib64/apple_gptk/external/libd3dshared.dylib").path)
         #expect(cxEnv["GST_PLUGIN_SYSTEM_PATH"] == cxRoot.appendingPathComponent("lib64/gstreamer-1.0").path)
-        #expect(cxEnv["GST_REGISTRY"] == prefix.appendingPathComponent("gstreamer-1.0-registry.x86_64.bin").path)
+        #expect(cxEnv["GST_REGISTRY"] == cxRoot.appendingPathComponent("gstreamer-1.0-registry.x86_64.bin").path)
     }
 
     @Test("A self-compiled runtime with Silo's GPTK overlay gets CX_APPLEGPTK_LIBD3DSHARED_PATH from lib/external")
@@ -78,8 +78,21 @@ struct SiloEnvironmentTests {
         let root = wine.deletingLastPathComponent().deletingLastPathComponent()
         let env = Silo.wineEnvironment(prefix: prefix, wine: wine)
         #expect(env["GST_PLUGIN_SYSTEM_PATH"] == root.appendingPathComponent("lib64/gstreamer-1.0").path)
-        #expect(env["GST_REGISTRY"] == prefix.appendingPathComponent("gstreamer-1.0-registry.x86_64.bin").path)
+        #expect(env["GST_REGISTRY"] == root.appendingPathComponent("gstreamer-1.0-registry.x86_64.bin").path)
         #expect(env["CX_APPLEGPTK_LIBD3DSHARED_PATH"] == nil)
+    }
+
+    @Test("The GStreamer catalogue is one per runtime, shared by bottles; in the bottle when the runtime is read-only")
+    func gstRegistryPerRuntime() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let root = try tmp.makeDir("rt")
+        let a = URL(fileURLWithPath: "/p/a"), b = URL(fileURLWithPath: "/p/b")
+        #expect(Silo.gstRegistry(runtimeRoot: root, prefix: a) == Silo.gstRegistry(runtimeRoot: root, prefix: b))
+        #expect(Silo.gstRegistry(runtimeRoot: root, prefix: a).deletingLastPathComponent().path == root.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path) }
+        #expect(Silo.gstRegistry(runtimeRoot: root, prefix: a)
+            == a.appendingPathComponent("gstreamer-1.0-registry.x86_64.bin"))
     }
 
     @Test("enforceMsync sets WINEMSYNC and strips a user's WINEESYNC (the co-residency rule)")

@@ -182,13 +182,25 @@ public enum Silo {
         let gstPlugins = root.appendingPathComponent("lib64/gstreamer-1.0", isDirectory: true)
         if FileManager.default.fileExists(atPath: gstPlugins.path) {
             env["GST_PLUGIN_SYSTEM_PATH"] = gstPlugins.path
-            // CrossOver keeps its GStreamer plugin registry cache in its own per-user Application Support
-            // dir (CXBottle::get_user_dir()); the closest safe equivalent here is inside the bottle prefix
-            // itself, which is already per-bottle and persists across launches without needing a new
-            // Silo-managed directory.
-            env["GST_REGISTRY"] = prefix.appendingPathComponent("gstreamer-1.0-registry.x86_64.bin").path
+            env["GST_REGISTRY"] = gstRegistry(runtimeRoot: root, prefix: prefix).path
         }
         return env
+    }
+
+    /// GStreamer's plugin catalogue (`GST_REGISTRY`): one per Wine runtime, at its root, shared by every bottle.
+    ///
+    /// The catalogue describes the runtime's plugins, and GStreamer rebuilds it whenever their files change. It
+    /// used to live in each bottle, so a reinstalled Wine (new file dates) rebuilt it once per bottle, in the
+    /// middle of each game's first video: FATAL FURY's intro stayed black for a few seconds behind its sound
+    /// (2026-11-30). At the runtime's root it is rebuilt once per runtime, and goes away with the runtime. The
+    /// DXMT clone has a root of its own, so its own catalogue, which matches its own paths. GStreamer writes the
+    /// file to a temporary name and renames it, so two games writing it at once can't leave half a file.
+    /// A runtime Silo can't write to keeps the catalogue in the bottle, as before.
+    static func gstRegistry(runtimeRoot: URL, prefix: URL, fileManager: FileManager = .default) -> URL {
+        let name = "gstreamer-1.0-registry.x86_64.bin"
+        return fileManager.isWritableFile(atPath: runtimeRoot.path)
+            ? runtimeRoot.appendingPathComponent(name)
+            : prefix.appendingPathComponent(name)
     }
 
     /// Enforce the co-residency sync rule on a wine environment: `WINEMSYNC=1`, any `WINEESYNC` removed.

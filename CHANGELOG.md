@@ -15,6 +15,9 @@ the commit message says why.
   game's settings in Silo (they were only there).
 
 ### Fixed
+- **After a Wine reinstall, only the first game's first video waits for GStreamer**, not every game's: GStreamer's
+  plugin catalogue is now kept once per Wine runtime instead of once per bottle. FATAL FURY's intro used to stay black
+  for a few seconds behind its sound on the first launch after the reinstall.
 - A title with a hyphen no longer wraps in the middle of a word when there is room: in the Icons view, "Marvel's
   Spider-Man Remastered" showed "Marvel's Spider-" over "Man Remastered".
 
