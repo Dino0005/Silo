@@ -56,7 +56,7 @@ struct GameTileCard<Artwork: View, Subtitle: View, MenuItems: View>: View {
                 // Exactly the icon's height, the Play capsule at its foot: the capsule sits level with the icon in
                 // every row, whether the title takes one line or two (it was pushed down by two-line titles).
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.title3.weight(.semibold)).lineLimit(2)
+                    Text(TileStyle.displayTitle(title)).font(.title3.weight(.semibold)).lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 6) { subtitle() }
                     Spacer(minLength: 0)
@@ -102,7 +102,7 @@ struct GameTileCard<Artwork: View, Subtitle: View, MenuItems: View>: View {
 
     private func info(titleLines: Int) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline).lineLimit(titleLines)
+            Text(TileStyle.displayTitle(title)).font(.headline).lineLimit(titleLines)
             HStack(spacing: 6) { subtitle() }
             HStack(spacing: 8) {
                 primaryButton

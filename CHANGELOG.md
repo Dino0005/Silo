@@ -14,6 +14,10 @@ the commit message says why.
 - **DualSense as a DualShock 4 and the light bar colour on the Compatibility page** in Steam for macOS, as in the
   game's settings in Silo (they were only there).
 
+### Fixed
+- A title with a hyphen no longer wraps in the middle of a word when there is room: in the Icons view, "Marvel's
+  Spider-Man Remastered" showed "Marvel's Spider-" over "Man Remastered".
+
 ## 0.8.0
 
 ### Added

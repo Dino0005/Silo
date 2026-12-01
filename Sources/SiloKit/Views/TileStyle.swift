@@ -23,6 +23,16 @@ enum TileStyle: String, CaseIterable, Identifiable {
     static let iconSize: CGFloat = 88
     /// What an icon fills inside that square, the same for every game (`IconTrim` removes each icon's own margin).
     static let iconArtSide: CGFloat = iconSize * 0.92
+
+    /// A title as a tile shows it: a hyphen inside a word ("Spider-Man") becomes a non-breaking one, which looks the
+    /// same. macOS avoids leaving one word alone on a text's last line, and for that it broke "Marvel's Spider-Man
+    /// Remastered" after "Spider-", with room to spare for "Man" (measured 2026-12-01: the same title with a
+    /// non-breaking hyphen wraps as "Marvel's Spider-Man / Remastered"). SwiftUI has no switch for that rule.
+    static func displayTitle(_ title: String) -> String {
+        let chars = Array(title)
+        func wordChar(_ i: Int) -> Bool { chars.indices.contains(i) && (chars[i].isLetter || chars[i].isNumber) }
+        return String(chars.indices.map { chars[$0] == "-" && wordChar($0 - 1) && wordChar($0 + 1) ? "\u{2011}" : chars[$0] })
+    }
 }
 
 extension View {
