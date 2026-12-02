@@ -168,6 +168,34 @@ struct NativeSteamGuardTests {
         #expect(!NativeSteamGuard.shouldRestartForUpdate(started: nil, now: new, at: now))
     }
 
+    @Test("The wait is timed from when the copy was written, not from the build date ditto keeps")
+    func restartWaitsForTheCopy() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let old = NativeSteamGuard.BinaryIdentity(inode: 1, size: 100, modified: now.addingTimeInterval(-86_400))
+        // Built an hour ago, copied into /Applications 2 s ago: macOS would still refuse to start it.
+        let copied = NativeSteamGuard.BinaryIdentity(inode: 2, size: 120, modified: now.addingTimeInterval(-3_600),
+                                                     written: now.addingTimeInterval(-2))
+        #expect(!NativeSteamGuard.shouldRestartForUpdate(started: old, now: copied, at: now))
+        #expect(NativeSteamGuard.shouldRestartForUpdate(started: old, now: copied, at: now.addingTimeInterval(14)))
+        // The write time is not part of which file it is: a metadata change alone never restarts the guard.
+        let touched = NativeSteamGuard.BinaryIdentity(inode: 1, size: 100, modified: old.modified,
+                                                      written: now)
+        #expect(touched == old)
+    }
+
+    @Test("A copied file's write time is when it landed on disk")
+    func writtenIsTheCopyTime() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("Silo")
+        try Data("x".utf8).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 0)], ofItemAtPath: file.path)
+        let id = try #require(NativeSteamGuard.BinaryIdentity.of(file))
+        #expect(id.modified == Date(timeIntervalSince1970: 0))
+        #expect(abs(id.written.timeIntervalSinceNow) < 60)
+    }
+
     @Test("A replaced file reads as a different identity")
     func identityOfAReplacedFile() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }

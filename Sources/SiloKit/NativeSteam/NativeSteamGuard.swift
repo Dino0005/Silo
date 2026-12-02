@@ -56,16 +56,23 @@ public enum NativeSteamGuard {
     }
 
     /// Which file a binary is: a Silo update replaces the app, so the guard's executable gets a new inode, size or
-    /// modification date.
+    /// modification date. `written` (the inode's status-change time) is when this copy was put on disk — not part of
+    /// the identity: `ditto` keeps the build's modification date, but nothing can carry a ctime over.
     public struct BinaryIdentity: Sendable, Equatable {
         public let inode: UInt64
         public let size: UInt64
         public let modified: Date
+        public let written: Date
 
-        public init(inode: UInt64, size: UInt64, modified: Date) {
+        public init(inode: UInt64, size: UInt64, modified: Date, written: Date? = nil) {
             self.inode = inode
             self.size = size
             self.modified = modified
+            self.written = written ?? modified
+        }
+
+        public static func == (a: BinaryIdentity, b: BinaryIdentity) -> Bool {
+            a.inode == b.inode && a.size == b.size && a.modified == b.modified
         }
 
         /// The file at `url` now; nil while it is missing (mid-update).
@@ -74,18 +81,26 @@ public enum NativeSteamGuard {
                   let inode = (a[.systemFileNumber] as? NSNumber)?.uint64Value,
                   let size = (a[.size] as? NSNumber)?.uint64Value,
                   let modified = a[.modificationDate] as? Date else { return nil }
-            return BinaryIdentity(inode: inode, size: size, modified: modified)
+            var st = stat()
+            let written = stat(url.path, &st) == 0
+                ? Date(timeIntervalSince1970: TimeInterval(st.st_ctimespec.tv_sec)
+                       + TimeInterval(st.st_ctimespec.tv_nsec) / 1_000_000_000)
+                : nil
+            return BinaryIdentity(inode: inode, size: size, modified: modified, written: written)
         }
     }
 
     /// Pure: whether the guard should exit so launchd (`KeepAlive`) starts it again from the updated Silo. Nothing
     /// restarted it after an update, so the old binary kept running until the next login — with the old Compatibility
     /// page and the old protection (found 2026-11-23: the "Uncharted fix" switch missing from Steam's page). Only once
-    /// the new file has been left alone for `settle`, so the restart never picks up a copy still being written.
+    /// the new file has been on disk for `settle`, timed from when it was written (`written`), not its modification
+    /// date: from 2026-12-02 macOS kills an ad-hoc app started within a second or so of being copied ("Launch
+    /// Constraint Violation", measured on every update that day; a copy left 20 s before the restart started clean),
+    /// and `ditto` keeps the build's modification date, so the old 5 s wait on it never waited.
     public static func shouldRestartForUpdate(started: BinaryIdentity?, now: BinaryIdentity?, at date: Date = Date(),
-                                              settle: TimeInterval = 5) -> Bool {
+                                              settle: TimeInterval = 15) -> Bool {
         guard let started, let now, now != started else { return false }
-        return date.timeIntervalSince(now.modified) >= settle
+        return date.timeIntervalSince(now.written) >= settle
     }
 
     /// Decides, from successive "is Steam running" samples, when to protect: on the first sample with Steam
