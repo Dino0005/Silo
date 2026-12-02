@@ -11,6 +11,10 @@ the commit message says why.
 ## Unreleased
 
 ### Added
+- **Rumble with Steam Input on, in Steam for macOS.** Steam's virtual controller dropped the game's rumble since the
+  mid-November Steam update; Silo's library inside Steam now passes it to the physical controller, as NotProton 1.2.9
+  does (its Steam Input haptics code, by NotProtonNot, ported into Silo). Verified with a DualSense on TEKKEN 8 and
+  UNCHARTED. The Windows Steam in the bottle still doesn't vibrate with Steam Input on.
 - **DualSense as a DualShock 4 and the light bar colour on the Compatibility page** in Steam for macOS, as in the
   game's settings in Silo (they were only there).
 
@@ -18,6 +22,9 @@ the commit message says why.
 - **After a Wine reinstall, only the first game's first video waits for GStreamer**, not every game's: GStreamer's
   plugin catalogue is now kept once per Wine runtime instead of once per bottle. FATAL FURY's intro used to stay black
   for a few seconds behind its sound on the first launch after the reinstall.
+- **Silo no longer shows a crash report after an update.** Since 2026-12-02 macOS stops an app started within moments
+  of being copied, and the background helper that watches Steam for macOS restarted itself right then; it now waits
+  until the new copy has been on disk for 15 seconds.
 - A title with a hyphen no longer wraps in the middle of a word when there is room: in the Icons view, "Marvel's
   Spider-Man Remastered" showed "Marvel's Spider-" over "Man Remastered".
 
