@@ -125,12 +125,14 @@ fi
 cp "$LOADER_OUT" "$APP/Contents/Helpers/silo-game-loader.dylib"
 
 # Silo's library inside macOS Steam (Scripts/steam-hook): hands the front to a game app started from macOS Steam,
-# and — opt-in, SILO_STEAM_COMPAT=1 — turns on Steam's compatibility layer in memory. Loaded only when Silo starts Steam.
+# makes Steam Input rumble reach the controller (rumble.c), and — opt-in, SILO_STEAM_COMPAT=1 — turns on Steam's
+# compatibility layer in memory. Loaded only when Silo starts Steam.
 echo "==> Build Steam hook"
 HOOK_OUT=Scripts/steam-hook/silo-steam-hook.dylib
 rm -f "$HOOK_OUT"
-if ! clang -Wall -O2 -dynamiclib -arch arm64 -arch x86_64 -fobjc-arc -framework AppKit -o "$HOOK_OUT" \
-    Scripts/steam-hook/compat.c Scripts/steam-hook/activation.m Scripts/steam-hook/shortcuts.m; then
+if ! clang -Wall -O2 -dynamiclib -arch arm64 -arch x86_64 -fobjc-arc -framework AppKit -framework IOKit -o "$HOOK_OUT" \
+    Scripts/steam-hook/compat.c Scripts/steam-hook/activation.m Scripts/steam-hook/shortcuts.m \
+    Scripts/steam-hook/rumble.c; then
     echo "ERROR: the Steam hook did not build (Scripts/steam-hook)." >&2
     exit 1
 fi

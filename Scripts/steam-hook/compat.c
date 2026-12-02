@@ -27,6 +27,7 @@ void silo_hook_log(const char *fmt, ...);
 void silo_activation_install(void);
 void silo_dock_icon_install(void);
 void silo_shortcuts_install(void);
+void silo_rumble_install(void);
 
 static void logf_(const char *fmt, ...) {
     const char *path = getenv("SILO_HOOK_LOG");
@@ -156,4 +157,5 @@ __attribute__((constructor)) static void silo_hook_init(void) {
     silo_activation_install();
     silo_dock_icon_install();
     silo_shortcuts_install();
+    silo_rumble_install();   // Steam Input rumble for the virtual Xbox pads (rumble.c, from NotProton)
 }
