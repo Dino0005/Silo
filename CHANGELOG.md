@@ -8,6 +8,14 @@ Upstream commits are integrated selectively — each one judged on its own, seve
 (DXVK is irrelevant to a library with no DirectX 9 titles). Where a port diverges from upstream's version,
 the commit message says why.
 
+## Unreleased
+
+### Fixed
+- **"OS Error 260" on a game moved from NotProton to Silo in Steam for macOS.** NotProton keeps its settings in the
+  game's launch options (`NAME=value %command%`), which only its own library inside Steam understands; macOS Steam took
+  the first word as the program to start. For the games on Silo's tool, everything before `%command%` is now removed
+  (the game's own arguments after it stay), and the guard's log shows each game's options before and after.
+
 ## 0.8.1
 
 ### Added

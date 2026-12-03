@@ -281,6 +281,8 @@ if CommandLine.arguments.contains("--smoke")
     var restartedSession: String?
     // The config.json the Compatibility page's Silo section was last given (its modification date); nil = give it again.
     var settingsGiven: Date?
+    // Each game's launch options as they were when the guard cleaned them (SteamLaunchOptions).
+    var launchOptionsCleaned: [UInt32: String] = [:]
     let configStore = ConfigStore(paths: paths)
     while true {
         if let selfBinary, NativeSteamGuard.shouldRestartForUpdate(
@@ -344,6 +346,25 @@ if CommandLine.arguments.contains("--smoke")
                                                             installedTools: tools)
                     if !ids.isEmpty, let reply = try? await cef.evaluate(SteamCompatMapping.script(appIDs: ids)) {
                         log("compat tool: \(reply) (\(ids.map(String.init).joined(separator: ", ")))")
+                    }
+                    // Launch options left by NotProton (or Linux-style `NAME=value %command%`) on Silo's games: macOS
+                    // Steam would start their first word as a program ("OS Error 260"). Once per text: Steam writes
+                    // localconfig.vdf a while after the change, so the file may still show the old one next minute.
+                    let silo = Set(SteamCompatMapping.mappings(configVDF: config).filter { $0.value == SiloCompatTool.name }
+                        .keys).union(ids)
+                    var options: [UInt32: String] = [:]
+                    for file in SteamLaunchOptions.localConfigs(steamRoot: installer.steamRoot) {
+                        let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+                        options.merge(SteamLaunchOptions.launchOptions(localConfigVDF: text)) { a, _ in a }
+                    }
+                    let changes = SteamLaunchOptions.changes(options: options, games: silo)
+                        .filter { launchOptionsCleaned[$0.appID] != $0.from }
+                    if !changes.isEmpty,
+                       let reply = try? await cef.evaluate(SteamLaunchOptions.script(changes.map { ($0.appID, $0.to) })) {
+                        for change in changes {
+                            launchOptionsCleaned[change.appID] = change.from
+                            log("launch options \(change.appID): \"\(change.from)\" -> \"\(change.to)\" (\(reply))")
+                        }
                     }
                 }
                 // What Silo made for a game that has since been uninstalled from Steam: its game app, its compatdata.
