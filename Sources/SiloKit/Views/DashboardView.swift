@@ -19,6 +19,8 @@ struct DashboardView: View {
     @FocusState private var focused: Bool
     /// The dashboard's width, so the selected tile can tell whether its title still fits on its right.
     @ViewState private var dashboardWidth: CGFloat = 0
+    /// The row's scroll position, by tile id — the selection kept in view (see `tileRow`).
+    @ViewState private var scrolledID: String?
 
     /// Steam's portrait covers are 2:3, so a tile is that shape and the whole cover shows.
     private static let tileWidth: CGFloat = 100
@@ -111,24 +113,23 @@ struct DashboardView: View {
                             .contextMenu { menuItems(entry) }
                     }
                 }
+                .scrollTargetLayout()
                 .padding(.horizontal, 40)
                 .padding(.vertical, 18)
                 .animation(.spring(duration: 0.28), value: selected?.id)
             }
+            .scrollPosition(id: $scrolledID, anchor: .center)
             .frame(height: Self.selectedWidth / Self.coverAspect + 36)
             .onChange(of: selectedID) { _, id in
                 withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
             }
-            // Bring a selection remembered from last time into view. Not in `onAppear`: the row isn't laid out
-            // yet then and the scroll did nothing, leaving the selected tile off-screen. Once more a moment
-            // later, after the covers have loaded and the row has its final width.
-            .task {
-                for delay in [30, 250] {
-                    try? await Task.sleep(for: .milliseconds(delay))
-                    if let id = (entries.first { $0.id == selectedID } ?? entries.first)?.id {
-                        proxy.scrollTo(id, anchor: .center)
-                    }
-                }
+            // Bring a selection remembered from last time into view. Timed attempts did nothing: Silo builds
+            // this view before its window is on screen, so the row had no size yet. Instead the position is
+            // state SwiftUI applies once the row exists, and is applied again each time the row gets a width.
+            .onAppear { scrolledID = selected?.id }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                guard width > 0, let id = (entries.first { $0.id == selectedID } ?? entries.first)?.id else { return }
+                Task { @MainActor in proxy.scrollTo(id, anchor: .center) }
             }
         }
     }
