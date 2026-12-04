@@ -254,27 +254,30 @@ private struct DashboardTile: View {
     let aspect: CGFloat
 
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
-            art
-                .frame(width: width, height: width / aspect)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(.white.opacity(isSelected ? 0.95 : 0.12), lineWidth: isSelected ? 3 : 1)
-                }
-                .shadow(color: .black.opacity(isSelected ? 0.5 : 0.25), radius: isSelected ? 14 : 6, y: 4)
-                .opacity(isSelected ? 1 : 0.82)
-            if isSelected {
-                Text(TileStyle.displayTitle(entry.name))
-                    .font(.title3.weight(.semibold))
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: 200, alignment: .leading)
-                    .shadow(color: .black.opacity(0.6), radius: 6)
-                    .transition(.opacity)
+        art
+            .frame(width: width, height: width / aspect)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(.white.opacity(isSelected ? 0.95 : 0.12), lineWidth: isSelected ? 3 : 1)
             }
-        }
-        .contentShape(Rectangle())
+            .shadow(color: .black.opacity(isSelected ? 0.5 : 0.25), radius: isSelected ? 14 : 6, y: 4)
+            .opacity(isSelected ? 1 : 0.82)
+            // The title beside the tile's foot, under the smaller tiles, as on Arcane: an overlay, so it takes
+            // no room in the row and the next tile stays close. One line; a long title runs on under the row.
+            .overlay(alignment: .bottomLeading) {
+                if isSelected {
+                    Text(entry.name)
+                        .font(.title3.weight(.semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .shadow(color: .black.opacity(0.7), radius: 6)
+                        .offset(x: width + 16)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+            .contentShape(Rectangle())
         .help(Text(verbatim: entry.name))
     }
 
@@ -358,10 +361,16 @@ struct SteamAssetArt<Fallback: View>: View {
     var body: some View {
         Group {
             if let image, backdrop {
+                // Both layers sized by the window: the filled copy inside a Color.clear (alone it is wider than
+                // the window and pushed the sharp one off-centre).
                 ZStack {
-                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
-                        .blur(radius: 50)
-                        .overlay(Color.black.opacity(0.35))
+                    Color.clear
+                        .overlay {
+                            Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+                                .blur(radius: 50)
+                                .overlay(Color.black.opacity(0.35))
+                        }
+                        .clipped()
                     Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                         .mask {
                             LinearGradient(stops: [.init(color: .clear, location: 0),
@@ -371,6 +380,7 @@ struct SteamAssetArt<Fallback: View>: View {
                                            startPoint: .top, endPoint: .bottom)
                         }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let image {
                 Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: contentMode)
             } else {
