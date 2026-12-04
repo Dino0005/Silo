@@ -32,6 +32,8 @@ public struct MediaFoundationInstaller: Sendable {
     }
 
     public enum Stage: Sendable, Equatable {
+        /// `repair` only: Wine's own pending prefix update, done before the recipe.
+        case updatingBottle
         case copyingDLLs
         case writingOverrides
         case importingRegistry
@@ -84,6 +86,126 @@ public struct MediaFoundationInstaller: Sendable {
               let built = builtRuntimeName(inPrefix: prefix, fileManager: fileManager),
               let current = currentRuntime else { return false }
         return built != current
+    }
+
+    /// Why a built bottle no longer has the recipe working.
+    public enum RepairReason: Sendable, Equatable {
+        /// Built under another Wine than the configured one.
+        case otherWine
+        /// Wine will update the prefix at its next start: the prefix's `.update-timestamp` isn't the runtime's
+        /// `wine.inf` date (a Wine reinstalled under the SAME name, as for Silo 0.8.0). The update re-registers
+        /// Wine's own modules over the recipe.
+        case wineWillUpdate
+        /// The update already happened: the MPEG-4 handler is Wine's `mfmp4srcsnk.dll` instead of the recipe's
+        /// `mf.dll` (measured 2026-12-04, SoulCalibur VI's menu videos gone in `SteamNativeMF`).
+        case handlerReplaced
+    }
+
+    /// A Media Foundation bottle's state.
+    public enum Health: Sendable, Equatable {
+        case notInstalled
+        case ready
+        case needsRepair(RepairReason)
+    }
+
+    /// Whether the recipe in `prefix` still works with the Wine at `wine` (`currentRuntime` its name). Reads files
+    /// only. Each check fails safe: an unknown answer counts as fine.
+    public static func health(inPrefix prefix: URL, wine: URL?, currentRuntime: String?,
+                              fileManager: FileManager = .default) -> Health {
+        guard isInstalled(inPrefix: prefix, fileManager: fileManager) else { return .notInstalled }
+        if isStale(inPrefix: prefix, currentRuntime: currentRuntime, fileManager: fileManager) {
+            return .needsRepair(.otherWine)
+        }
+        if let wine, wineWillUpdate(prefix: prefix, runtimeRoot: WineRuntimeLayout(wineBinary: wine).root,
+                                    fileManager: fileManager) {
+            return .needsRepair(.wineWillUpdate)
+        }
+        let registry = try? String(contentsOf: prefix.appendingPathComponent("system.reg"), encoding: .utf8)
+        if let handler = registry.flatMap(mpeg4Handler(systemReg:)),
+           handler.split(separator: "\\").last?.lowercased() != "mf.dll" {
+            return .needsRepair(.handlerReplaced)
+        }
+        return .ready
+    }
+
+    /// Pure: Wine updates a prefix whose `.update-timestamp` differs from its `wine.inf`'s modification time.
+    static func wineWillUpdate(prefix: URL, runtimeRoot: URL, fileManager: FileManager = .default) -> Bool {
+        guard let stamp = try? String(contentsOf: prefix.appendingPathComponent(".update-timestamp"), encoding: .utf8),
+              let date = (try? fileManager.attributesOfItem(
+                atPath: runtimeRoot.appendingPathComponent("share/wine/wine.inf").path))?[.modificationDate] as? Date
+        else { return false }
+        let value = stamp.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? ""
+        guard let seconds = Int(value) else { return false }   // "disable", or unreadable
+        return seconds != Int(date.timeIntervalSince1970)
+    }
+
+    /// The MPEG-4 byte-stream handler's class id: Microsoft's, in `mf.reg`.
+    static let mpeg4HandlerCLSID = "{271C3902-6095-4C45-A22F-20091816EE9E}"
+
+    /// Pure: the DLL registered for the MPEG-4 handler (64-bit view) in a prefix's `system.reg` text; nil without it.
+    static func mpeg4Handler(systemReg text: String) -> String? {
+        let header = "[Software\\\\Classes\\\\CLSID\\\\\(mpeg4HandlerCLSID)\\\\InprocServer32]".lowercased()
+        var inKey = false
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.hasPrefix("[") {
+                if inKey { return nil }
+                inKey = line.lowercased().hasPrefix(header)
+            } else if inKey, line.hasPrefix("@=\"") {
+                return String(line.dropFirst(3).dropLast(line.hasSuffix("\"") ? 1 : 0))
+                    .replacingOccurrences(of: "\\\\", with: "\\")
+            }
+        }
+        return nil
+    }
+
+    /// Apply the recipe again to a bottle that has it (`health` says why): first Wine's own pending update, so it
+    /// can't come after and undo the recipe, then the whole recipe. Keeps the bottle and everything in it.
+    public func repair(package: MediaFoundationPackage, inPrefix prefix: URL, wine: URL, runtimeName: String?,
+                       progress: (@Sendable (Stage) -> Void)? = nil) async throws {
+        if Self.wineWillUpdate(prefix: prefix, runtimeRoot: WineRuntimeLayout(wineBinary: wine).root) {
+            progress?(.updatingBottle)
+            var env = Silo.msyncWineEnvironment(prefix: prefix, wine: wine)
+            env["WINEDLLOVERRIDES"] = Silo.winePrefixInitOverrides
+            let result = try await runner.run(executable: wine, arguments: ["wineboot", "-u"],
+                                              environment: env, currentDirectory: prefix)
+            guard result.succeeded else {
+                throw InstallError.stepFailed(step: "wineboot -u", status: result.exitCode, stderr: result.stderrString)
+            }
+        }
+        try await install(package: package, intoPrefix: prefix, wine: wine, runtimeName: runtimeName,
+                          progress: progress)
+        // Wine writes system.reg when the prefix's wineserver exits, a few seconds after the last step: wait for it, so
+        // a check right after (the Media Foundation tab's) reads the repaired registry (measured 2026-12-04: the
+        // second bottle repaired still showed "Needs repair").
+        _ = try? await runner.run(executable: WineRuntimeLayout(wineBinary: wine).wineserver, arguments: ["-w"],
+                                  environment: Silo.msyncWineEnvironment(prefix: prefix, wine: wine),
+                                  currentDirectory: prefix)
+    }
+
+    /// Before a game starts in an MF bottle: whether it can, repairing it first when Wine has changed under it — from
+    /// Silo's library and from Steam for macOS alike. `notes` has one line per thing done, for the status bar or the
+    /// game's log. Not ready when the bottle isn't built, or can't be repaired (no package, a step failed): the
+    /// caller starts the game in the normal bottle.
+    public static func readyForLaunch(prefix: URL, paths: AppPaths, wine: URL, runtimeName: String?,
+                                      runner: ProcessRunning) async -> (ready: Bool, notes: [String]) {
+        switch health(inPrefix: prefix, wine: wine, currentRuntime: runtimeName) {
+        case .ready: return (true, [])
+        case .notInstalled: return (false, [])
+        case .needsRepair(let reason):
+            guard let package = MediaFoundationImporter(paths: paths).installed() else {
+                return (false, ["Media Foundation bottle needs repair (\(reason)), but the package is no longer imported"])
+            }
+            var notes = ["Media Foundation bottle needs repair (\(reason)): applying the recipe again"]
+            do {
+                try await MediaFoundationInstaller(runner: runner).repair(package: package, inPrefix: prefix, wine: wine,
+                                                                        runtimeName: runtimeName)
+            } catch {
+                return (false, notes + ["Media Foundation repair failed: \(error)"])
+            }
+            let after = health(inPrefix: prefix, wine: wine, currentRuntime: runtimeName)
+            notes.append(after == .ready ? "Media Foundation bottle repaired" : "Media Foundation bottle still not ready: \(after)")
+            return (after == .ready, notes)
+        }
     }
 
     /// Apply the whole recipe. Roughly a dozen wine invocations, each with its own start-up cost, so

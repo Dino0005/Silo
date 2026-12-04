@@ -223,7 +223,7 @@
 "Importing registry entries…" = "Importazione delle voci di registro…";
 "Registering components…" = "Registrazione dei componenti…";
 "Some games' in-game videos come up black because Wine's own Media Foundation can't decode them. Silo can use the real Windows ones instead, but doesn't provide them: point it at a folder containing system32, syswow64, mf.reg and wmf.reg, taken from a Windows installation you're licensed for." = "In alcuni giochi i video interni restano neri perché il Media Foundation di Wine non riesce a decodificarli. Silo può usare quelli veri di Windows, ma non li fornisce: indica una cartella che contenga system32, syswow64, mf.reg e wmf.reg, presi da un'installazione di Windows per cui hai la licenza.";
-"A copy of the Steam bottle with those DLLs installed. It's a separate bottle because the two setups can't coexist — the one that fixes some games stops others from starting. Copying is near-instant and takes almost no extra disk. Its Steam signs in on its own, and only one Steam can run at a time. Turn it on per game in that game's settings." = "Una copia della bottiglia Steam con quelle DLL installate. È una bottiglia separata perché le due configurazioni non possono convivere: quella che risolve alcuni giochi ne impedisce l'avvio ad altri. La copia è quasi istantanea e occupa pochissimo spazio in più. Il suo Steam accede per conto proprio, e può essere in esecuzione un solo Steam alla volta. Attivala per singolo gioco nelle sue impostazioni.";
+"A copy of the Steam bottle with those DLLs installed. It's a separate bottle because the two setups can't coexist — the one that fixes some games stops others from starting. Copying is near-instant and takes almost no extra disk. Its Steam signs in on its own, and only one Steam can run at a time. Turn it on per game in that game's settings. After Wine is updated or changed, Silo repairs it on its own before the next game starts in it." = "Una copia della bottiglia Steam con quelle DLL installate. È una bottiglia separata perché le due configurazioni non possono convivere: quella che risolve alcuni giochi ne impedisce l'avvio ad altri. La copia è quasi istantanea e occupa pochissimo spazio in più. Il suo Steam accede per conto proprio, e può essere in esecuzione un solo Steam alla volta. Attivala per singolo gioco nelle sue impostazioni. Dopo un aggiornamento o un cambio di Wine, Silo la ripara da solo prima che vi parta il gioco successivo.";
 "Its Steam sign-in goes with it, along with any saves for games you only played there. Games with Steam Cloud keep their progress." = "Se ne va anche l'accesso a Steam, insieme ai salvataggi dei giochi usati solo lì. I giochi con Steam Cloud mantengono i progressi.";
 
 /* Media Foundation — per-game toggle (Phase 4) */
@@ -286,8 +286,6 @@
 "Shared save folders: %lld" = "Cartelle condivise: %lld";
 
 /* Bottiglia Media Foundation costruita sotto un altro runtime Wine */
-"The Media Foundation bottle was built with %@, but Wine is now %@. Rebuild it to use it again." = "La bottiglia Media Foundation è stata creata con %@, ma ora Wine è %@. Ricostruiscila per tornare a usarla.";
-"%@ started in the normal bottle: the Media Foundation bottle needs rebuilding after the Wine change." = "%@ è stato avviato nella bottiglia normale: la bottiglia Media Foundation va ricostruita dopo il cambio di Wine.";
 
 /* Copertina dei giochi non Steam */
 "Cover" = "Copertina";
@@ -545,3 +543,13 @@
 "Colour" = "Colore";
 "Applies when the game starts from Steam for macOS. From Silo's library (Steam for Windows) it always uses MSync." = "Vale quando il gioco parte da Steam per macOS. Dalla libreria di Silo (Steam per Windows) usa sempre MSync.";
 "Silo's Windows Steam always uses MSync." = "Steam per Windows di Silo usa sempre MSync.";
+"Steam for Windows" = "Steam per Windows";
+"Needs repair" = "Da riparare";
+"Not created" = "Non creata";
+"Repair bottle" = "Ripara";
+"Import the Media Foundation package again to repair the bottle." = "Importa di nuovo il pacchetto Media Foundation per riparare la bottiglia.";
+"Close Steam and the games using the Media Foundation bottle, then repair it." = "Chiudi Steam e i giochi che usano la bottiglia Media Foundation, poi riparala.";
+"Media Foundation bottle repaired." = "Bottiglia Media Foundation riparata.";
+"Updating the bottle for this Wine…" = "Aggiornamento della bottiglia per questo Wine…";
+"Repairing the Media Foundation bottle for this Wine — about a minute…" = "Riparazione della bottiglia Media Foundation per questo Wine: circa un minuto…";
+"%@ started in the normal bottle: the Media Foundation bottle couldn't be repaired. Try Repair in Settings → Media Foundation." = "%@ è partito nella bottiglia normale: non è stato possibile riparare la bottiglia Media Foundation. Prova Ripara in Impostazioni → Media Foundation.";

@@ -11,12 +11,20 @@ the commit message says why.
 ## Unreleased
 
 ### Changed
+- **The Media Foundation tab shows both bottles** — Steam for Windows's and, once created, Steam for macOS's — as Ready
+  or Needs repair, with **Repair** when one needs it. The "Rebuild it" notice is gone: rebuilding lost the bottle's
+  Steam sign-in and the saves not on Steam Cloud, and Silo now repairs the bottle in place.
 - **A Steam game's Sync setting says where it applies.** From Silo's library, a Steam game runs in Silo's Windows
   Steam, which always uses MSync: with Steam for macOS off, the settings now show "MSync" instead of a picker that did
   nothing; with it on, the picker stays — it applies when the game starts from Steam for macOS — and says so. Non-Steam
   games are unchanged.
 
 ### Fixed
+- **Media Foundation videos black again after reinstalling Wine** (as Silo 0.8.0 asked). Wine updates each bottle at
+  its next start and puts its own MP4 reader back in place of Microsoft's: SoulCalibur VI's menu videos were gone.
+  Before a game starts in a Media Foundation bottle, Silo now notices — another Wine, a Wine reinstalled under the
+  same name, or the MP4 reader already replaced — and applies the recipe again first, keeping the bottle. The first
+  start after a Wine change takes about a minute longer.
 - **"OS Error 260" on a game moved from NotProton to Silo in Steam for macOS.** NotProton keeps its settings in the
   game's launch options (`NAME=value %command%`), which only its own library inside Steam understands; macOS Steam took
   the first word as the program to start. For the games on Silo's tool, everything before `%command%` is now removed

@@ -394,20 +394,26 @@ public final class GameLibraryViewModel {
             // The game's bottle and its Steam client have to be the SAME prefix: Steamworks IPC is
             // prefix-scoped, so a game launched into the MF bottle against the normal bottle's client
             // fails SteamAPI_Init and quits on its own.
-            // A bottle built under a different Wine is treated as absent: the recipe's DLLs and registry
-            // entries get regenerated over by a runtime change, so it would launch into a bottle whose MF
-            // support is gone. Falling back to the normal bottle is a KNOWN state (black videos) rather
-            // than an unknown one — but it's said out loud, because the silent version of this is what
-            // makes a runtime change look like a broken game.
-            let mfStale = MediaFoundationInstaller.isStale(
-                inPrefix: paths.steamBottleMF, currentRuntime: backend.wineRuntimeName)
-            let wantsMF = config.envFlags.mediaFoundationNative
-                && MediaFoundationInstaller.isInstalled(inPrefix: paths.steamBottleMF)
-                && !mfStale
-            if config.envFlags.mediaFoundationNative, mfStale {
-                setStatus(String(localized:
-                    "\(game.name) started in the normal bottle: the Media Foundation bottle needs rebuilding after the Wine change."),
-                    actionable: true)
+            // A bottle Wine changed under (another runtime, or the same one reinstalled: its prefix update
+            // re-registers Wine's own modules over the recipe) is repaired first, about a minute, once. One that
+            // can't be repaired falls back to the normal bottle — a KNOWN state (black videos) — said out loud,
+            // because the silent version of this is what makes a runtime change look like a broken game.
+            var wantsMF = false
+            if config.envFlags.mediaFoundationNative, let wine = backend.wineBinaryPath {
+                if case .needsRepair = MediaFoundationInstaller.health(
+                    inPrefix: paths.steamBottleMF, wine: wine, currentRuntime: backend.wineRuntimeName) {
+                    setStatus(String(localized: "Repairing the Media Foundation bottle for this Wine — about a minute…"))
+                }
+                let paths = self.paths, runtime = backend.wineRuntimeName
+                let check = await MediaFoundationInstaller.readyForLaunch(
+                    prefix: paths.steamBottleMF, paths: paths, wine: wine, runtimeName: runtime,
+                    runner: SystemProcessRunner())
+                wantsMF = check.ready
+                if !check.ready, MediaFoundationInstaller.isInstalled(inPrefix: paths.steamBottleMF) {
+                    setStatus(String(localized:
+                        "\(game.name) started in the normal bottle: the Media Foundation bottle couldn't be repaired. Try Repair in Settings → Media Foundation."),
+                        actionable: true)
+                }
             }
             // The MF bottle is a CLONE, so from the first launch on that side the same game accumulates a
             // second, separate set of saves. Re-point the declared folders at the normal bottle's copy

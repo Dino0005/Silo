@@ -35,10 +35,17 @@ struct MediaFoundationView: View {
 
             Section {
                 if vm.bottleReady {
-                    Label("Ready", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                    Button("Remove…", role: .destructive) { confirmingBottleRemoval = true }
-                        .disabled(vm.isWorking)
+                    LabeledContent("Steam for Windows") { healthLabel(vm.windowsBottle) }
+                    if let mac = vm.macBottle {
+                        LabeledContent("Steam for macOS") { healthLabel(mac) }
+                    }
+                    HStack {
+                        if vm.needsRepair {
+                            Button("Repair bottle") { Task { await vm.repair() } }.disabled(vm.isWorking)
+                        }
+                        Button("Remove…", role: .destructive) { confirmingBottleRemoval = true }
+                            .disabled(vm.isWorking)
+                    }
                 } else {
                     Button("Create Media Foundation bottle") { Task { await vm.buildBottle() } }
                         .disabled(!vm.canBuildBottle || vm.isWorking)
@@ -53,7 +60,7 @@ struct MediaFoundationView: View {
             } header: {
                 Text("Media Foundation bottle")
             } footer: {
-                Text("A copy of the Steam bottle with those DLLs installed. It's a separate bottle because the two setups can't coexist — the one that fixes some games stops others from starting. Copying is near-instant and takes almost no extra disk. Its Steam signs in on its own, and only one Steam can run at a time. Turn it on per game in that game's settings.")
+                Text("A copy of the Steam bottle with those DLLs installed. It's a separate bottle because the two setups can't coexist — the one that fixes some games stops others from starting. Copying is near-instant and takes almost no extra disk. Its Steam signs in on its own, and only one Steam can run at a time. Turn it on per game in that game's settings. After Wine is updated or changed, Silo repairs it on its own before the next game starts in it.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
@@ -92,12 +99,6 @@ struct MediaFoundationView: View {
                 }
             }
 
-            if let notice = vm.rebuildNotice {
-                Section {
-                    Label(LocalizedStringKey(notice), systemImage: "exclamationmark.triangle")
-                        .font(.callout)
-                }
-            }
             if let message = vm.statusMessage {
                 Section { Text(LocalizedStringKey(message)).font(.callout).foregroundStyle(.secondary) }
             }
@@ -112,6 +113,18 @@ struct MediaFoundationView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Its Steam sign-in goes with it, along with any saves for games you only played there. Games with Steam Cloud keep their progress.")
+        }
+    }
+
+    /// A bottle's state: ready, or what Wine changed under it.
+    @ViewBuilder private func healthLabel(_ health: MediaFoundationInstaller.Health) -> some View {
+        switch health {
+        case .ready:
+            Label("Ready", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        case .needsRepair:
+            Label("Needs repair", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        case .notInstalled:
+            Text("Not created").foregroundStyle(.secondary)
         }
     }
 

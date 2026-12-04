@@ -131,11 +131,16 @@ public struct NativeSteamLauncher: Sendable {
         let orchestrator = LaunchOrchestrator(runner: runner, linker: GraphicsLinker(), steamClientRoot: steamClientRoot,
                                               spiderMan2Fix: SpiderMan2Fix(paths: paths, runner: self.runner),
                                               dualSenseFolder: DualSenseOptions.folder(supportDir: paths.supportDir))
-        // Native Media Foundation as in the library's Play: only with a ready MF bottle built under this Wine.
-        let mediaFoundation = config.envFlags.mediaFoundationNative
-            && Self.mediaFoundationReady(paths: paths, currentRuntime: backend.wineRuntimeName)
-        if config.envFlags.mediaFoundationNative, !mediaFoundation {
-            log("Media Foundation bottle missing or built under another Wine: using the normal bottle")
+        // Native Media Foundation as in the library's Play: the MF bottle repaired first if Wine changed under it (its
+        // clone once it exists, else the classic MF bottle it is cloned from).
+        var mediaFoundation = false
+        if config.envFlags.mediaFoundationNative {
+            let check = await MediaFoundationInstaller.readyForLaunch(
+                prefix: Self.mediaFoundationPrefix(paths: paths), paths: paths, wine: context.wineBinary,
+                runtimeName: backend.wineRuntimeName, runner: self.runner)
+            check.notes.forEach(log)
+            mediaFoundation = check.ready
+            if !mediaFoundation { log("Media Foundation bottle missing or not repairable: using the normal bottle") }
         }
         let bottle = NativeSteamBottle(paths: paths, runner: runner, mediaFoundation: mediaFoundation)
         log("bottle \(bottle.prefix.path), backend \(chosen), wine \(context.wineBinary.path)")
@@ -243,11 +248,15 @@ public struct NativeSteamLauncher: Sendable {
     /// cloned, the clone itself is (a clone of a stale bottle carries the stale marker too).
     static func mediaFoundationReady(paths: AppPaths, currentRuntime: String?,
                                      fileManager: FileManager = .default) -> Bool {
-        let prefix = BottleCloner.isPrefix(paths.nativeSteamBottleMF, fileManager: fileManager)
-            ? paths.nativeSteamBottleMF : paths.steamBottleMF
+        let prefix = mediaFoundationPrefix(paths: paths, fileManager: fileManager)
         return MediaFoundationInstaller.isInstalled(inPrefix: prefix, fileManager: fileManager)
             && !MediaFoundationInstaller.isStale(inPrefix: prefix, currentRuntime: currentRuntime,
                                                  fileManager: fileManager)
+    }
+
+    /// The MF bottle a game from Steam for macOS uses: `SteamNativeMF` once cloned, else the classic MF bottle it comes from.
+    static func mediaFoundationPrefix(paths: AppPaths, fileManager: FileManager = .default) -> URL {
+        BottleCloner.isPrefix(paths.nativeSteamBottleMF, fileManager: fileManager) ? paths.nativeSteamBottleMF : paths.steamBottleMF
     }
 
     /// The game as Silo models it, from the `appmanifest` in the library the install dir belongs to.

@@ -30,9 +30,17 @@ public final class MediaFoundationViewModel {
     /// every refresh. Defaults to nil so existing callers (and tests) are unaffected: an unstamped bottle
     /// simply never reads as stale.
     private let wineRuntimeName: @MainActor () -> String?
-    /// Non-nil when the bottle was built under a different Wine than the one configured — the pane shows
-    /// this instead of pretending the bottle is usable.
-    public private(set) var rebuildNotice: String?
+    /// Each MF bottle's state: Steam for Windows's (`SteamBottleMF`, built here) and Steam for macOS's
+    /// (`SteamNativeMF`, cloned from it at a game's first start there; nil until then).
+    public private(set) var windowsBottle: MediaFoundationInstaller.Health = .notInstalled
+    public private(set) var macBottle: MediaFoundationInstaller.Health?
+
+    /// Either bottle needs the recipe again. Silo repairs it on its own before a game starts in it; Repair does it now.
+    public var needsRepair: Bool {
+        if case .needsRepair = windowsBottle { return true }
+        if case .needsRepair? = macBottle { return true }
+        return false
+    }
 
     public init(
         importer: MediaFoundationImporter,
@@ -54,20 +62,13 @@ public final class MediaFoundationViewModel {
 
     public func refresh() {
         package = importer.installed()
-        let current = wineRuntimeName()
-        let stale = MediaFoundationInstaller.isStale(
-            inPrefix: paths.steamBottleMF, currentRuntime: current)
-        // A stale bottle is NOT ready: the pane offers to rebuild rather than claiming everything is fine
-        // while the videos it exists for are black again.
-        bottleReady = MediaFoundationInstaller.isInstalled(inPrefix: paths.steamBottleMF) && !stale
-        if stale,
-           let built = MediaFoundationInstaller.builtRuntimeName(inPrefix: paths.steamBottleMF),
-           let current {
-            rebuildNotice = String(localized:
-                "The Media Foundation bottle was built with \(built), but Wine is now \(current). Rebuild it to use it again.")
-        } else {
-            rebuildNotice = nil
-        }
+        let wine = wineBinary(), current = wineRuntimeName()
+        windowsBottle = MediaFoundationInstaller.health(inPrefix: paths.steamBottleMF, wine: wine, currentRuntime: current)
+        macBottle = BottleCloner.isPrefix(paths.nativeSteamBottleMF)
+            ? MediaFoundationInstaller.health(inPrefix: paths.nativeSteamBottleMF, wine: wine, currentRuntime: current)
+            : nil
+        // Built is ready to use: a bottle Wine has since changed gets the recipe again, here or before its next game.
+        bottleReady = windowsBottle != .notInstalled
     }
 
     /// True when there's a Steam bottle to clone from. Building without one would produce a bottle with
@@ -154,6 +155,44 @@ public final class MediaFoundationViewModel {
         }
     }
 
+    /// Apply the recipe again to each bottle that needs it, keeping the bottle (its Steam sign-in, its saves). Not
+    /// while something runs in it: the recipe rewrites DLLs and the registry under it.
+    public func repair() async {
+        guard !isWorking, let package else {
+            if package == nil { statusMessage = String(localized: "Import the Media Foundation package again to repair the bottle.") }
+            return
+        }
+        guard let wine = wineBinary() else {
+            statusMessage = String(localized: "Set up Wine first.")
+            return
+        }
+        let bottles = [(windowsBottle, paths.steamBottleMF), (macBottle ?? .notInstalled, paths.nativeSteamBottleMF)]
+            .filter { if case .needsRepair = $0.0 { return true } else { return false } }.map(\.1)
+        if bottles.contains(where: { WineServerProbe.isLive(prefix: $0) }) {
+            statusMessage = String(localized: "Close Steam and the games using the Media Foundation bottle, then repair it.")
+            return
+        }
+        isWorking = true
+        defer { isWorking = false; progress = nil }
+        statusMessage = nil
+        let box = ProgressBox { [weak self] text in
+            Task { @MainActor in self?.progress = text }
+        }
+        do {
+            for prefix in bottles {
+                try await installer.repair(package: package, inPrefix: prefix, wine: wine, runtimeName: wineRuntimeName(),
+                                           progress: { box.report(Self.describe($0)) })
+            }
+            refresh()
+            statusMessage = needsRepair
+                ? String(localized: "Finished, but the bottle doesn't look ready — try again.")
+                : String(localized: "Media Foundation bottle repaired.")
+        } catch {
+            refresh()
+            statusMessage = Self.describe(error)
+        }
+    }
+
     /// Delete the MF bottle. Its Steam login and any saves that only exist there go with it — the caller
     /// is expected to have confirmed.
     public func removeBottle() async {
@@ -180,6 +219,7 @@ public final class MediaFoundationViewModel {
     // @MainActor isolation would make them implicitly async there.
     nonisolated static func describe(_ stage: MediaFoundationInstaller.Stage) -> String {
         switch stage {
+        case .updatingBottle: "Updating the bottle for this Wine…"
         case .copyingDLLs: "Copying Media Foundation DLLs…"
         case .writingOverrides: "Writing DLL overrides…"
         case .importingRegistry: "Importing registry entries…"

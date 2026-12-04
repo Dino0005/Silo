@@ -223,7 +223,7 @@
 "Importing registry entries…" = "Importing registry entries…";
 "Registering components…" = "Registering components…";
 "Some games' in-game videos come up black because Wine's own Media Foundation can't decode them. Silo can use the real Windows ones instead, but doesn't provide them: point it at a folder containing system32, syswow64, mf.reg and wmf.reg, taken from a Windows installation you're licensed for." = "Some games' in-game videos come up black because Wine's own Media Foundation can't decode them. Silo can use the real Windows ones instead, but doesn't provide them: point it at a folder containing system32, syswow64, mf.reg and wmf.reg, taken from a Windows installation you're licensed for.";
-"A copy of the Steam bottle with those DLLs installed. It's a separate bottle because the two setups can't coexist — the one that fixes some games stops others from starting. Copying is near-instant and takes almost no extra disk. Its Steam signs in on its own, and only one Steam can run at a time. Turn it on per game in that game's settings." = "A copy of the Steam bottle with those DLLs installed. It's a separate bottle because the two setups can't coexist — the one that fixes some games stops others from starting. Copying is near-instant and takes almost no extra disk. Its Steam signs in on its own, and only one Steam can run at a time. Turn it on per game in that game's settings.";
+"A copy of the Steam bottle with those DLLs installed. It's a separate bottle because the two setups can't coexist — the one that fixes some games stops others from starting. Copying is near-instant and takes almost no extra disk. Its Steam signs in on its own, and only one Steam can run at a time. Turn it on per game in that game's settings. After Wine is updated or changed, Silo repairs it on its own before the next game starts in it." = "A copy of the Steam bottle with those DLLs installed. It's a separate bottle because the two setups can't coexist — the one that fixes some games stops others from starting. Copying is near-instant and takes almost no extra disk. Its Steam signs in on its own, and only one Steam can run at a time. Turn it on per game in that game's settings. After Wine is updated or changed, Silo repairs it on its own before the next game starts in it.";
 "Its Steam sign-in goes with it, along with any saves for games you only played there. Games with Steam Cloud keep their progress." = "Its Steam sign-in goes with it, along with any saves for games you only played there. Games with Steam Cloud keep their progress.";
 
 /* Media Foundation — per-game toggle (Phase 4) */
@@ -285,8 +285,6 @@
 "Shared save folders: %lld" = "Shared save folders: %lld";
 
 /* Media Foundation bottle built under a different Wine runtime */
-"The Media Foundation bottle was built with %@, but Wine is now %@. Rebuild it to use it again." = "The Media Foundation bottle was built with %@, but Wine is now %@. Rebuild it to use it again.";
-"%@ started in the normal bottle: the Media Foundation bottle needs rebuilding after the Wine change." = "%@ started in the normal bottle: the Media Foundation bottle needs rebuilding after the Wine change.";
 
 /* Cover art for non-Steam games */
 "Cover" = "Cover";
@@ -543,3 +541,13 @@
 "Colour" = "Colour";
 "Applies when the game starts from Steam for macOS. From Silo's library (Steam for Windows) it always uses MSync." = "Applies when the game starts from Steam for macOS. From Silo's library (Steam for Windows) it always uses MSync.";
 "Silo's Windows Steam always uses MSync." = "Silo's Windows Steam always uses MSync.";
+"Steam for Windows" = "Steam for Windows";
+"Needs repair" = "Needs repair";
+"Not created" = "Not created";
+"Repair bottle" = "Repair bottle";
+"Import the Media Foundation package again to repair the bottle." = "Import the Media Foundation package again to repair the bottle.";
+"Close Steam and the games using the Media Foundation bottle, then repair it." = "Close Steam and the games using the Media Foundation bottle, then repair it.";
+"Media Foundation bottle repaired." = "Media Foundation bottle repaired.";
+"Updating the bottle for this Wine…" = "Updating the bottle for this Wine…";
+"Repairing the Media Foundation bottle for this Wine — about a minute…" = "Repairing the Media Foundation bottle for this Wine — about a minute…";
+"%@ started in the normal bottle: the Media Foundation bottle couldn't be repaired. Try Repair in Settings → Media Foundation." = "%@ started in the normal bottle: the Media Foundation bottle couldn't be repaired. Try Repair in Settings → Media Foundation.";
