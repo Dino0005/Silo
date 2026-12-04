@@ -44,7 +44,8 @@ struct GameTileCard<Artwork: View, Subtitle: View, MenuItems: View>: View {
 
     @ViewBuilder private var layout: some View {
         switch style {
-        case .classic:
+        // The Dashboard draws its own tiles (`DashboardView`), so a card never sees it — classic if one did.
+        case .classic, .dashboard:
             VStack(alignment: .leading, spacing: 0) {
                 artworkBox(aspect: TileStyle.headerAspect)
                 info(titleLines: 1).padding()

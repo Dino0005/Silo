@@ -104,6 +104,50 @@ public struct SteamArtworkStore: Sendable {
         return nil
     }
 
+    // MARK: Hero + logo, for the Dashboard style
+
+    /// The two extra images the Dashboard draws: the wide hero behind the selected game, and its title logo.
+    public enum Asset: Sendable, CaseIterable {
+        case hero, logo
+
+        /// The CDN's (and the Steam client's cache's) file name.
+        var remoteName: String {
+            switch self {
+            case .hero: "library_hero.jpg"
+            case .logo: "logo.png"
+            }
+        }
+
+        /// Its name here, next to the header: `<appID>-hero.jpg`, `<appID>-logo.png`.
+        func localName(appID: Int) -> String {
+            switch self {
+            case .hero: "\(appID)-hero.jpg"
+            case .logo: "\(appID)-logo.png"
+            }
+        }
+    }
+
+    /// The stored copy of `asset`, or nil.
+    public func cached(_ asset: Asset, appID: Int) -> URL? {
+        let url = dir.appendingPathComponent(asset.localName(appID: appID), isDirectory: false)
+        return fileManager.fileExists(atPath: url.path) ? url : nil
+    }
+
+    /// Fetches `asset` from the CDN and stores it once; nil (nothing stored) when the app has none — newer
+    /// apps keep these under hashed asset URLs only.
+    public func refresh(_ asset: Asset, appID: Int, session: URLSession = .shared) async -> URL? {
+        guard let url = URL(string: "https://cdn.cloudflare.steamstatic.com/steam/apps/\(appID)/\(asset.remoteName)"),
+              let data = await Self.fetch(url, session: session) else { return nil }
+        let file = dir.appendingPathComponent(asset.localName(appID: appID), isDirectory: false)
+        do {
+            try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+            try data.write(to: file, options: .atomic)
+            return file
+        } catch {
+            return nil
+        }
+    }
+
     /// nil for anything that isn't a 200 with a body — a 404 has to read as "no image", not as an image.
     private static func fetch(_ url: URL, session: URLSession) async -> Data? {
         guard let (data, response) = try? await session.data(from: url),

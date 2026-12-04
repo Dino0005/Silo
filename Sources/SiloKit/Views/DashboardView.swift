@@ -1,0 +1,385 @@
+import SwiftUI
+import AppKit
+
+/// The Dashboard style: the library as a console home screen (after the PS5's, by way of Arcane's Spotlight).
+/// One row of square tiles across the top; the selected game's Steam hero art fills the window behind it,
+/// with its logo, its tags and a Play button at the foot. ←/→ move the selection, Return plays it.
+///
+/// Experimental — branch `stile-dashboard`. Picked as a fourth Tile Style, so the grid stays one click away.
+struct DashboardView: View {
+    @Environment(AppEnvironment.self) private var env
+    let entries: [LibraryEntry]
+    let onSettings: (LibraryEntry) -> Void
+    let onDetails: (LibraryEntry) -> Void
+
+    /// The selected game, remembered across launches like the PS5's last-played tile.
+    @AppStorage("dashboardSelection") private var selectedID = ""
+    @ViewState private var uninstallTarget: SteamApp?
+    @ViewState private var removeTarget: ManualGame?
+    @FocusState private var focused: Bool
+
+    private static let tileSide: CGFloat = 96
+    private static let selectedSide: CGFloat = 132
+
+    var body: some View {
+        let selected = entries.first { $0.id == selectedID } ?? entries.first
+        ZStack(alignment: .topLeading) {
+            backdrop(selected)
+            VStack(alignment: .leading, spacing: 0) {
+                tileRow(selected: selected)
+                Spacer(minLength: 0)
+                if let selected { infoPanel(selected) }
+            }
+        }
+        .environment(\.colorScheme, .dark)
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .onAppear { focused = true }
+        .onKeyPress(.leftArrow) { move(by: -1, from: selected); return .handled }
+        .onKeyPress(.rightArrow) { move(by: 1, from: selected); return .handled }
+        .onKeyPress(.return) {
+            if let selected { play(selected) }
+            return .handled
+        }
+        // `presenting:` so the closures get the game: SwiftUI clears the target before a button's action runs.
+        .confirmationDialog("Uninstall \(uninstallTarget?.name ?? "")?",
+                            isPresented: Binding(get: { uninstallTarget != nil },
+                                                 set: { if !$0 { uninstallTarget = nil } }),
+                            titleVisibility: .visible, presenting: uninstallTarget) { game in
+            Button("Uninstall", role: .destructive) { Task { await env.gameLibrary.uninstall(game) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Asks the bottle's Steam to uninstall this game. You can reinstall it anytime.")
+        }
+        .confirmationDialog("Remove \(removeTarget?.name ?? "")?",
+                            isPresented: Binding(get: { removeTarget != nil },
+                                                 set: { if !$0 { removeTarget = nil } }),
+                            titleVisibility: .visible, presenting: removeTarget) { game in
+            Button("Remove", role: .destructive) { Task { await env.gameLibrary.removeManual(game) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Removes it from your library. The installed files on disk are left untouched.")
+        }
+    }
+
+    // MARK: Backdrop
+
+    /// The hero, cross-faded as the selection moves, darkened toward the foot and the left where the text sits.
+    @ViewBuilder private func backdrop(_ entry: LibraryEntry?) -> some View {
+        ZStack {
+            Color.black
+            if let entry {
+                DashboardHero(entry: entry)
+                    .id(entry.id)
+                    .transition(.opacity)
+            }
+            LinearGradient(colors: [.black.opacity(0.55), .clear, .black.opacity(0.85)],
+                           startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [.black.opacity(0.6), .clear],
+                           startPoint: .leading, endPoint: .center)
+        }
+        .animation(.easeInOut(duration: 0.35), value: entry?.id)
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+
+    // MARK: Tile row
+
+    private func tileRow(selected: LibraryEntry?) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(entries) { entry in
+                        let isSelected = entry.id == selected?.id
+                        DashboardTile(entry: entry, isSelected: isSelected,
+                                      side: isSelected ? Self.selectedSide : Self.tileSide)
+                            .id(entry.id)
+                            .onTapGesture(count: 2) { onDetails(entry) }
+                            .onTapGesture { select(entry) }
+                            .contextMenu { menuItems(entry) }
+                    }
+                }
+                .padding(.horizontal, 40)
+                .padding(.vertical, 18)
+                .animation(.spring(duration: 0.28), value: selected?.id)
+            }
+            .frame(height: Self.selectedSide + 36 + 22)
+            .onChange(of: selectedID) { _, id in
+                withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
+            }
+            .onAppear { if let id = selected?.id { proxy.scrollTo(id, anchor: .center) } }
+        }
+    }
+
+    // MARK: Info panel
+
+    @ViewBuilder private func infoPanel(_ entry: LibraryEntry) -> some View {
+        let lib = env.gameLibrary
+        VStack(alignment: .leading, spacing: 14) {
+            DashboardLogo(entry: entry)
+                .id(entry.id)
+                .frame(maxWidth: 460, maxHeight: 150, alignment: .bottomLeading)
+            HStack(spacing: 8) { subtitle(entry) }
+            HStack(spacing: 12) {
+                playButton(entry)
+                Button { onDetails(entry) } label: {
+                    Image(systemName: "info").frame(width: 22, height: 22)
+                }
+                .buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.large)
+                .help("Show details")
+                Button { onSettings(entry) } label: {
+                    Image(systemName: "gearshape").frame(width: 22, height: 22)
+                }
+                .buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.large)
+                .help("Edit settings")
+                Menu { menuItems(entry) } label: {
+                    Image(systemName: "ellipsis").frame(width: 22, height: 22)
+                }
+                .menuStyle(.button).buttonStyle(.bordered).buttonBorderShape(.circle)
+                .controlSize(.large).menuIndicator(.hidden).fixedSize()
+            }
+            if let message = lib.statusMessage {
+                Text(LocalizedStringKey(message)).font(.callout).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 48)
+        .padding(.bottom, 44)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private func subtitle(_ entry: LibraryEntry) -> some View {
+        let lib = env.gameLibrary
+        switch entry {
+        case .steam(let game):
+            if let size = lib.sizeString(game) {
+                Text(size).font(.callout).foregroundStyle(.secondary)
+            }
+            if let badges = lib.steamBadges[game.appID] {
+                BackendTag(choice: badges.graphics)
+                if badges.mediaFoundation { MediaFoundationTag() }
+            }
+        case .manual(let game):
+            Text("Non-Steam game").font(.callout).foregroundStyle(.secondary)
+            BackendTag(choice: game.graphics)
+        }
+    }
+
+    @ViewBuilder private func playButton(_ entry: LibraryEntry) -> some View {
+        let lib = env.gameLibrary
+        if isBusy(entry) {
+            Button {} label: {
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Launching…") }
+                    .frame(minWidth: 140)
+            }
+            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.extraLarge)
+            .disabled(true)
+        } else {
+            Button { play(entry) } label: {
+                Label("Play", systemImage: "play.fill").frame(minWidth: 140)
+            }
+            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.extraLarge)
+            .disabled(!lib.canLaunch)
+        }
+    }
+
+    @ViewBuilder private func menuItems(_ entry: LibraryEntry) -> some View {
+        switch entry {
+        case .steam(let game):
+            SteamGameMenuItems(game: game, onDetails: { onDetails(entry) },
+                               onSettings: { onSettings(entry) },
+                               onUninstall: { uninstallTarget = game })
+        case .manual(let game):
+            ManualGameMenuItems(game: game, onSettings: { onSettings(entry) },
+                                onRemove: { removeTarget = game })
+        }
+    }
+
+    // MARK: Actions
+
+    private func select(_ entry: LibraryEntry) {
+        selectedID = entry.id
+        focused = true
+    }
+
+    private func move(by step: Int, from current: LibraryEntry?) {
+        guard !entries.isEmpty else { return }
+        let index = current.flatMap { c in entries.firstIndex { $0.id == c.id } } ?? 0
+        selectedID = entries[min(max(index + step, 0), entries.count - 1)].id
+    }
+
+    private func isBusy(_ entry: LibraryEntry) -> Bool {
+        switch entry {
+        case .steam(let game): env.gameLibrary.isBusy(game)
+        case .manual(let game): env.gameLibrary.isBusy(game)
+        }
+    }
+
+    private func play(_ entry: LibraryEntry) {
+        let lib = env.gameLibrary
+        guard lib.canLaunch, !isBusy(entry) else { return }
+        switch entry {
+        case .steam(let game): Task { await lib.play(game) }
+        case .manual(let game): Task { await lib.playManual(game) }
+        }
+    }
+}
+
+// MARK: - Pieces
+
+/// The Steam app ID whose art a dashboard entry borrows: its own, or a manual game's association.
+private extension LibraryEntry {
+    var artAppID: Int? {
+        switch self {
+        case .steam(let game): game.appID
+        case .manual(let game): game.steamAppID
+        }
+    }
+}
+
+/// One square tile of the row: the portrait cover cropped square (or a manual game's own art), a white ring
+/// and the title under it when selected.
+private struct DashboardTile: View {
+    @Environment(AppEnvironment.self) private var env
+    let entry: LibraryEntry
+    let isSelected: Bool
+    let side: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            art
+                .frame(width: side, height: side)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(.white.opacity(isSelected ? 0.95 : 0.12), lineWidth: isSelected ? 3 : 1)
+                }
+                .shadow(color: .black.opacity(isSelected ? 0.5 : 0.25), radius: isSelected ? 14 : 6, y: 4)
+                .opacity(isSelected ? 1 : 0.82)
+            Text(TileStyle.displayTitle(entry.name))
+                .font(.callout.weight(.semibold))
+                .lineLimit(1)
+                .frame(width: side, alignment: .leading)
+                .opacity(isSelected ? 1 : 0)
+        }
+        .contentShape(Rectangle())
+        .help(Text(verbatim: entry.name))
+    }
+
+    @ViewBuilder private var art: some View {
+        switch entry {
+        case .steam(let game):
+            SteamPortraitArt(appID: game.appID) { SteamHeaderArt(game: game) }
+        case .manual(let game):
+            let own = ManualGameArtwork(exe: game.executablePath,
+                                        cover: CoverArtStore(coversDir: env.paths.coversDir)
+                                            .url(named: game.coverArtFileName))
+            if let appID = game.steamAppID {
+                SteamPortraitArt(appID: appID) { own }
+            } else {
+                own
+            }
+        }
+    }
+}
+
+/// The selected game's full-window background: its Steam hero, else its tile art blown up and blurred.
+private struct DashboardHero: View {
+    let entry: LibraryEntry
+
+    var body: some View {
+        if let appID = entry.artAppID {
+            SteamAssetArt(appID: appID, asset: .hero) { blurred }
+        } else {
+            blurred
+        }
+    }
+
+    @ViewBuilder private var blurred: some View {
+        Group {
+            switch entry {
+            case .steam(let game): SteamHeaderArt(game: game)
+            case .manual(let game): ManualGameArtwork(exe: game.executablePath)
+            }
+        }
+        .blur(radius: 40)
+        .overlay(Color.black.opacity(0.3))
+    }
+}
+
+/// The selected game's title: Steam's transparent logo where there is one, else the name in large type.
+private struct DashboardLogo: View {
+    let entry: LibraryEntry
+
+    var body: some View {
+        if let appID = entry.artAppID {
+            SteamAssetArt(appID: appID, asset: .logo, contentMode: .fit) { title }
+                .shadow(color: .black.opacity(0.6), radius: 12)
+        } else {
+            title
+        }
+    }
+
+    private var title: some View {
+        Text(TileStyle.displayTitle(entry.name))
+            .font(.system(size: 44, weight: .bold))
+            .lineLimit(2)
+            .minimumScaleFactor(0.6)
+            .shadow(color: .black.opacity(0.6), radius: 10)
+            .frame(maxHeight: .infinity, alignment: .bottomLeading)
+    }
+}
+
+/// A Steam hero or logo: the stored copy, else the bottle's Steam cache, else the CDN — asked once per session
+/// per app — with `fallback` meanwhile and whenever none exists.
+struct SteamAssetArt<Fallback: View>: View {
+    @Environment(AppEnvironment.self) private var env
+    let appID: Int
+    let asset: SteamArtworkStore.Asset
+    var contentMode: ContentMode = .fill
+    @ViewBuilder let fallback: () -> Fallback
+    @ViewState private var image: NSImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: contentMode)
+            } else {
+                fallback()
+            }
+        }
+        .task(id: appID) { await load() }
+    }
+
+    private func load() async {
+        image = nil
+        let store = SteamArtworkStore(dir: env.paths.artworkDir)
+        let appID = appID, asset = asset
+        if let stored = store.cached(asset, appID: appID), let loaded = NSImage(contentsOf: stored) {
+            image = loaded
+            return
+        }
+        let dirs = AppPaths.SteamBottleKind.allCases.map { env.paths.steamBottleClientDir($0) }
+        // Off the main actor: the bottles can live on a slow external drive.
+        let local = await Task.detached { () -> URL? in
+            switch asset {
+            case .hero: SteamLibraryCache.hero(appID: appID, clientDirs: dirs)
+            case .logo: SteamLibraryCache.logo(appID: appID, clientDirs: dirs)
+            }
+        }.value
+        if let local, let loaded = NSImage(contentsOf: local) {
+            image = loaded
+            return
+        }
+        let key = "\(appID)-\(asset)"
+        guard !AssetFetchMemo.tried.contains(key) else { return }
+        AssetFetchMemo.tried.insert(key)
+        let fetched = await Task.detached { await store.refresh(asset, appID: appID) }.value
+        if let fetched, let loaded = NSImage(contentsOf: fetched) { image = loaded }
+    }
+}
+
+/// Hero/logo fetches already asked of the CDN this session (a 404 isn't retried on every selection).
+@MainActor enum AssetFetchMemo {
+    static var tried: Set<String> = []
+}

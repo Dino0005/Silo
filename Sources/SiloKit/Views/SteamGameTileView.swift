@@ -139,7 +139,6 @@ struct GameAppIcon<Fallback: View>: View {
 
 struct SteamGameTileView: View {
     @Environment(AppEnvironment.self) private var env
-    @Environment(\.openWindow) private var openWindow
     let game: SteamApp
     let onSettings: () -> Void
     let onDetails: () -> Void
@@ -170,12 +169,24 @@ struct SteamGameTileView: View {
                 if badges.mediaFoundation { MediaFoundationTag() }
             }
         } menuItems: {
-            menuItems()
+            SteamGameMenuItems(game: game, onDetails: onDetails, onSettings: onSettings,
+                               onUninstall: { confirmingUninstall = true })
         }
         .uninstallConfirmation(game: game, isPresented: $confirmingUninstall, library: env.gameLibrary)
     }
+}
 
-    @ViewBuilder private func menuItems() -> some View {
+/// A Steam game's menu — the tile's "…" and context menu, and the Dashboard's. The uninstall confirmation
+/// stays with whoever shows the menu (`onUninstall`), since a menu item can't host a dialog.
+struct SteamGameMenuItems: View {
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.openWindow) private var openWindow
+    let game: SteamApp
+    let onDetails: () -> Void
+    let onSettings: () -> Void
+    let onUninstall: () -> Void
+
+    var body: some View {
         Button("Details…", action: onDetails)
         Button("Settings…", action: onSettings)
         Button("View Log") {
@@ -237,6 +248,6 @@ struct SteamGameTileView: View {
             Button("View on Steam Store") { NSWorkspace.shared.open(store) }
         }
         Divider()
-        Button("Uninstall…", role: .destructive) { confirmingUninstall = true }
+        Button("Uninstall…", role: .destructive, action: onUninstall)
     }
 }

@@ -11,6 +11,9 @@ enum TileStyle: String, CaseIterable, Identifiable {
     case icons
     /// Steam's portrait cover filling the tile, the info on a glass panel at its foot.
     case portrait
+    /// Not a tile at all — the whole library becomes a console-style dashboard (`DashboardView`): one row of
+    /// square tiles, the selected game's hero art behind it. Experimental (branch `stile-dashboard`).
+    case dashboard
 
     var id: String { rawValue }
 

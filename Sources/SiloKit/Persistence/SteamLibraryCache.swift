@@ -26,6 +26,32 @@ public enum SteamLibraryCache {
         return nil
     }
 
+    /// The wide hero image (`library_hero.jpg`, 1920×620) behind a game's page in Steam's library — the
+    /// Dashboard style's background.
+    public static func hero(appID: Int, clientDirs: [URL], fileManager: FileManager = .default) -> URL? {
+        asset("library_hero.jpg", appID: appID, clientDirs: clientDirs, fileManager: fileManager)
+    }
+
+    /// The game's transparent title logo (`logo.png`), drawn over the hero.
+    public static func logo(appID: Int, clientDirs: [URL], fileManager: FileManager = .default) -> URL? {
+        asset("logo.png", appID: appID, clientDirs: clientDirs, fileManager: fileManager)
+    }
+
+    /// `name` at the top of the app's folder, else inside one of its content-hash sub-folders.
+    private static func asset(_ name: String, appID: Int, clientDirs: [URL],
+                              fileManager: FileManager) -> URL? {
+        for client in clientDirs {
+            let dir = client.appendingPathComponent("appcache/librarycache/\(appID)", isDirectory: true)
+            guard let names = try? fileManager.contentsOfDirectory(atPath: dir.path) else { continue }
+            if names.contains(name) { return dir.appendingPathComponent(name) }
+            for sub in names.sorted() {
+                let candidate = dir.appendingPathComponent(sub).appendingPathComponent(name)
+                if fileManager.fileExists(atPath: candidate.path) { return candidate }
+            }
+        }
+        return nil
+    }
+
     private static func rank(_ name: String) -> Int {
         switch name {
         case "library_600x900_2x.jpg": 0

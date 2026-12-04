@@ -422,6 +422,7 @@
 "Classic" = "Classica";
 "Icons" = "Icone";
 "Portrait" = "Verticale";
+"Dashboard" = "Dashboard";
 "Games in the Steam bottle get the display's full Retina resolution instead of a scaled one. Try changing it if a game's window or text comes out the wrong size. Applies from the next launch." = "I giochi della bottiglia di Steam usano la piena risoluzione Retina dello schermo invece di una ridotta. Prova a cambiarla se la finestra o il testo di un gioco hanno la dimensione sbagliata. Vale dal prossimo avvio.";
 "Where a game's Create Shortcut puts the app that starts it." = "Dove Crea collegamento mette l'app che avvia il gioco.";
 "Bottle setup" = "Configurazione della bottiglia";

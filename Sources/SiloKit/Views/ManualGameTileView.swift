@@ -6,7 +6,6 @@ import AppKit
 /// a Desktop shortcut, Finder, and Remove (which forgets the entry, not the files).
 struct ManualGameTileView: View {
     @Environment(AppEnvironment.self) private var env
-    @Environment(\.openWindow) private var openWindow
     let game: ManualGame
     let onSettings: () -> Void
     /// Opens the game card. Called instead of `onSettings` only when the game has a Steam association —
@@ -38,7 +37,7 @@ struct ManualGameTileView: View {
             Text("Non-Steam game").font(.caption).foregroundStyle(.secondary)
             BackendTag(choice: game.graphics)
         } menuItems: {
-            menuItems()
+            ManualGameMenuItems(game: game, onSettings: onSettings, onRemove: { confirmingRemove = true })
         }
         .confirmationDialog("Remove \(game.name)?", isPresented: $confirmingRemove, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { Task { await env.gameLibrary.removeManual(game) } }
@@ -47,8 +46,18 @@ struct ManualGameTileView: View {
             Text("Removes it from your library. The installed files on disk are left untouched.")
         }
     }
+}
 
-    @ViewBuilder private func menuItems() -> some View {
+/// A manual game's menu — the tile's "…" and context menu, and the Dashboard's. The remove confirmation
+/// stays with whoever shows the menu (`onRemove`).
+struct ManualGameMenuItems: View {
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.openWindow) private var openWindow
+    let game: ManualGame
+    let onSettings: () -> Void
+    let onRemove: () -> Void
+
+    var body: some View {
         Button("Settings…", action: onSettings)
         Button("View Log") {
             openWindow(id: LogTarget.windowID,
@@ -90,7 +99,7 @@ struct ManualGameTileView: View {
             NSWorkspace.shared.activateFileViewerSelecting([game.executablePath])
         }
         Divider()
-        Button("Remove…", role: .destructive) { confirmingRemove = true }
+        Button("Remove…", role: .destructive, action: onRemove)
     }
 }
 

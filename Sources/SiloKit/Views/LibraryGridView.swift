@@ -194,6 +194,7 @@ struct LibraryGridView: View {
                 Text("Classic").tag(TileStyle.classic)
                 Text("Icons").tag(TileStyle.icons)
                 Text("Portrait").tag(TileStyle.portrait)
+                Text("Dashboard").tag(TileStyle.dashboard)
             }
             .pickerStyle(.inline)
         } label: {
@@ -259,6 +260,22 @@ struct LibraryGridView: View {
         return [GridItem(.adaptive(minimum: minimum), spacing: 16)]
     }
 
+    private func openSettings(for entry: LibraryEntry) {
+        switch entry {
+        case .steam(let game): settingsTarget = game
+        case .manual(let game): manualSettingsTarget = game
+        }
+    }
+
+    /// A manual game without a Steam association has no card to show — its settings, as its tile does.
+    private func openDetails(for entry: LibraryEntry) {
+        switch entry {
+        case .steam(let game): detailTarget = game
+        case .manual(let game):
+            if game.steamAppID == nil { manualSettingsTarget = game } else { manualDetailTarget = game }
+        }
+    }
+
     @ViewBuilder
     private func grid(_ lib: GameLibraryViewModel, entries: [LibraryEntry]) -> some View {
         Group {
@@ -280,6 +297,8 @@ struct LibraryGridView: View {
             case .error(let message):
                 ContentUnavailableView("Couldn't load the library", systemImage: "exclamationmark.triangle",
                     description: Text(LocalizedStringKey(message))).frame(maxWidth: .infinity, maxHeight: .infinity)
+            case _ where tileStyle == .dashboard:
+                DashboardView(entries: entries, onSettings: openSettings(for:), onDetails: openDetails(for:))
             default:
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 16) {
@@ -304,7 +323,8 @@ struct LibraryGridView: View {
         // An inset rather than a row of its own: the grid scrolls under it and its last row can still be
         // scrolled clear of it. Regular glass, not clear: the text has to stay readable over any cover.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let message = lib.statusMessage {
+            // The Dashboard shows the status under its Play button instead.
+            if tileStyle != .dashboard, let message = lib.statusMessage {
                 Text(LocalizedStringKey(message)).font(.callout)
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)

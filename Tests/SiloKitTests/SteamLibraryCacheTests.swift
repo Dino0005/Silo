@@ -65,6 +65,58 @@ struct SteamLibraryCacheTests {
         #expect(SteamLibraryCache.portrait(appID: 8, clientDirs: [empty, other]) == nil)
         #expect(SteamLibraryCache.portrait(appID: 7, clientDirs: []) == nil)
     }
+
+    @Test("Finds the hero and the logo, flat or hashed, and not the blurred hero")
+    func heroAndLogo() throws {
+        let client = try makeClient()
+        try touch(client, "440/library_hero_blur.jpg")
+        #expect(SteamLibraryCache.hero(appID: 440, clientDirs: [client]) == nil)
+        try touch(client, "440/library_hero.jpg")
+        try touch(client, "440/logo.png")
+        #expect(SteamLibraryCache.hero(appID: 440, clientDirs: [client])?.lastPathComponent == "library_hero.jpg")
+        #expect(SteamLibraryCache.logo(appID: 440, clientDirs: [client])?.lastPathComponent == "logo.png")
+        try touch(client, "9/ab12/logo.png")
+        #expect(SteamLibraryCache.logo(appID: 9, clientDirs: [client])?
+                    .deletingLastPathComponent().lastPathComponent == "ab12")
+        #expect(SteamLibraryCache.hero(appID: 9, clientDirs: [client]) == nil)
+    }
+}
+
+@Suite("SteamArtworkStore hero + logo")
+struct SteamArtworkHeroLogoTests {
+
+    private func cdn(_ appID: Int, _ name: String) -> String {
+        "https://cdn.cloudflare.steamstatic.com/steam/apps/\(appID)/\(name)"
+    }
+
+    private func makeStore() -> SteamArtworkStore {
+        SteamArtworkStore(dir: FileManager.default.temporaryDirectory
+            .appendingPathComponent("silo-hero-\(UUID().uuidString)", isDirectory: true))
+    }
+
+    @Test("Stores each asset under its own name")
+    func stores() async throws {
+        let session = FakeURLProtocol.makeSession()
+        FakeURLProtocol.stub(cdn(990101, "library_hero.jpg"), data: Data("hero".utf8), session: session)
+        FakeURLProtocol.stub(cdn(990101, "logo.png"), data: Data("logo".utf8), session: session)
+        let store = makeStore()
+        #expect(store.cached(.hero, appID: 990101) == nil)
+        let hero = try #require(await store.refresh(.hero, appID: 990101, session: session))
+        let logo = try #require(await store.refresh(.logo, appID: 990101, session: session))
+        #expect(hero.lastPathComponent == "990101-hero.jpg")
+        #expect(logo.lastPathComponent == "990101-logo.png")
+        #expect(try Data(contentsOf: hero) == Data("hero".utf8))
+        #expect(store.cached(.logo, appID: 990101) == logo)
+    }
+
+    @Test("A 404 stores nothing")
+    func missing() async {
+        let session = FakeURLProtocol.makeSession()
+        FakeURLProtocol.stub(cdn(990102, "library_hero.jpg"), statusCode: 404, data: Data(), session: session)
+        let store = makeStore()
+        #expect(await store.refresh(.hero, appID: 990102, session: session) == nil)
+        #expect(store.cached(.hero, appID: 990102) == nil)
+    }
 }
 
 @Suite("SteamArtworkStore portrait")
