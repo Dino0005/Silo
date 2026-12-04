@@ -23,14 +23,15 @@ struct DashboardView: View {
 
     var body: some View {
         let selected = entries.first { $0.id == selectedID } ?? entries.first
-        ZStack(alignment: .topLeading) {
-            backdrop(selected)
-            VStack(alignment: .leading, spacing: 0) {
-                tileRow(selected: selected)
-                Spacer(minLength: 0)
-                if let selected { infoPanel(selected) }
-            }
+        VStack(alignment: .leading, spacing: 0) {
+            tileRow(selected: selected)
+            Spacer(minLength: 0)
+            if let selected { infoPanel(selected) }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // A background, not a ZStack sibling: a 1920×620 hero filling the height is far wider than the window,
+        // and as a sibling it sized the whole stack — the row started off-screen and the Play panel fell below it.
+        .background { backdrop(selected) }
         .environment(\.colorScheme, .dark)
         .focusable()
         .focusEffectDisabled()
@@ -70,7 +71,10 @@ struct DashboardView: View {
         ZStack {
             Color.black
             if let entry {
-                DashboardHero(entry: entry)
+                // Drawn inside a box the size of the window, so it's cropped to it rather than sizing it.
+                Color.clear
+                    .overlay { DashboardHero(entry: entry) }
+                    .clipped()
                     .id(entry.id)
                     .transition(.opacity)
             }
