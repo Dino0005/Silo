@@ -17,6 +17,8 @@ struct DashboardView: View {
     @ViewState private var uninstallTarget: SteamApp?
     @ViewState private var removeTarget: ManualGame?
     @FocusState private var focused: Bool
+    /// The dashboard's width, so the selected tile can tell whether its title still fits on its right.
+    @ViewState private var dashboardWidth: CGFloat = 0
 
     /// Steam's portrait covers are 2:3, so a tile is that shape and the whole cover shows.
     private static let tileWidth: CGFloat = 100
@@ -31,6 +33,8 @@ struct DashboardView: View {
             if let selected { infoPanel(selected) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .coordinateSpace(.named(DashboardTile.space))
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { dashboardWidth = $0 }
         // A background, not a ZStack sibling: a 1920×620 hero filling the height is far wider than the window,
         // and as a sibling it sized the whole stack — the row started off-screen and the Play panel fell below it.
         .background { backdrop(selected) }
@@ -100,7 +104,7 @@ struct DashboardView: View {
                         let isSelected = entry.id == selected?.id
                         DashboardTile(entry: entry, isSelected: isSelected,
                                       width: isSelected ? Self.selectedWidth : Self.tileWidth,
-                                      aspect: Self.coverAspect)
+                                      aspect: Self.coverAspect, dashboardWidth: dashboardWidth)
                             .id(entry.id)
                             .onTapGesture(count: 2) { onDetails(entry) }
                             .onTapGesture { select(entry) }
@@ -252,27 +256,45 @@ private struct DashboardTile: View {
     let isSelected: Bool
     let width: CGFloat
     let aspect: CGFloat
+    let dashboardWidth: CGFloat
+    /// The tile's right edge and the title's width, measured — to put the title on the left when it would
+    /// run out of the window on the right (the last games of the row).
+    @ViewState private var tileMaxX: CGFloat = 0
+    @ViewState private var titleWidth: CGFloat = 0
+
+    nonisolated static let space = "dashboard"
+    private static let titleGap: CGFloat = 16
+    /// The selected tile's glass rim.
+    private static let rim: CGFloat = 5
 
     var body: some View {
+        let titleOnLeft = isSelected && dashboardWidth > 0
+            && tileMaxX + Self.titleGap + titleWidth > dashboardWidth - 24
         art
             .frame(width: width, height: width / aspect)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(.white.opacity(isSelected ? 0.95 : 0.12), lineWidth: isSelected ? 3 : 1)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(.white.opacity(isSelected ? 0 : 0.12), lineWidth: 1)
             }
+            // The selection is a Liquid Glass frame around the cover rather than an opaque white ring.
+            .padding(isSelected ? Self.rim : 0)
+            .modifier(SelectionGlass(isOn: isSelected, cornerRadius: 14 + Self.rim))
             .shadow(color: .black.opacity(isSelected ? 0.5 : 0.25), radius: isSelected ? 14 : 6, y: 4)
             .opacity(isSelected ? 1 : 0.82)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).maxX } action: { tileMaxX = $0 }
             // The title beside the tile's foot, under the smaller tiles, as on Arcane: an overlay, so it takes
-            // no room in the row and the next tile stays close. One line; a long title runs on under the row.
-            .overlay(alignment: .bottomLeading) {
+            // no room in the row and the next tile stays close. One line; on the left when the right is too short.
+            .overlay(alignment: titleOnLeft ? .bottomTrailing : .bottomLeading) {
                 if isSelected {
                     Text(entry.name)
                         .font(.title3.weight(.semibold))
                         .lineLimit(1)
                         .fixedSize()
                         .shadow(color: .black.opacity(0.7), radius: 6)
-                        .offset(x: width + 16)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { titleWidth = $0 }
+                        .offset(x: titleOnLeft ? -(width + 2 * Self.rim + Self.titleGap)
+                                               : width + 2 * Self.rim + Self.titleGap)
                         .allowsHitTesting(false)
                         .transition(.opacity)
                 }
@@ -294,6 +316,28 @@ private struct DashboardTile: View {
             } else {
                 own
             }
+        }
+    }
+}
+
+/// Liquid Glass behind the selected cover: the cover covers its middle, so only a translucent rim shows.
+/// Before macOS 26, a blurred material with a light edge.
+private struct SelectionGlass: ViewModifier {
+    let isOn: Bool
+    let cornerRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        if !isOn {
+            content
+        } else if #available(macOS 26, *) {
+            content.glassEffect(.regular.tint(.white.opacity(0.12)), in: .rect(cornerRadius: cornerRadius))
+        } else {
+            content
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(.white.opacity(0.35), lineWidth: 1)
+                }
         }
     }
 }
