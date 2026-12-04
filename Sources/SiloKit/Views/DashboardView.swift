@@ -18,8 +18,10 @@ struct DashboardView: View {
     @ViewState private var removeTarget: ManualGame?
     @FocusState private var focused: Bool
 
-    private static let tileSide: CGFloat = 96
-    private static let selectedSide: CGFloat = 132
+    /// Steam's portrait covers are 2:3, so a tile is that shape and the whole cover shows.
+    private static let tileWidth: CGFloat = 100
+    private static let selectedWidth: CGFloat = 132
+    private static let coverAspect: CGFloat = 2.0 / 3.0
 
     var body: some View {
         let selected = entries.first { $0.id == selectedID } ?? entries.first
@@ -97,7 +99,8 @@ struct DashboardView: View {
                     ForEach(entries) { entry in
                         let isSelected = entry.id == selected?.id
                         DashboardTile(entry: entry, isSelected: isSelected,
-                                      side: isSelected ? Self.selectedSide : Self.tileSide)
+                                      width: isSelected ? Self.selectedWidth : Self.tileWidth,
+                                      aspect: Self.coverAspect)
                             .id(entry.id)
                             .onTapGesture(count: 2) { onDetails(entry) }
                             .onTapGesture { select(entry) }
@@ -108,7 +111,7 @@ struct DashboardView: View {
                 .padding(.vertical, 18)
                 .animation(.spring(duration: 0.28), value: selected?.id)
             }
-            .frame(height: Self.selectedSide + 36 + 22)
+            .frame(height: Self.selectedWidth / Self.coverAspect + 36)
             .onChange(of: selectedID) { _, id in
                 withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
             }
@@ -241,18 +244,19 @@ private extension LibraryEntry {
     }
 }
 
-/// One square tile of the row: the portrait cover cropped square (or a manual game's own art), a white ring
-/// and the title under it when selected.
+/// One tile of the row: the whole portrait cover (or a manual game's own art) in a rounded 2:3 card. The
+/// selected one is larger, ringed in white, with its full title beside it, as on Arcane's and the PS5's.
 private struct DashboardTile: View {
     @Environment(AppEnvironment.self) private var env
     let entry: LibraryEntry
     let isSelected: Bool
-    let side: CGFloat
+    let width: CGFloat
+    let aspect: CGFloat
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        HStack(alignment: .center, spacing: 16) {
             art
-                .frame(width: side, height: side)
+                .frame(width: width, height: width / aspect)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -260,11 +264,15 @@ private struct DashboardTile: View {
                 }
                 .shadow(color: .black.opacity(isSelected ? 0.5 : 0.25), radius: isSelected ? 14 : 6, y: 4)
                 .opacity(isSelected ? 1 : 0.82)
-            Text(TileStyle.displayTitle(entry.name))
-                .font(.callout.weight(.semibold))
-                .lineLimit(1)
-                .frame(width: side, alignment: .leading)
-                .opacity(isSelected ? 1 : 0)
+            if isSelected {
+                Text(TileStyle.displayTitle(entry.name))
+                    .font(.title3.weight(.semibold))
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: 200, alignment: .leading)
+                    .shadow(color: .black.opacity(0.6), radius: 6)
+                    .transition(.opacity)
+            }
         }
         .contentShape(Rectangle())
         .help(Text(verbatim: entry.name))
@@ -293,7 +301,7 @@ private struct DashboardHero: View {
 
     var body: some View {
         if let appID = entry.artAppID {
-            SteamAssetArt(appID: appID, asset: .hero) { blurred }
+            SteamAssetArt(appID: appID, asset: .hero, contentMode: .fit, backdrop: true) { blurred }
         } else {
             blurred
         }
@@ -341,12 +349,29 @@ struct SteamAssetArt<Fallback: View>: View {
     let appID: Int
     let asset: SteamArtworkStore.Asset
     var contentMode: ContentMode = .fill
+    /// Drawn as a window backdrop: the whole image fitted (nothing cropped) over a blurred copy of itself
+    /// filling the rest, its edges faded into that copy so there's no seam.
+    var backdrop = false
     @ViewBuilder let fallback: () -> Fallback
     @ViewState private var image: NSImage?
 
     var body: some View {
         Group {
-            if let image {
+            if let image, backdrop {
+                ZStack {
+                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+                        .blur(radius: 50)
+                        .overlay(Color.black.opacity(0.35))
+                    Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+                        .mask {
+                            LinearGradient(stops: [.init(color: .clear, location: 0),
+                                                   .init(color: .black, location: 0.12),
+                                                   .init(color: .black, location: 0.88),
+                                                   .init(color: .clear, location: 1)],
+                                           startPoint: .top, endPoint: .bottom)
+                        }
+                }
+            } else if let image {
                 Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: contentMode)
             } else {
                 fallback()
