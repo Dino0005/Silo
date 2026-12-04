@@ -96,7 +96,10 @@ struct GameSettingsSheet: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
-            PerformanceFlagsSection(flags: $vm.config.envFlags, graphics: vm.config.graphics)
+            // Silo's own Play always starts a Steam game in its Windows Steam bottle, on MSync; only Steam for
+            // macOS honours the choice.
+            PerformanceFlagsSection(flags: $vm.config.envFlags, graphics: vm.config.graphics,
+                                    sync: NativeSteamSetup(paths: env.paths).isEnabled ? .macSteamOnly : .fixedMSync)
             if game.appID == DepthFix.steamAppID {
                 DepthFixSection(flags: $vm.config.envFlags)
             }

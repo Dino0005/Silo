@@ -541,3 +541,5 @@
 "Light bar colour" = "Light bar colour";
 "The DualSense's light bar while the game has it: blue unless you choose a colour here. A colour the game sets itself still wins." = "The DualSense's light bar while the game has it: blue unless you choose a colour here. A colour the game sets itself still wins.";
 "Colour" = "Colour";
+"Applies when the game starts from Steam for macOS. From Silo's library (Steam for Windows) it always uses MSync." = "Applies when the game starts from Steam for macOS. From Silo's library (Steam for Windows) it always uses MSync.";
+"Silo's Windows Steam always uses MSync." = "Silo's Windows Steam always uses MSync.";

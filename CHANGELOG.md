@@ -10,6 +10,12 @@ the commit message says why.
 
 ## Unreleased
 
+### Changed
+- **A Steam game's Sync setting says where it applies.** From Silo's library, a Steam game runs in Silo's Windows
+  Steam, which always uses MSync: with Steam for macOS off, the settings now show "MSync" instead of a picker that did
+  nothing; with it on, the picker stays — it applies when the game starts from Steam for macOS — and says so. Non-Steam
+  games are unchanged.
+
 ### Fixed
 - **"OS Error 260" on a game moved from NotProton to Silo in Steam for macOS.** NotProton keeps its settings in the
   game's launch options (`NAME=value %command%`), which only its own library inside Steam understands; macOS Steam took

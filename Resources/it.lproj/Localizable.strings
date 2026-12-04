@@ -543,3 +543,5 @@
 "Light bar colour" = "Colore della barra luminosa";
 "The DualSense's light bar while the game has it: blue unless you choose a colour here. A colour the game sets itself still wins." = "La barra luminosa del DualSense mentre il gioco ha il pad: blu, se qui non scegli un colore. Un colore impostato dal gioco vince comunque.";
 "Colour" = "Colore";
+"Applies when the game starts from Steam for macOS. From Silo's library (Steam for Windows) it always uses MSync." = "Vale quando il gioco parte da Steam per macOS. Dalla libreria di Silo (Steam per Windows) usa sempre MSync.";
+"Silo's Windows Steam always uses MSync." = "Steam per Windows di Silo usa sempre MSync.";

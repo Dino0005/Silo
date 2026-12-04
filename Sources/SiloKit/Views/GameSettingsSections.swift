@@ -8,12 +8,33 @@ struct PerformanceFlagsSection: View {
     /// `D3DM_MTL4`, a D3DMetal option, and does nothing there. `.auto` still shows it: it resolves to GPTK
     /// for most games, and hiding it there would remove a choice that does apply.
     var graphics: GraphicsChoice = .auto
+    /// How the Sync choice reaches the game. A Steam game started from Silo's library runs in Silo's Windows Steam
+    /// bottle, always on MSync (`Silo.enforceMsync`: the game shares the Steam client's wineserver); only a start
+    /// from Steam for macOS honours the choice (user, 2026-12-03/04).
+    var sync: SyncChoice = .editable
     private var metalBackendApplies: Bool { graphics != .dxmt }
+
+    enum SyncChoice {
+        /// A non-Steam game: its own bottle takes the choice.
+        case editable
+        /// A Steam game with Steam for macOS off: MSync, shown as a fact rather than a picker.
+        case fixedMSync
+        /// A Steam game with Steam for macOS on: the picker, saying where it applies.
+        case macSteamOnly
+    }
 
     var body: some View {
         Section {
-            Picker("Sync", selection: $flags.syncMode) {
-                ForEach(SyncMode.allCases) { Text(LocalizedStringKey($0.displayName)).tag($0) }
+            if sync == .fixedMSync {
+                LabeledContent("Sync") { Text(verbatim: "MSync") }
+            } else {
+                Picker("Sync", selection: $flags.syncMode) {
+                    ForEach(SyncMode.allCases) { Text(LocalizedStringKey($0.displayName)).tag($0) }
+                }
+                if sync == .macSteamOnly {
+                    Text("Applies when the game starts from Steam for macOS. From Silo's library (Steam for Windows) it always uses MSync.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Toggle("Advertise AVX (Rosetta)", isOn: $flags.advertiseAVX)
             Toggle("Performance HUD (FPS / frame time)", isOn: $flags.metalHUD)
@@ -35,10 +56,16 @@ struct PerformanceFlagsSection: View {
             Text("Performance")
         } footer: {
             // Two versions: the picker's explanation has no business here when the picker isn't.
-            Text(metalBackendApplies
-                 ? "MSync + advertise-AVX is the recommended Apple-Silicon baseline. The Performance HUD overlays live FPS/frame time on the game. MetalFX upscales for more FPS; Raytracing needs an M3 or newer. Metal backend picks the renderer GPTK's DirectX 12 path translates through: Automatic follows Apple's default — Metal 3 on macOS 26, Metal 4 on macOS 27 and later. If a game regressed after a GPTK update, try Metal 3 first. GPTK only."
-                 : "MSync + advertise-AVX is the recommended Apple-Silicon baseline. The Performance HUD overlays live FPS/frame time on the game. MetalFX upscales for more FPS; Raytracing needs an M3 or newer.")
-                .font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 4) {
+                if sync != .editable {
+                    Text("Silo's Windows Steam always uses MSync.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Text(metalBackendApplies
+                     ? "MSync + advertise-AVX is the recommended Apple-Silicon baseline. The Performance HUD overlays live FPS/frame time on the game. MetalFX upscales for more FPS; Raytracing needs an M3 or newer. Metal backend picks the renderer GPTK's DirectX 12 path translates through: Automatic follows Apple's default — Metal 3 on macOS 26, Metal 4 on macOS 27 and later. If a game regressed after a GPTK update, try Metal 3 first. GPTK only."
+                     : "MSync + advertise-AVX is the recommended Apple-Silicon baseline. The Performance HUD overlays live FPS/frame time on the game. MetalFX upscales for more FPS; Raytracing needs an M3 or newer.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 }
