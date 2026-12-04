@@ -119,7 +119,17 @@ struct DashboardView: View {
             .onChange(of: selectedID) { _, id in
                 withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
             }
-            .onAppear { if let id = selected?.id { proxy.scrollTo(id, anchor: .center) } }
+            // Bring a selection remembered from last time into view. Not in `onAppear`: the row isn't laid out
+            // yet then and the scroll did nothing, leaving the selected tile off-screen. Once more a moment
+            // later, after the covers have loaded and the row has its final width.
+            .task {
+                for delay in [30, 250] {
+                    try? await Task.sleep(for: .milliseconds(delay))
+                    if let id = (entries.first { $0.id == selectedID } ?? entries.first)?.id {
+                        proxy.scrollTo(id, anchor: .center)
+                    }
+                }
+            }
         }
     }
 
@@ -330,13 +340,20 @@ private struct SelectionGlass: ViewModifier {
         if !isOn {
             content
         } else if #available(macOS 26, *) {
-            content.glassEffect(.regular.tint(.white.opacity(0.12)), in: .rect(cornerRadius: cornerRadius))
+            // White-tinted, with a light outer edge, so the selection stands out over any backdrop.
+            content
+                .glassEffect(.regular.tint(.white.opacity(0.4)), in: .rect(cornerRadius: cornerRadius))
+                .overlay {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(.white.opacity(0.6), lineWidth: 1.5)
+                }
         } else {
             content
+                .background(.white.opacity(0.35), in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .strokeBorder(.white.opacity(0.35), lineWidth: 1)
+                        .strokeBorder(.white.opacity(0.6), lineWidth: 1.5)
                 }
         }
     }
