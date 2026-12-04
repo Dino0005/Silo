@@ -19,8 +19,6 @@ struct DashboardView: View {
     @FocusState private var focused: Bool
     /// The dashboard's width, so the selected tile can tell whether its title still fits on its right.
     @ViewState private var dashboardWidth: CGFloat = 0
-    /// The row's scroll position, by tile id — the selection kept in view (see `tileRow`).
-    @ViewState private var scrolledID: String?
 
     /// Steam's portrait covers are 2:3, so a tile is that shape and the whole cover shows.
     private static let tileWidth: CGFloat = 100
@@ -113,25 +111,28 @@ struct DashboardView: View {
                             .contextMenu { menuItems(entry) }
                     }
                 }
-                .scrollTargetLayout()
                 .padding(.horizontal, 40)
                 .padding(.vertical, 18)
                 .animation(.spring(duration: 0.28), value: selected?.id)
             }
-            .scrollPosition(id: $scrolledID, anchor: .center)
             .frame(height: Self.selectedWidth / Self.coverAspect + 36)
             .onChange(of: selectedID) { _, id in
                 withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
             }
-            // Bring a selection remembered from last time into view. Timed attempts did nothing: Silo builds
-            // this view before its window is on screen, so the row had no size yet. Instead the position is
-            // state SwiftUI applies once the row exists, and is applied again each time the row gets a width.
-            .onAppear { scrolledID = selected?.id }
+            // Bring a selection remembered from last time into view. The library fills in after the dashboard
+            // appears (measured: 0 games, then 2, then all 12 some seconds later), so it's scrolled to whenever
+            // the list changes, and whenever the row gets a width — not once on appear, when it isn't there yet.
+            .onChange(of: entries.map(\.id)) { _, _ in scrollToSelection(proxy) }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-                guard width > 0, let id = (entries.first { $0.id == selectedID } ?? entries.first)?.id else { return }
-                Task { @MainActor in proxy.scrollTo(id, anchor: .center) }
+                if width > 0 { scrollToSelection(proxy) }
             }
         }
+    }
+
+    private func scrollToSelection(_ proxy: ScrollViewProxy) {
+        guard entries.contains(where: { $0.id == selectedID }) else { return }
+        let id = selectedID
+        Task { @MainActor in proxy.scrollTo(id, anchor: .center) }
     }
 
     // MARK: Info panel
@@ -484,3 +485,4 @@ struct SteamAssetArt<Fallback: View>: View {
 @MainActor enum AssetFetchMemo {
     static var tried: Set<String> = []
 }
+
