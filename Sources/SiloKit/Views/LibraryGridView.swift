@@ -607,14 +607,36 @@ struct BottlesDisconnectedView: View {
 }
 
 /// Forces the hosting window to the dark appearance while `dark`, and hands it back to the system otherwise.
+///
+/// Setting it once isn't enough: SwiftUI puts the window's appearance back to the system's about two seconds
+/// later (measured with a log: DarkAqua, then nil/Aqua), and the title went black again. So the window's
+/// `appearance` is watched, and put back as long as the Dashboard wants it dark.
 private struct WindowAppearance: NSViewRepresentable {
     let dark: Bool
 
-    func makeNSView(context: Context) -> NSView { NSView() }
+    func makeNSView(context: Context) -> AppearanceHolder { AppearanceHolder() }
 
-    func updateNSView(_ view: NSView, context: Context) {
-        let appearance = dark ? NSAppearance(named: .darkAqua) : nil
-        // The view isn't in its window yet on the first update — apply it once it is.
-        DispatchQueue.main.async { view.window?.appearance = appearance }
+    func updateNSView(_ view: AppearanceHolder, context: Context) {
+        view.dark = dark
+    }
+
+    final class AppearanceHolder: NSView {
+        var dark = false { didSet { apply() } }
+        private var observation: NSKeyValueObservation?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observation = window?.observe(\.appearance) { [weak self] _, _ in
+                // Asynchronously: never set the property from inside its own change notification.
+                DispatchQueue.main.async { self?.apply() }
+            }
+            apply()
+        }
+
+        private func apply() {
+            guard let window else { return }
+            let wanted: NSAppearance? = dark ? NSAppearance(named: .darkAqua) : nil
+            if window.appearance?.name != wanted?.name { window.appearance = wanted }
+        }
     }
 }
