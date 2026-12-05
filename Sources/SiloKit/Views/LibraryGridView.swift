@@ -46,8 +46,10 @@ struct LibraryGridView: View {
         }
         .navigationTitle("Library")
         // The Dashboard is dark whatever the system setting; without this the window's title ("Library",
-        // the game count) stayed black on its dark backdrop and couldn't be read.
-        .preferredColorScheme(showLibrary && tileStyle == .dashboard ? .dark : nil)
+        // the game count) stayed black on its dark backdrop and couldn't be read. Set on the window itself, not
+        // with `.preferredColorScheme`: switching that back to nil restored the window's light background but
+        // left the text dark-mode white — the other tile styles came back white on white.
+        .background(WindowAppearance(dark: showLibrary && tileStyle == .dashboard))
         // Loaded ahead of the first click, and retried at each launch until Steam is installed.
         .task(id: lib.isSteamLaunching) {
             guard showLibrary, throbber == nil else { return }
@@ -601,5 +603,18 @@ struct BottlesDisconnectedView: View {
             Button("Check Again") { Task { await env.refreshLibraryIfReady() } }
                 .buttonStyle(.borderedProminent)
         }
+    }
+}
+
+/// Forces the hosting window to the dark appearance while `dark`, and hands it back to the system otherwise.
+private struct WindowAppearance: NSViewRepresentable {
+    let dark: Bool
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        let appearance = dark ? NSAppearance(named: .darkAqua) : nil
+        // The view isn't in its window yet on the first update — apply it once it is.
+        DispatchQueue.main.async { view.window?.appearance = appearance }
     }
 }
