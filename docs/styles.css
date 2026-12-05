@@ -337,9 +337,20 @@ h3 {
   box-shadow: 0 40px 100px rgba(0, 0, 0, 0.62);
 }
 
-/* The second layout (Dashboard) under the first (Classic). */
-.hero-shot img + img {
+/* Each screenshot with its layout's name under it; the second (Dashboard) below the first (Classic). */
+.hero-shot figure {
+  margin: 0;
+}
+
+.hero-shot figure + figure {
   margin-top: clamp(28px, 4vw, 48px);
+}
+
+.hero-shot figcaption {
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 0.92rem;
+  text-align: center;
 }
 
 /* ---------- buttons ---------- */
