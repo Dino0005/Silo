@@ -45,6 +45,9 @@ struct LibraryGridView: View {
             }
         }
         .navigationTitle("Library")
+        // The Dashboard is dark whatever the system setting; without this the window's title ("Library",
+        // the game count) stayed black on its dark backdrop and couldn't be read.
+        .preferredColorScheme(showLibrary && tileStyle == .dashboard ? .dark : nil)
         // Loaded ahead of the first click, and retried at each launch until Steam is installed.
         .task(id: lib.isSteamLaunching) {
             guard showLibrary, throbber == nil else { return }

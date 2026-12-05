@@ -417,7 +417,10 @@ private struct DashboardDescription: View {
     @ViewState private var text: String?
 
     var body: some View {
-        Group {
+        // A ZStack with a Color.clear, not a bare `if`: modifiers on a view that is empty (no text yet) never
+        // run, so the `.task` that fetches the text never started and the description never appeared.
+        ZStack(alignment: .bottomLeading) {
+            Color.clear.frame(width: 1, height: 1)
             if let text {
                 Text(text)
                     .font(.body)
