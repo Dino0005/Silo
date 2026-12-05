@@ -119,6 +119,10 @@ struct DashboardView: View {
                 .animation(.spring(duration: 0.28), value: selected?.id)
             }
             .frame(height: Self.selectedWidth / Self.coverAspect + 36)
+            // Drawing past the row's bounds: Liquid Glass casts its own soft halo in an active window, and the
+            // row's clip cut it into a dark rectangle on the backdrop (gone when the window was inactive, where
+            // glass goes flat — that's how it was told apart from the tile's shadow).
+            .scrollClipDisabled()
             .onChange(of: selectedID) { _, id in
                 withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
             }
