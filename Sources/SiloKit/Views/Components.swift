@@ -81,6 +81,20 @@ struct GameArtworkPlaceholder: View {
     }
 }
 
+/// What the uninstall confirmation says: which Steam is asked — the bottle's, or macOS Steam with the "Use Steam for
+/// macOS in Silo" option on (`MacSteamHandoff`), which then asks for its own confirmation.
+struct UninstallMessage: View {
+    let viaMacSteam: Bool
+
+    var body: some View {
+        if viaMacSteam {
+            Text("Asks Steam for macOS to uninstall this game — it asks you to confirm too. You can reinstall it anytime.")
+        } else {
+            Text("Asks the bottle's Steam to uninstall this game. You can reinstall it anytime.")
+        }
+    }
+}
+
 extension View {
     /// The shared "Uninstall this game?" confirmation used by both the tile and the detail view.
     func uninstallConfirmation(
@@ -90,7 +104,7 @@ extension View {
             Button("Uninstall", role: .destructive) { Task { await library.uninstall(game) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Asks the bottle's Steam to uninstall this game. You can reinstall it anytime.")
+            UninstallMessage(viaMacSteam: library.usesMacSteam)
         }
     }
 }

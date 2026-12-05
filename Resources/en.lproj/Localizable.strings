@@ -9,6 +9,8 @@
 "Add a non-Steam .exe game" = "Add a non-Steam .exe game";
 "Advertise AVX (Rosetta)" = "Advertise AVX (Rosetta)";
 "Asks the bottle's Steam to uninstall this game. You can reinstall it anytime." = "Asks the bottle's Steam to uninstall this game. You can reinstall it anytime.";
+"Uninstall %@?" = "Uninstall %@?";
+"Asks Steam for macOS to uninstall this game — it asks you to confirm too. You can reinstall it anytime." = "Asks Steam for macOS to uninstall this game — it asks you to confirm too. You can reinstall it anytime.";
 "Auto-detect" = "Auto-detect";
 "Automatic is using %@ — GPTK couldn't run this game." = "Automatic is using %@ — GPTK couldn't run this game.";
 "Automatic picks the backend per game — 32-bit games use DXMT, others use GPTK / D3DMetal. Using DXMT requires installing it in Settings → DXMT. Takes effect next launch." = "Automatic picks the backend per game — 32-bit games use DXMT, others use GPTK / D3DMetal. Using DXMT requires installing it in Settings → DXMT. Takes effect next launch.";

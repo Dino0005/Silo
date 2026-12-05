@@ -59,6 +59,8 @@ public final class GameLibraryViewModel {
     /// The "Use Steam for macOS in Silo" option: the hand-off to macOS Steam while it's on, nil while off. Asked at
     /// each click, so switching the option needs no restart. Set by `AppEnvironment`; off in tests unless set.
     public var macSteamRoute: @MainActor () -> MacSteamHandoff? = { nil }
+    /// Whether the library's Steam actions go to macOS Steam right now (the uninstall confirmation says so).
+    public var usesMacSteam: Bool { macSteamRoute() != nil }
     /// True while "Steam (Silo)" is being opened from the toolbar (the button shows the spinner meanwhile).
     private var macSteamOpening = false
     /// A Play that needs the other bottle's Steam shut down first. Non-nil puts the confirmation in

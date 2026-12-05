@@ -93,7 +93,7 @@ struct DashboardView: View {
             Button("Uninstall", role: .destructive) { Task { await env.gameLibrary.uninstall(game) } }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("Asks the bottle's Steam to uninstall this game. You can reinstall it anytime.")
+            UninstallMessage(viaMacSteam: env.gameLibrary.usesMacSteam)
         }
         .confirmationDialog("Remove \(removeTarget?.name ?? "")?",
                             isPresented: Binding(get: { removeTarget != nil },
