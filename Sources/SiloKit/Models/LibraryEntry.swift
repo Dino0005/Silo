@@ -6,6 +6,8 @@ public enum LibraryKindFilter: String, CaseIterable, Identifiable, Sendable {
     case all
     case steam
     case nonSteam
+    /// Both kinds, only the games played at least once, the most recent first (as on a console home).
+    case recent
 
     public var id: String { rawValue }
 }
@@ -33,17 +35,27 @@ public enum LibraryEntry: Sendable, Hashable, Identifiable {
     /// The entries the filter lets through, both kinds merged and sorted by name (case- and
     /// locale-aware, the same comparison the Steam and manual lists already use on their own).
     /// Ties fall back to `id` so equal names keep a stable order between redraws.
-    public static func merged(steam: [SteamApp], manual: [ManualGame],
-                              filter: LibraryKindFilter) -> [LibraryEntry] {
+    ///
+    /// `.recent` instead keeps only the entries `lastPlayed` has a date for, newest first (name on a tie).
+    public static func merged(steam: [SteamApp], manual: [ManualGame], filter: LibraryKindFilter,
+                              lastPlayed: (LibraryEntry) -> Date? = { _ in nil }) -> [LibraryEntry] {
         var entries: [LibraryEntry] = []
         if filter != .nonSteam { entries += steam.map(LibraryEntry.steam) }
         if filter != .steam { entries += manual.map(LibraryEntry.manual) }
-        return entries.sorted { lhs, rhs in
-            switch lhs.name.localizedCaseInsensitiveCompare(rhs.name) {
-            case .orderedAscending: true
-            case .orderedDescending: false
-            case .orderedSame: lhs.id < rhs.id
-            }
+        if filter == .recent {
+            let dated = entries.compactMap { entry in lastPlayed(entry).map { (entry, $0) } }
+            return dated.sorted { lhs, rhs in
+                lhs.1 != rhs.1 ? lhs.1 > rhs.1 : byName(lhs.0, rhs.0)
+            }.map(\.0)
+        }
+        return entries.sorted(by: byName)
+    }
+
+    private static func byName(_ lhs: LibraryEntry, _ rhs: LibraryEntry) -> Bool {
+        switch lhs.name.localizedCaseInsensitiveCompare(rhs.name) {
+        case .orderedAscending: true
+        case .orderedDescending: false
+        case .orderedSame: lhs.id < rhs.id
         }
     }
 }

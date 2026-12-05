@@ -14,6 +14,9 @@ public struct SteamApp: Codable, Sendable, Hashable, Identifiable {
     public let bytesToDownload: Int64?
     public let buildID: Int?
     public let lastUpdated: Date?
+    /// Steam's own `LastPlayed` — set when the game was started through Steam (Silo's launches are recorded
+    /// separately, in `GameConfig.lastPlayed`). nil when Steam writes `0`: never played from Steam.
+    public let lastPlayed: Date?
     /// Steam's `LastOwner` — the SteamID64 of the account that owns/installed this app. Steam writes `0`
     /// for the shared system packages it auto-installs (Steamworks Common Redistributables, runtimes,
     /// tools) rather than games the user owns. Used to keep those out of the library.
@@ -31,6 +34,7 @@ public struct SteamApp: Codable, Sendable, Hashable, Identifiable {
         bytesToDownload: Int64? = nil,
         buildID: Int? = nil,
         lastUpdated: Date? = nil,
+        lastPlayed: Date? = nil,
         lastOwner: Int64? = nil,
         libraryPath: URL
     ) {
@@ -43,6 +47,7 @@ public struct SteamApp: Codable, Sendable, Hashable, Identifiable {
         self.bytesToDownload = bytesToDownload
         self.buildID = buildID
         self.lastUpdated = lastUpdated
+        self.lastPlayed = lastPlayed
         self.lastOwner = lastOwner
         self.libraryPath = libraryPath
     }

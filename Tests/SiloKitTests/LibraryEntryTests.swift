@@ -49,6 +49,31 @@ struct LibraryEntryTests {
 
     @Test("Raw values are persisted — they must not change")
     func rawValues() {
-        #expect(LibraryKindFilter.allCases.map(\.rawValue) == ["all", "steam", "nonSteam"])
+        #expect(LibraryKindFilter.allCases.map(\.rawValue) == ["all", "steam", "nonSteam", "recent"])
+    }
+
+    @Test("Recent keeps only played games of both kinds, newest first, name on a tie")
+    func recent() {
+        let never = steam(1, "Never Played"), old = steam(2, "Old"), tieB = steam(3, "B Tie")
+        let fresh = manual("Fresh"), tieA = manual("A Tie")
+        let t = Date(timeIntervalSince1970: 1_000_000)
+        let dates: [String: Date] = [
+            LibraryEntry.steam(old).id: t,
+            LibraryEntry.manual(fresh).id: t.addingTimeInterval(500),
+            LibraryEntry.steam(tieB).id: t.addingTimeInterval(100),
+            LibraryEntry.manual(tieA).id: t.addingTimeInterval(100),
+        ]
+        let entries = LibraryEntry.merged(steam: [never, old, tieB], manual: [fresh, tieA], filter: .recent,
+                                          lastPlayed: { dates[$0.id] })
+        #expect(entries.map(\.name) == ["Fresh", "A Tie", "B Tie", "Old"])
+    }
+
+    @Test("Without play dates, Recent is empty — and the other filters ignore the dates")
+    func recentNeedsDates() {
+        let s = [steam(1, "B")], m = [manual("A")]
+        #expect(LibraryEntry.merged(steam: s, manual: m, filter: .recent).isEmpty)
+        let backwards = LibraryEntry.merged(steam: s, manual: m, filter: .all,
+                                            lastPlayed: { $0.name == "B" ? Date() : .distantPast })
+        #expect(backwards.map(\.name) == ["A", "B"])
     }
 }

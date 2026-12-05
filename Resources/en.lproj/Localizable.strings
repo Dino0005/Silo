@@ -414,6 +414,9 @@
 "Filter" = "Filter";
 "Filter games" = "Filter games";
 "Non-Steam" = "Non-Steam";
+"Recently Played" = "Recently Played";
+"No games played yet" = "No games played yet";
+"Games you launch appear here, the most recent first." = "Games you launch appear here, the most recent first.";
 "Show" = "Show";
 "Steam" = "Steam";
 "Tile Style" = "Tile Style";

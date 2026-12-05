@@ -108,6 +108,18 @@ struct AppManifestDecoderTests {
         #expect(try app("1659899091").lastUpdated == Date(timeIntervalSince1970: 1_659_899_091))
     }
 
+    @Test("LastPlayed: a real epoch is read, 0 (never played from Steam) or absent is nil")
+    func lastPlayed() throws {
+        func app(_ lp: String?) throws -> SteamApp {
+            let kv = lp.map { #""LastPlayed" "\#($0)""# } ?? ""
+            let text = #""AppState" { "appid" "1" "name" "X" "installdir" "x" \#(kv) }"#
+            return try decoder.decode(text: text, libraryPath: lib)
+        }
+        #expect(try app("1796426665").lastPlayed == Date(timeIntervalSince1970: 1_796_426_665))
+        #expect(try app("0").lastPlayed == nil)
+        #expect(try app(nil).lastPlayed == nil)
+    }
+
     @Test("Missing StateFlags falls back to rawValue 0 and is not fully installed")
     func missingStateFlags() throws {
         let app = try decoder.decode(text: #""AppState" { "appid" "1" "name" "X" "installdir" "x" }"#, libraryPath: lib)

@@ -26,6 +26,10 @@ public final class GameLibraryViewModel {
     /// separately in config.json. Rather than have every tile hit the store, the library caches the two
     /// facts a badge needs when it loads, and refreshes them when a game's settings are saved.
     public private(set) var steamBadges: [Int: SteamGameBadges] = [:]
+    /// When each Steam game was last played, keyed by appID: the later of Silo's own record
+    /// (`GameConfig.lastPlayed`, any Silo launch) and Steam's `LastPlayed` (a start from Steam itself).
+    /// Refreshed with the badges and on every launch, for the Recently Played filter.
+    public private(set) var steamLastPlayed: [Int: Date] = [:]
 
     public struct SteamGameBadges: Sendable, Equatable {
         /// The choice as SET — not what Automatic later learned. Matching the manual tiles matters more
@@ -200,6 +204,14 @@ public final class GameLibraryViewModel {
             : visible.filter { $0.name.localizedCaseInsensitiveContains(searchText) }
     }
 
+    /// When `entry` was last played, or nil if never — the Recently Played filter's key.
+    public func lastPlayed(_ entry: LibraryEntry) -> Date? {
+        switch entry {
+        case .steam(let game): steamLastPlayed[game.appID]
+        case .manual(let game): game.lastPlayed
+        }
+    }
+
     public func isBusy(_ game: SteamApp) -> Bool { busyGames.contains(game.appID) }
     public func isBusy(_ game: ManualGame) -> Bool { manualBusyIDs.contains(game.id) }
 
@@ -273,6 +285,10 @@ public final class GameLibraryViewModel {
     func refreshSteamBadges() async {
         let state = await configStore.load()
         let mfReady = MediaFoundationInstaller.isInstalled(inPrefix: paths.steamBottleMF)
+        steamLastPlayed = Dictionary(uniqueKeysWithValues: games.compactMap { game in
+            let dates = [state.config(for: game.appID).lastPlayed, game.lastPlayed].compactMap { $0 }
+            return dates.max().map { (game.appID, $0) }
+        })
         steamBadges = Dictionary(uniqueKeysWithValues: games.map { game in
             let config = state.config(for: game.appID)
             return (game.appID, SteamGameBadges(
@@ -486,7 +502,9 @@ public final class GameLibraryViewModel {
             // (green button / ⌃⌘F) actually makes the content fill the screen — if it doesn't, the
             // virtual-desktop approach is a dead end regardless of geometry.
             do {
-                _ = try await configStore.updateGame(appID: game.appID) { $0.lastPlayed = Date() }
+                let now = Date()
+                _ = try await configStore.updateGame(appID: game.appID) { $0.lastPlayed = now }
+                steamLastPlayed[game.appID] = now
                 setStatus(String(localized: "Launched \(game.name)."))
             } catch {
                 // The game IS running, but config.json is unwritable — say so (settings won't stick either).
@@ -681,7 +699,11 @@ public final class GameLibraryViewModel {
                                        playLink: .playManual(id: game.id)))
             // See the matching NOTE in play(above) — reverted for the same reason.
             do {
-                _ = try await configStore.updateManualGame(id: game.id) { $0.lastPlayed = Date() }
+                let now = Date()
+                _ = try await configStore.updateManualGame(id: game.id) { $0.lastPlayed = now }
+                if let index = manualGames.firstIndex(where: { $0.id == game.id }) {
+                    manualGames[index].lastPlayed = now
+                }
                 setStatus(String(localized: "Launched \(game.name)."))
             } catch {
                 // The game IS running, but config.json is unwritable — say so (settings won't stick either).

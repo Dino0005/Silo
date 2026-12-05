@@ -32,7 +32,8 @@ struct LibraryGridView: View {
     var body: some View {
         @Bindable var lib = env.gameLibrary
         // Compute the filter+sort ONCE; reused by the subtitle count + the grid.
-        let shown = LibraryEntry.merged(steam: lib.filtered, manual: lib.filteredManual, filter: kindFilter)
+        let shown = LibraryEntry.merged(steam: lib.filtered, manual: lib.filteredManual, filter: kindFilter,
+                                        lastPlayed: lib.lastPlayed)
         let showLibrary = env.setupComplete && onboardingDone
         Group {
             if env.bottlesDisconnected {
@@ -188,6 +189,7 @@ struct LibraryGridView: View {
                 Text("All").tag(LibraryKindFilter.all)
                 Text("Steam").tag(LibraryKindFilter.steam)
                 Text("Non-Steam").tag(LibraryKindFilter.nonSteam)
+                Text("Recently Played").tag(LibraryKindFilter.recent)
             }
             .pickerStyle(.inline)
             Picker("Tile Style", selection: $tileStyle) {
@@ -297,6 +299,11 @@ struct LibraryGridView: View {
             case .error(let message):
                 ContentUnavailableView("Couldn't load the library", systemImage: "exclamationmark.triangle",
                     description: Text(LocalizedStringKey(message))).frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Recently Played with nothing played yet would be a blank page — say why it's empty.
+            case _ where kindFilter == .recent && entries.isEmpty && lib.searchText.isEmpty:
+                ContentUnavailableView("No games played yet", systemImage: "clock",
+                    description: Text("Games you launch appear here, the most recent first."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             case _ where tileStyle == .dashboard:
                 DashboardView(entries: entries, onSettings: openSettings(for:), onDetails: openDetails(for:))
             default:
