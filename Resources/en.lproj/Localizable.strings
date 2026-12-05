@@ -353,6 +353,7 @@
 "“Steam (Silo)” isn't installed: turn Steam for macOS off and on again in Settings." = "“Steam (Silo)” isn't installed: turn Steam for macOS off and on again in Settings.";
 "Steam for macOS didn't start. Open “Steam (Silo)” and try again." = "Steam for macOS didn't start. Open “Steam (Silo)” and try again.";
 "Couldn't reach Steam for macOS." = "Couldn't reach Steam for macOS.";
+"Steam for macOS isn't ready yet. Wait for its window and try again." = "Steam for macOS isn't ready yet. Wait for its window and try again.";
 "Use Steam for macOS in Silo" = "Use Steam for macOS in Silo";
 "Play, the Steam button and Uninstall in Silo's library go through Steam for macOS — opened as “Steam (Silo)” when it's closed — instead of Silo's Windows Steam. The two share one library." = "Play, the Steam button and Uninstall in Silo's library go through Steam for macOS — opened as “Steam (Silo)” when it's closed — instead of Silo's Windows Steam. The two share one library.";
 "Couldn't reach Steam: %@" = "Couldn't reach Steam: %@";

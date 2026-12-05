@@ -178,7 +178,9 @@ struct GameLibraryViewModelTests {
         let launcher = URL(fileURLWithPath: "/Users/me/Applications/Steam (Silo).app")
         vm.macSteamRoute = {
             MacSteamHandoff(launcherApp: launcher, runner: macRunner, isSteamRunning: { true },
-                            launcherExists: { true }, poll: .milliseconds(1), settle: .zero)
+                            launcherExists: { true },
+                            consoleLog: tmp.url.appendingPathComponent("console_log.txt"),   // no real Steam log
+                            poll: .milliseconds(1), settle: .zero, verifyDelay: .zero, retryDelay: .zero)
         }
         let before = fake.invocations.count
         await vm.play(vm.games[0])

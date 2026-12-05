@@ -16,16 +16,39 @@ struct MacSteamHandoffTests {
 
     private let launcher = URL(fileURLWithPath: "/Users/me/Applications/Steam (Silo).app")
 
+    /// A stand-in for Steam's console_log.txt, which the hand-off reads for "ready" and "not allowed yet".
+    private static func makeLog() -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("console_log-\(UUID().uuidString).txt")
+        try? Data().write(to: url)
+        return url
+    }
+
+    private static func append(_ line: String, to log: URL) {
+        guard let handle = try? FileHandle(forWritingTo: log) else { return }
+        handle.seekToEndOfFile()
+        handle.write(Data((line + "\n").utf8))
+        try? handle.close()
+    }
+
+    /// `onLink` runs for every `steam://` link opened — it can write what Steam would log.
     private func handoff(_ runner: FakeProcessRunner, steam: FakeSteam, launcherExists: Bool = true,
-                         startsWithLauncher: Bool = true) -> MacSteamHandoff {
-        if startsWithLauncher {
-            runner.onRun = { invocation in
-                if invocation.arguments == [self.launcher.path] { steam.start() }
+                         startsWithLauncher: Bool = true, log: URL = makeLog(),
+                         readyOnStart: Bool = true,
+                         onLink: @escaping @Sendable (String, URL) -> Void = { _, _ in }) -> MacSteamHandoff {
+        let launcherPath = launcher.path
+        runner.onRun = { invocation in
+            if invocation.arguments == [launcherPath] {
+                guard startsWithLauncher else { return }
+                steam.start()
+                if readyOnStart { Self.append("[x] System startup time: 3.23 seconds", to: log) }
+            } else if let link = invocation.arguments.first {
+                onLink(link, log)
             }
         }
         return MacSteamHandoff(launcherApp: launcher, runner: runner, isSteamRunning: { steam.isRunning },
-                               launcherExists: { launcherExists },
-                               poll: .milliseconds(1), timeout: .milliseconds(50), settle: .zero)
+                               launcherExists: { launcherExists }, consoleLog: log,
+                               poll: .milliseconds(1), timeout: .milliseconds(50), settle: .zero,
+                               verifyDelay: .zero, retryDelay: .zero)
     }
 
     private func opened(_ runner: FakeProcessRunner) -> [[String]] {
@@ -79,6 +102,37 @@ struct MacSteamHandoffTests {
         let outcome = await handoff(runner, steam: FakeSteam(running: false), startsWithLauncher: false).play(appID: 1)
         #expect(outcome == .steamDidNotStart)
         #expect(opened(runner) == [[launcher.path]])
+    }
+
+    @Test("A link Steam refuses as \"not allowed yet\" is sent again until it's taken")
+    func retriesRefusedLink() async {
+        let runner = FakeProcessRunner()
+        final class Count: @unchecked Sendable { var value = 0; let lock = NSLock() }   // test double, under its lock
+        let sent = Count()
+        let outcome = await handoff(runner, steam: FakeSteam(running: true)) { link, log in
+            let n = sent.lock.withLock { sent.value += 1; return sent.value }
+            if n < 3 { Self.append("Assertion Failed: ExecuteSteamURL rungameid : not allowed yet", to: log) }
+        }.play(appID: 1778820)
+        #expect(outcome == .sent)
+        #expect(opened(runner) == Array(repeating: ["steam://rungameid/1778820"], count: 3))
+    }
+
+    @Test("A Steam that never accepts the link ends as not ready, after a bounded number of tries")
+    func givesUp() async {
+        let runner = FakeProcessRunner()
+        let outcome = await handoff(runner, steam: FakeSteam(running: true)) { _, log in
+            Self.append("rungameid : not allowed yet", to: log)
+        }.play(appID: 1)
+        #expect(outcome == .notReady)
+        #expect(opened(runner).count == MacSteamHandoff.maxAttempts)
+    }
+
+    @Test("Readiness and refusal are read from Steam's own log lines")
+    func logLines() {
+        #expect(MacSteamHandoff.isReady(log: "[2026-12-05 19:11:30] System startup time: 3.23 seconds"))
+        #expect(!MacSteamHandoff.isReady(log: "[2026-12-05 19:11:28] Added HIDAPI device"))
+        #expect(MacSteamHandoff.refused(log: "CSteamURLController::ExecuteSteamURL rungameid : not allowed yet"))
+        #expect(!MacSteamHandoff.refused(log: "ExecuteSteamURL: \"steam://open/steam://rungameid/1778820\""))
     }
 
     @Test("A failing open is reported")

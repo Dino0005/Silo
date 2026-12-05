@@ -401,6 +401,9 @@ public final class GameLibraryViewModel {
             setStatus(String(localized: "Steam for macOS didn't start. Open “Steam (Silo)” and try again."), actionable: true)
         case .failed:
             setStatus(String(localized: "Couldn't reach Steam for macOS."), actionable: true)
+        case .notReady:
+            setStatus(String(localized: "Steam for macOS isn't ready yet. Wait for its window and try again."),
+                      actionable: true)
         }
     }
 
