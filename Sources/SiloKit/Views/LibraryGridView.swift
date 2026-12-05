@@ -20,6 +20,8 @@ struct LibraryGridView: View {
     @AppStorage("libraryKindFilter") private var kindFilter: LibraryKindFilter = .all
     /// The tile layout (Classic / Icons / Portrait), remembered across launches.
     @AppStorage(TileStyle.storageKey) private var tileStyle: TileStyle = .classic
+    /// The system's light/dark setting, for the styles other than the Dashboard (see `preferredColorScheme`).
+    @ViewState private var systemScheme = SystemColorScheme()
     /// "Not Now" on the Rosetta prompt — for this session only, so it asks again at the next launch.
     @ViewState private var rosettaPromptDismissed = false
     /// Steam's loading animation, read from the bottle's Steam install (never bundled — it's Valve's).
@@ -46,10 +48,11 @@ struct LibraryGridView: View {
         }
         .navigationTitle("Library")
         // The Dashboard is dark whatever the system setting; without this the window's title ("Library",
-        // the game count) stayed black on its dark backdrop and couldn't be read. Set on the window itself, not
-        // with `.preferredColorScheme`: switching that back to nil restored the window's light background but
-        // left the text dark-mode white — the other tile styles came back white on white.
-        .background(WindowAppearance(dark: showLibrary && tileStyle == .dashboard))
+        // the game count) stayed black on its dark backdrop. Always an EXPLICIT scheme, never nil: going from
+        // `.dark` back to nil left SwiftUI's colour scheme dark in a light window (the other styles came back
+        // white on white), and setting the NSWindow's appearance directly fought SwiftUI, which owns it —
+        // measured: >1300 resets in 6 s. So the other styles get the system's own scheme, followed live.
+        .preferredColorScheme(showLibrary && tileStyle == .dashboard ? .dark : systemScheme.scheme)
         // Loaded ahead of the first click, and retried at each launch until Steam is installed.
         .task(id: lib.isSteamLaunching) {
             guard showLibrary, throbber == nil else { return }
@@ -606,37 +609,21 @@ struct BottlesDisconnectedView: View {
     }
 }
 
-/// Forces the hosting window to the dark appearance while `dark`, and hands it back to the system otherwise.
-///
-/// Setting it once isn't enough: SwiftUI puts the window's appearance back to the system's about two seconds
-/// later (measured with a log: DarkAqua, then nil/Aqua), and the title went black again. So the window's
-/// `appearance` is watched, and put back as long as the Dashboard wants it dark.
-private struct WindowAppearance: NSViewRepresentable {
-    let dark: Bool
+/// The system's light/dark setting, followed live. Read from the app, not from a view's environment: the
+/// window's own scheme is the one being overridden.
+@MainActor @Observable
+final class SystemColorScheme {
+    private(set) var scheme: ColorScheme = SystemColorScheme.current()
+    @ObservationIgnored private var observation: NSKeyValueObservation?
 
-    func makeNSView(context: Context) -> AppearanceHolder { AppearanceHolder() }
-
-    func updateNSView(_ view: AppearanceHolder, context: Context) {
-        view.dark = dark
+    init() {
+        observation = NSApplication.shared.observe(\.effectiveAppearance) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.scheme = SystemColorScheme.current() }
+        }
     }
 
-    final class AppearanceHolder: NSView {
-        var dark = false { didSet { apply() } }
-        private var observation: NSKeyValueObservation?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            observation = window?.observe(\.appearance) { [weak self] _, _ in
-                // Asynchronously: never set the property from inside its own change notification.
-                DispatchQueue.main.async { self?.apply() }
-            }
-            apply()
-        }
-
-        private func apply() {
-            guard let window else { return }
-            let wanted: NSAppearance? = dark ? NSAppearance(named: .darkAqua) : nil
-            if window.appearance?.name != wanted?.name { window.appearance = wanted }
-        }
+    private static func current() -> ColorScheme {
+        NSApplication.shared.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light
     }
 }
+
