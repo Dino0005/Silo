@@ -18,6 +18,10 @@ the commit message says why.
   Menu (Options) for the game's settings, B (◯) to close them. The controller's battery and its own button hints are
   shown at the foot. Inside a game's settings the D-pad moves between switches and pickers, A or left/right change
   them, Options saves. Silo only reads the controller while it's the frontmost app, so a running game never drives it.
+- **"Use Steam for macOS in Silo"** (Settings → Steam for macOS, once Steam for macOS is on): Play, the Steam button and
+  Uninstall in Silo's library go through Steam for macOS instead of Silo's Windows Steam — the two share one library.
+  With Steam closed, Silo opens "Steam (Silo)", waits until Steam has finished starting (a link sent earlier is
+  refused by Steam), then starts the game; the game's own settings still apply.
 - **Recently Played filter**, for every layout: only games played at least once, the most recent first — from Silo's
   own record or Steam's, whichever is later. Back in Silo after playing from Steam for macOS, it's already up to date.
 
