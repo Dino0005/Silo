@@ -10,6 +10,17 @@ the commit message says why.
 
 ## Unreleased
 
+### Added
+- **Dashboard layout** (Filter menu → Tile Style → Dashboard): the library as a console-style home screen. A row of
+  portrait covers across the top, the selected game's Steam hero art filling the window, its logo, tags, Play, and the
+  store description beside them; "Last played" under Play. The window turns dark while it's on.
+- **Controller navigation in the Dashboard**: D-pad or left stick to browse, A (✕) to play, Y (△) for details,
+  Menu (Options) for the game's settings, B (◯) to close them. The controller's battery and its own button hints are
+  shown at the foot. Inside a game's settings the D-pad moves between switches and pickers, A or left/right change
+  them, Options saves. Silo only reads the controller while it's the frontmost app, so a running game never drives it.
+- **Recently Played filter**, for every layout: only games played at least once, the most recent first — from Silo's
+  own record or Steam's, whichever is later. Back in Silo after playing from Steam for macOS, it's already up to date.
+
 ### Changed
 - **The Media Foundation tab shows both bottles** — Steam for Windows's and, once created, Steam for macOS's — as Ready
   or Needs repair, with **Repair** when one needs it. The "Rebuild it" notice is gone: rebuilding lost the bottle's
