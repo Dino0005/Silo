@@ -144,6 +144,12 @@ struct LibraryGridView: View {
         } message: {
             Text(env.rosettaMessage ?? String(localized: "Silo's Wine is Intel software, and macOS needs Rosetta to translate it. Silo can install it now with Apple's own installer."))
         }
+        // Back to Silo after playing from Steam for macOS: that launch wrote its play date in another process, so
+        // Recently Played and "Last played" pick it up now instead of at the next Refresh.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard showLibrary else { return }
+            Task { await lib.refreshPlayDates() }
+        }
         .sheet(isPresented: $showAddGame) { AddGameSheet() }
         .sheet(item: $settingsTarget) { GameSettingsSheet(game: $0) }
         .sheet(item: $manualSettingsTarget) { ManualGameSettingsSheet(game: $0) }

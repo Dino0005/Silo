@@ -285,15 +285,34 @@ public final class GameLibraryViewModel {
     func refreshSteamBadges() async {
         let state = await configStore.load()
         let mfReady = MediaFoundationInstaller.isInstalled(inPrefix: paths.steamBottleMF)
-        steamLastPlayed = Dictionary(uniqueKeysWithValues: games.compactMap { game in
-            let dates = [state.config(for: game.appID).lastPlayed, game.lastPlayed].compactMap { $0 }
-            return dates.max().map { (game.appID, $0) }
-        })
+        steamLastPlayed = steamPlayDates(state)
         steamBadges = Dictionary(uniqueKeysWithValues: games.map { game in
             let config = state.config(for: game.appID)
             return (game.appID, SteamGameBadges(
                 graphics: config.graphics,
                 mediaFoundation: config.envFlags.mediaFoundationNative && mfReady))
+        })
+    }
+
+    /// Re-reads the play dates from config.json, without a library scan. A game started from Steam for macOS runs
+    /// through Silo's own launcher (`NativeSteamLauncher`), which records its date there — in another process, so
+    /// the open window only learns of it here, called when Silo comes back to the front.
+    public func refreshPlayDates() async {
+        let state = await configStore.load()
+        steamLastPlayed = steamPlayDates(state)
+        let stored = Dictionary(state.manualGames.map { ($0.id, $0.lastPlayed) }, uniquingKeysWith: { a, _ in a })
+        for index in manualGames.indices {
+            if let date = stored[manualGames[index].id], date != manualGames[index].lastPlayed {
+                manualGames[index].lastPlayed = date
+            }
+        }
+    }
+
+    /// Each Steam game's last play: the later of Silo's record and Steam's own `LastPlayed`.
+    private func steamPlayDates(_ state: AppState) -> [Int: Date] {
+        Dictionary(uniqueKeysWithValues: games.compactMap { game in
+            let dates = [state.config(for: game.appID).lastPlayed, game.lastPlayed].compactMap { $0 }
+            return dates.max().map { (game.appID, $0) }
         })
     }
 

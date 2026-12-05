@@ -151,6 +151,22 @@ struct GameLibraryViewModelTests {
         #expect(vm.games.map(\.appID) == [220])
     }
 
+    @Test("refreshPlayDates picks up a date another process wrote, without a rescan")
+    func refreshPlayDatesReadsConfig() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (vm, _, paths) = make(tmp)
+        try installSteam(paths)
+        try writeManifest(paths, #""AppState" { "appid" "220" "name" "HL2" "StateFlags" "4" "installdir" "HL2" "LastOwner" "76561197960287930" }"#, appID: 220)
+        await vm.load()
+        #expect(vm.steamLastPlayed[220] == nil)
+        // What NativeSteamLauncher does from its own process when Steam for macOS starts the game.
+        let played = Date(timeIntervalSince1970: 1_800_000_000)
+        _ = try await ConfigStore(paths: paths).updateGame(appID: 220) { $0.lastPlayed = played }
+        #expect(vm.steamLastPlayed[220] == nil)       // not seen until asked
+        await vm.refreshPlayDates()
+        #expect(vm.steamLastPlayed[220] == played)
+    }
+
     @Test("steamReady is a cache: stale until load() re-probes off-main")
     func steamReadyCacheRefreshes() async throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
