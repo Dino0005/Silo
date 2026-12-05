@@ -333,6 +333,11 @@ h3 {
   box-shadow: 0 40px 100px rgba(0, 0, 0, 0.62);
 }
 
+/* The second layout (Dashboard) under the first (Classic). */
+.hero-shot img + img {
+  margin-top: clamp(28px, 4vw, 48px);
+}
+
 /* ---------- buttons ---------- */
 
 .button {
