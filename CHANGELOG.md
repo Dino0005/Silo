@@ -8,7 +8,7 @@ Upstream commits are integrated selectively — each one judged on its own, seve
 (DXVK is irrelevant to a library with no DirectX 9 titles). Where a port diverges from upstream's version,
 the commit message says why.
 
-## Unreleased
+## 0.8.2
 
 ### Added
 - **Dashboard layout** (Filter menu → Tile Style → Dashboard): the library as a console-style home screen. A row of
