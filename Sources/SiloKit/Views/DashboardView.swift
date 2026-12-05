@@ -139,6 +139,22 @@ struct DashboardView: View {
 
     @ViewBuilder private func infoPanel(_ entry: LibraryEntry) -> some View {
         let lib = env.gameLibrary
+        // The description takes the empty space at the right of the foot, level with the buttons.
+        HStack(alignment: .bottom, spacing: 48) {
+            controls(entry, lib)
+            Spacer(minLength: 0)
+            if let appID = entry.artAppID {
+                DashboardDescription(appID: appID)
+                    .id(entry.id)
+                    .frame(maxWidth: 440, alignment: .bottomLeading)
+            }
+        }
+        .padding(.horizontal, 48)
+        .padding(.bottom, 44)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private func controls(_ entry: LibraryEntry, _ lib: GameLibraryViewModel) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             DashboardLogo(entry: entry)
                 .id(entry.id)
@@ -162,13 +178,21 @@ struct DashboardView: View {
                 .menuStyle(.button).buttonStyle(.bordered).buttonBorderShape(.circle)
                 .controlSize(.large).menuIndicator(.hidden).fixedSize()
             }
+            if let date = lib.lastPlayed(entry) {
+                Text("Last played: \(Self.relative(date))")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             if let message = lib.statusMessage {
                 Text(LocalizedStringKey(message)).font(.callout).foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 48)
-        .padding(.bottom, 44)
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// "13 hours ago" / "13 ore fa", in the app's language.
+    private static func relative(_ date: Date) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .full
+        return formatter.localizedString(for: date, relativeTo: Date())
     }
 
     @ViewBuilder private func subtitle(_ entry: LibraryEntry) -> some View {
@@ -383,6 +407,40 @@ private struct DashboardHero: View {
         .blur(radius: 40)
         .overlay(Color.black.opacity(0.3))
     }
+}
+
+/// The game's short description from the Steam store (the one its Info sheet shows), fetched once per app per
+/// session. Nothing while it loads or offline — the space just stays empty.
+private struct DashboardDescription: View {
+    @Environment(AppEnvironment.self) private var env
+    let appID: Int
+    @ViewState private var text: String?
+
+    var body: some View {
+        Group {
+            if let text {
+                Text(text)
+                    .font(.body)
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(6)
+                    .shadow(color: .black.opacity(0.7), radius: 8)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: text)
+        .task(id: appID) {
+            if let known = DescriptionMemo.texts[appID] { text = known; return }
+            let fetched = await env.steamStore.details(appID: appID)?.shortDescription
+            guard let fetched, !fetched.isEmpty else { return }
+            DescriptionMemo.texts[appID] = fetched
+            text = fetched
+        }
+    }
+}
+
+/// Store descriptions already fetched this session, by app ID.
+@MainActor enum DescriptionMemo {
+    static var texts: [Int: String] = [:]
 }
 
 /// The selected game's title: Steam's transparent logo where there is one, else the name in large type.
