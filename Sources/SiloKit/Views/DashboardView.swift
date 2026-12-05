@@ -13,6 +13,8 @@ struct DashboardView: View {
     let onDetails: (LibraryEntry) -> Void
     /// A sheet (details, settings) is open over the dashboard: the controller leaves the selection alone.
     var inputPaused = false
+    /// B on the controller: closes the open details or settings sheet (as Done / Cancel — nothing is saved).
+    var onBack: () -> Void = {}
 
     /// The selected game, remembered across launches like the PS5's last-played tile.
     @AppStorage("dashboardSelection") private var selectedID = ""
@@ -277,13 +279,19 @@ struct DashboardView: View {
     }
 
     private func handleGamepad(_ action: DashboardGamepad.Action) {
-        guard !inputPaused, uninstallTarget == nil, removeTarget == nil else { return }
+        // With a sheet up, only B does anything: it closes the sheet.
+        if inputPaused {
+            if action == .back { onBack() }
+            return
+        }
+        guard uninstallTarget == nil, removeTarget == nil else { return }
         let selected = entries.first { $0.id == selectedID } ?? entries.first
         switch action {
         case .move(let step): move(by: step, from: selected)
         case .play: if let selected { play(selected) }
         case .details: if let selected { onDetails(selected) }
         case .settings: if let selected { onSettings(selected) }
+        case .back: break
         }
     }
 

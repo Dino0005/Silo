@@ -276,6 +276,15 @@ struct LibraryGridView: View {
         return [GridItem(.adaptive(minimum: minimum), spacing: 16)]
     }
 
+    /// The controller's B: closes a game's details or settings — the same as their Done / Cancel, which only
+    /// dismiss. Not Add Game: its Cancel also discards the bottle it may have created.
+    private func closeGameSheet() {
+        settingsTarget = nil
+        manualSettingsTarget = nil
+        detailTarget = nil
+        manualDetailTarget = nil
+    }
+
     private func openSettings(for entry: LibraryEntry) {
         switch entry {
         case .steam(let game): settingsTarget = game
@@ -321,7 +330,8 @@ struct LibraryGridView: View {
             case _ where tileStyle == .dashboard:
                 DashboardView(entries: entries, onSettings: openSettings(for:), onDetails: openDetails(for:),
                               inputPaused: showAddGame || settingsTarget != nil || manualSettingsTarget != nil
-                                  || detailTarget != nil || manualDetailTarget != nil)
+                                  || detailTarget != nil || manualDetailTarget != nil,
+                              onBack: closeGameSheet)
             default:
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 16) {

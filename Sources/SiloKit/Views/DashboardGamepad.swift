@@ -2,11 +2,11 @@ import SwiftUI
 import GameController
 
 /// Game-controller input for the Dashboard: the D-pad or the left stick moves the selection (held, it repeats),
-/// A plays, Y opens the details, Menu the game's settings. GameController only delivers input to the frontmost
+/// A plays, Y opens the details, Menu the game's settings, B closes the details or settings sheet. GameController only delivers input to the frontmost
 /// app, so a game being played never drives Silo behind it.
 @MainActor @Observable
 final class DashboardGamepad {
-    enum Action: Equatable { case move(Int), play, details, settings }
+    enum Action: Equatable { case move(Int), play, details, settings, back }
 
     /// The SF Symbols for the connected controller's own buttons (✕/△ on a DualSense, A/Y on an Xbox pad), for the
     /// on-screen hints. nil without a controller.
@@ -79,6 +79,7 @@ final class DashboardGamepad {
         pad.buttonA.pressedChangedHandler = press(.play)
         pad.buttonY.pressedChangedHandler = press(.details)
         pad.buttonMenu.pressedChangedHandler = press(.settings)
+        pad.buttonB.pressedChangedHandler = press(.back)
     }
 
     private func detach(_ controller: GCController) {
@@ -88,6 +89,7 @@ final class DashboardGamepad {
         pad.buttonA.pressedChangedHandler = nil
         pad.buttonY.pressedChangedHandler = nil
         pad.buttonMenu.pressedChangedHandler = nil
+        pad.buttonB.pressedChangedHandler = nil
     }
 
     private func press(_ action: Action) -> GCControllerButtonValueChangedHandler {
