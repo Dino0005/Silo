@@ -139,15 +139,20 @@ struct DashboardView: View {
 
     @ViewBuilder private func infoPanel(_ entry: LibraryEntry) -> some View {
         let lib = env.gameLibrary
-        // The description takes the empty space at the right of the foot, level with the buttons.
-        HStack(alignment: .bottom, spacing: 48) {
+        // Two equal halves split at the window's centre: the controls on the left, the description centred in
+        // the right half — so it follows the window as it's resized — its foot level with the Play button's.
+        HStack(alignment: .playRowBottom, spacing: 0) {
             controls(entry, lib)
-            Spacer(minLength: 0)
-            if let appID = entry.artAppID {
-                DashboardDescription(appID: appID)
-                    .id(entry.id)
-                    .frame(maxWidth: 440, alignment: .bottomLeading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Group {
+                if let appID = entry.artAppID {
+                    DashboardDescription(appID: appID)
+                        .id(entry.id)
+                        .frame(maxWidth: 440, alignment: .leading)
+                        .alignmentGuide(.playRowBottom) { $0[.bottom] }
+                }
             }
+            .frame(maxWidth: .infinity)
         }
         .padding(.horizontal, 48)
         .padding(.bottom, 44)
@@ -178,6 +183,7 @@ struct DashboardView: View {
                 .menuStyle(.button).buttonStyle(.bordered).buttonBorderShape(.circle)
                 .controlSize(.large).menuIndicator(.hidden).fixedSize()
             }
+            .alignmentGuide(.playRowBottom) { $0[.bottom] }
             if let date = lib.lastPlayed(entry) {
                 Text("Last played: \(Self.relative(date))")
                     .font(.callout).foregroundStyle(.secondary)
@@ -407,6 +413,14 @@ private struct DashboardHero: View {
         .blur(radius: 40)
         .overlay(Color.black.opacity(0.3))
     }
+}
+
+private extension VerticalAlignment {
+    /// The foot of the Play button's row — the description's foot lines up with it.
+    enum PlayRowBottom: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat { context[.bottom] }
+    }
+    static let playRowBottom = VerticalAlignment(PlayRowBottom.self)
 }
 
 /// The game's short description from the Steam store (the one its Info sheet shows), fetched once per app per
