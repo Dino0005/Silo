@@ -22,6 +22,8 @@ struct LibraryGridView: View {
     @AppStorage(TileStyle.storageKey) private var tileStyle: TileStyle = .classic
     /// The system's light/dark setting, for the styles other than the Dashboard (see `preferredColorScheme`).
     @ViewState private var systemScheme = SystemColorScheme()
+    /// The controller's cursor through a settings sheet (Dashboard only — that's where the controller is read).
+    @ViewState private var formCursor = GamepadFormCursor()
     /// "Not Now" on the Rosetta prompt — for this session only, so it asks again at the next launch.
     @ViewState private var rosettaPromptDismissed = false
     /// Steam's loading animation, read from the bottle's Steam install (never bundled — it's Valve's).
@@ -156,8 +158,8 @@ struct LibraryGridView: View {
             Task { await lib.refreshPlayDates() }
         }
         .sheet(isPresented: $showAddGame) { AddGameSheet() }
-        .sheet(item: $settingsTarget) { GameSettingsSheet(game: $0) }
-        .sheet(item: $manualSettingsTarget) { ManualGameSettingsSheet(game: $0) }
+        .sheet(item: $settingsTarget, onDismiss: { formCursor.reset() }) { GameSettingsSheet(game: $0) }
+        .sheet(item: $manualSettingsTarget, onDismiss: { formCursor.reset() }) { ManualGameSettingsSheet(game: $0) }
         .sheet(item: $detailTarget) { game in
             GameDetailView(game: game, onSettings: { detailTarget = nil; settingsTarget = game })
         }
@@ -167,6 +169,8 @@ struct LibraryGridView: View {
         }
         .navigationSubtitle(showLibrary ? subtitle(shown.count) : "")
         .searchable(text: $lib.searchText, placement: .toolbar, prompt: "Search games")
+        // Last, so the sheets presented above get it too.
+        .environment(formCursor)
     }
 
     /// The subtitle next to the "Library" title: the game count, plus a small "Update available" note to
@@ -276,6 +280,20 @@ struct LibraryGridView: View {
         return [GridItem(.adaptive(minimum: minimum), spacing: 16)]
     }
 
+    /// The controller's input while a sheet is up: B closes it; in a settings sheet up/down pick an option,
+    /// A or left/right change it, Options saves.
+    private func handleSheetInput(_ action: DashboardGamepad.Action) {
+        let inSettings = settingsTarget != nil || manualSettingsTarget != nil
+        switch action {
+        case .back: closeGameSheet()
+        case .vertical(let step) where inSettings: formCursor.move(step)
+        case .move(let step) where inSettings: formCursor.adjust(step)
+        case .play where inSettings: formCursor.activate()
+        case .settings where inSettings: formCursor.save()
+        default: break
+        }
+    }
+
     /// The controller's B: closes a game's details or settings — the same as their Done / Cancel, which only
     /// dismiss. Not Add Game: its Cancel also discards the bottle it may have created.
     private func closeGameSheet() {
@@ -331,7 +349,7 @@ struct LibraryGridView: View {
                 DashboardView(entries: entries, onSettings: openSettings(for:), onDetails: openDetails(for:),
                               inputPaused: showAddGame || settingsTarget != nil || manualSettingsTarget != nil
                                   || detailTarget != nil || manualDetailTarget != nil,
-                              onBack: closeGameSheet)
+                              onSheetInput: handleSheetInput)
             default:
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 16) {

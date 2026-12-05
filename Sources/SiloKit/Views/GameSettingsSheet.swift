@@ -3,6 +3,8 @@ import SwiftUI
 struct GameSettingsSheet: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
+    /// The controller's way through the options (`GamepadFormCursor`); its Options button saves.
+    @Environment(GamepadFormCursor.self) private var formCursor: GamepadFormCursor?
     let game: SteamApp
     @ViewState private var vm: GameSettingsViewModel?
     @ViewState private var executables: [String] = []
@@ -32,24 +34,12 @@ struct GameSettingsSheet: View {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        if let vm {
-                            Task {
-                                guard await vm.save() else { return }
-                                await applySharedSaveChanges(
-                                    vm.config.sharedSaveFolders,
-                                    mfEnabled: vm.config.envFlags.mediaFoundationNative)
-                                // The tile badges the saved choice, so they'd show the old one until
-                                // the next full library load without this.
-                                await env.gameLibrary.refreshSteamBadges()
-                                dismiss()
-                            }
-                        }
-                    }
+                    Button("Save", action: save)
                 }
             }
         }
         .frame(width: 480, height: 540)
+        .onAppear { formCursor?.saveAction = save }
         .task {
             vm = await env.makeGameSettings(appID: game.appID)
             sharedSavesAtOpen = vm?.config.sharedSaveFolders ?? []
@@ -67,6 +57,20 @@ struct GameSettingsSheet: View {
         }
     }
 
+    private func save() {
+        guard let vm else { return }
+        Task {
+            guard await vm.save() else { return }
+            await applySharedSaveChanges(
+                vm.config.sharedSaveFolders,
+                mfEnabled: vm.config.envFlags.mediaFoundationNative)
+            // The tile badges the saved choice, so they'd show the old one until
+            // the next full library load without this.
+            await env.gameLibrary.refreshSteamBadges()
+            dismiss()
+        }
+    }
+
     @ViewBuilder
     private func form(_ model: GameSettingsViewModel) -> some View {
         @Bindable var vm = model
@@ -78,6 +82,7 @@ struct GameSettingsSheet: View {
                 Picker("Graphics", selection: $vm.config.graphics) {
                     ForEach(GraphicsChoice.allCases) { Text(LocalizedStringKey($0.displayName)).tag($0) }
                 }
+                .gamepadOption("Graphics", selection: $vm.config.graphics, choices: GraphicsChoice.allCases)
                 DXMTMismatchNote(choice: vm.config.graphics, needsD3D12: needsD3D12,
                                  launchOptions: vm.config.launchOptionsString)
                 if let learned = vm.learnedBackend {
@@ -121,6 +126,8 @@ struct GameSettingsSheet: View {
                 Section {
                     Toggle("Run in the Media Foundation bottle",
                            isOn: $vm.config.envFlags.mediaFoundationNative)
+                        .gamepadOption("Run in the Media Foundation bottle",
+                                       isOn: $vm.config.envFlags.mediaFoundationNative)
                         .onChange(of: vm.config.envFlags.mediaFoundationNative) { _, isOn in
                             // Only on the way ON, and only when nothing is shared yet — re-opening the sheet
                             // on an already-configured game must not nag. The row below is the way back in.
@@ -165,6 +172,10 @@ struct GameSettingsSheet: View {
                         Text("Auto-detect").tag("")
                         ForEach(executables, id: \.self) { Text($0).tag($0) }
                     }
+                    .gamepadOption("Executable", selection: Binding(
+                        get: { vm.config.executableRelativePath ?? "" },
+                        set: { vm.config.executableRelativePath = $0.isEmpty ? nil : $0 }),
+                                   choices: [""] + executables)
                 }
             }
 
@@ -172,6 +183,7 @@ struct GameSettingsSheet: View {
                 Picker("Strategy", selection: $vm.config.presence) {
                     ForEach(SteamPresenceStrategy.allCases) { Text(LocalizedStringKey($0.displayName)).tag($0) }
                 }
+                .gamepadOption("Strategy", selection: $vm.config.presence, choices: SteamPresenceStrategy.allCases)
             } header: {
                 Text("Steam presence")
             } footer: {
@@ -183,6 +195,8 @@ struct GameSettingsSheet: View {
                                executables: executables.map { ($0 as NSString).lastPathComponent })
         }
         .formStyle(.grouped)
+        .gamepadScrollsToOption()
+        .gamepadSheetHints()
         .sheet(isPresented: Binding(
             get: { saveCandidates != nil },
             set: { if !$0 { saveCandidates = nil } })) {

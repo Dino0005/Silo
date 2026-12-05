@@ -2,11 +2,13 @@ import SwiftUI
 import GameController
 
 /// Game-controller input for the Dashboard: the D-pad or the left stick moves the selection (held, it repeats),
-/// A plays, Y opens the details, Menu the game's settings, B closes the details or settings sheet. GameController only delivers input to the frontmost
+/// A plays, Y opens the details, Menu the game's settings, B closes the details or settings sheet; up/down are
+/// for the settings sheet's options (`GamepadFormCursor`). GameController only delivers input to the frontmost
 /// app, so a game being played never drives Silo behind it.
 @MainActor @Observable
 final class DashboardGamepad {
-    enum Action: Equatable { case move(Int), play, details, settings, back }
+    /// `move` is left/right, `vertical` up (-1) / down (+1).
+    enum Action: Equatable { case move(Int), vertical(Int), play, details, settings, back }
 
     /// The SF Symbols for the connected controller's own buttons (✕/△ on a DualSense, A/Y on an Xbox pad), for the
     /// on-screen hints. nil without a controller.
@@ -14,6 +16,7 @@ final class DashboardGamepad {
         let play: String
         let details: String
         let settings: String
+        let back: String
     }
     private(set) var glyphs: Glyphs?
     /// The connected controller's battery; nil when it reports none (wired, or no battery information).
@@ -21,9 +24,11 @@ final class DashboardGamepad {
 
     @ObservationIgnored private var handler: ((Action) -> Void)?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
-    @ObservationIgnored private var dpadStep = 0
-    @ObservationIgnored private var stick = StickDirection.none
-    @ObservationIgnored private var heldStep = 0
+    @ObservationIgnored private var dpadX = 0
+    @ObservationIgnored private var dpadY = 0
+    @ObservationIgnored private var stickX = StickDirection.none
+    @ObservationIgnored private var stickY = StickDirection.none
+    @ObservationIgnored private var held: Action?
     @ObservationIgnored private var repeatTask: Task<Void, Never>?
     @ObservationIgnored private var batteryTask: Task<Void, Never>?
     /// GameController has no change callback for the battery, so it's read again this often.
@@ -58,7 +63,7 @@ final class DashboardGamepad {
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
         for controller in GCController.controllers() { detach(controller) }
-        setHeld(0)
+        setHeld(nil)
         handler = nil
         glyphs = nil
     }
@@ -69,7 +74,8 @@ final class DashboardGamepad {
         glyphs = pads.first?.extendedGamepad.map { pad in
             Glyphs(play: pad.buttonA.sfSymbolsName ?? "a.circle",
                    details: pad.buttonY.sfSymbolsName ?? "y.circle",
-                   settings: pad.buttonMenu.sfSymbolsName ?? "line.3.horizontal.circle")
+                   settings: pad.buttonMenu.sfSymbolsName ?? "line.3.horizontal.circle",
+                   back: pad.buttonB.sfSymbolsName ?? "b.circle")
         }
         readBattery()
     }
@@ -82,17 +88,19 @@ final class DashboardGamepad {
     private func attach(_ controller: GCController) {
         guard let pad = controller.extendedGamepad else { return }
         controller.handlerQueue = .main
-        pad.dpad.valueChangedHandler = { [weak self] _, x, _ in
+        pad.dpad.valueChangedHandler = { [weak self] _, x, y in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.dpadStep = x < -0.5 ? -1 : (x > 0.5 ? 1 : 0)
+                self.dpadX = x < -0.5 ? -1 : (x > 0.5 ? 1 : 0)
+                self.dpadY = y < -0.5 ? -1 : (y > 0.5 ? 1 : 0)
                 self.updateHeld()
             }
         }
-        pad.leftThumbstick.valueChangedHandler = { [weak self] _, x, _ in
+        pad.leftThumbstick.valueChangedHandler = { [weak self] _, x, y in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.stick = self.stick.next(x: x)
+                self.stickX = self.stickX.next(x: x)
+                self.stickY = self.stickY.next(x: y)
                 self.updateHeld()
             }
         }
@@ -119,24 +127,29 @@ final class DashboardGamepad {
         }
     }
 
-    /// The D-pad wins over the stick when both are held.
+    /// The D-pad wins over the stick, and left/right over up/down. Up on a controller is a positive y, so it's
+    /// negated: `vertical(-1)` is up, towards the earlier option.
     private func updateHeld() {
-        setHeld(dpadStep != 0 ? dpadStep : stick.step)
+        if dpadX != 0 { setHeld(.move(dpadX)) }
+        else if dpadY != 0 { setHeld(.vertical(-dpadY)) }
+        else if stickX != .none { setHeld(.move(stickX.step)) }
+        else if stickY != .none { setHeld(.vertical(-stickY.step)) }
+        else { setHeld(nil) }
     }
 
     /// A new direction moves at once, then repeats while it's held; letting go (or turning) stops the repeat.
-    private func setHeld(_ step: Int) {
-        guard step != heldStep else { return }
-        heldStep = step
+    private func setHeld(_ action: Action?) {
+        guard action != held else { return }
+        held = action
         repeatTask?.cancel()
         repeatTask = nil
-        guard step != 0 else { return }
-        handler?(.move(step))
+        guard let action else { return }
+        handler?(action)
         repeatTask = Task { [weak self] in
             try? await Task.sleep(for: Self.repeatDelay)
             while !Task.isCancelled {
-                guard let self, self.heldStep == step else { return }
-                self.handler?(.move(step))
+                guard let self, self.held == action else { return }
+                self.handler?(action)
                 try? await Task.sleep(for: Self.repeatInterval)
             }
         }
@@ -168,7 +181,8 @@ struct ControllerBattery: Equatable {
     }
 }
 
-/// The left stick read as left / right / centred, with hysteresis: it has to be pushed past `press` to count and
+/// One axis of the left stick read as negative / positive / centred (named for the x axis; the y axis uses it
+/// too), with hysteresis: it has to be pushed past `press` to count and
 /// come back inside `release` to let go, so a stick resting near the threshold doesn't flicker between the two.
 enum StickDirection: Equatable {
     case left, none, right

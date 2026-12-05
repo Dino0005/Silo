@@ -31,15 +31,20 @@ struct PerformanceFlagsSection: View {
                 Picker("Sync", selection: $flags.syncMode) {
                     ForEach(SyncMode.allCases) { Text(LocalizedStringKey($0.displayName)).tag($0) }
                 }
+                .gamepadOption("Sync", selection: $flags.syncMode, choices: SyncMode.allCases)
                 if sync == .macSteamOnly {
                     Text("Applies when the game starts from Steam for macOS. From Silo's library (Steam for Windows) it always uses MSync.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
             Toggle("Advertise AVX (Rosetta)", isOn: $flags.advertiseAVX)
+                .gamepadOption("Advertise AVX (Rosetta)", isOn: $flags.advertiseAVX)
             Toggle("Performance HUD (FPS / frame time)", isOn: $flags.metalHUD)
+                .gamepadOption("Performance HUD (FPS / frame time)", isOn: $flags.metalHUD)
             Toggle("MetalFX upscaling", isOn: $flags.metalFX)
+                .gamepadOption("MetalFX upscaling", isOn: $flags.metalFX)
             Toggle("DirectX Raytracing (M3+)", isOn: $flags.dxr)
+                .gamepadOption("DirectX Raytracing (M3+)", isOn: $flags.dxr)
             if metalBackendApplies {
                 Picker("Metal backend", selection: $flags.metalBackend) {
                     // LocalizedStringKey, like every other picker here: `Text(someString)` takes the
@@ -47,6 +52,7 @@ struct PerformanceFlagsSection: View {
                     // English.
                     ForEach(MetalBackendChoice.allCases) { Text(LocalizedStringKey($0.displayName)).tag($0) }
                 }
+                .gamepadOption("Metal backend", selection: $flags.metalBackend, choices: MetalBackendChoice.allCases)
             }
             // The "Media Foundation" toggle lived here and has been removed for now: it no longer does
             // anything on its own (see EnvFlags.mediaFoundationNative). It comes back once the MF bottle
@@ -78,6 +84,7 @@ struct DepthFixSection: View {
     var body: some View {
         Section {
             Toggle("Depth fix", isOn: $flags.depthFix)
+                .gamepadOption("Depth fix", isOn: $flags.depthFix)
         } header: {
             Text("Rendering")
         } footer: {
@@ -94,6 +101,7 @@ struct SpiderMan2FixSection: View {
     var body: some View {
         Section {
             Toggle("Spider-Man 2 fix", isOn: $flags.spiderMan2Fix)
+                .gamepadOption("Spider-Man 2 fix", isOn: $flags.spiderMan2Fix)
         } header: {
             Text("Rendering")
         } footer: {
@@ -110,6 +118,7 @@ struct UnchartedFixSection: View {
     var body: some View {
         Section {
             Toggle("Uncharted fix", isOn: $flags.unchartedFix)
+                .gamepadOption("Uncharted fix", isOn: $flags.unchartedFix)
         } header: {
             Text("Rendering")
         } footer: {
@@ -127,6 +136,7 @@ struct ControllersSection: View {
     var body: some View {
         Section {
             Toggle("Disable hidraw", isOn: $flags.disableHidraw)
+                .gamepadOption("Disable hidraw", isOn: $flags.disableHidraw)
         } header: {
             Text("Controllers (macOS Steam)")
         } footer: {
@@ -166,18 +176,22 @@ struct DualSenseSection: View {
                 Text("Bluetooth DualSense as wired")
                 Text("The game reads a DualSense on Bluetooth as if it were on a cable: Sony's code in games such as UNCHARTED then reads it, with its trigger effects.")
             }
+            .gamepadOption("Bluetooth DualSense as wired", isOn: $flags.dualSenseBluetoothAsWired)
             Toggle(isOn: $flags.dualSenseRumbleOnActuators) {
                 Text("Rumble on the HD actuators")
                 Text("Over Bluetooth, the game's rumble played on the DualSense's HD actuators instead of its motors' emulation: stronger. A game's own haptics come first.")
             }
+            .gamepadOption("Rumble on the HD actuators", isOn: $flags.dualSenseRumbleOnActuators)
             Toggle(isOn: $flags.dualSenseAsDualShock4) {
                 Text("DualSense as a DualShock 4")
                 Text("For games whose Sony library knows only the PS4's pad, such as Batman: Arkham Knight: the DualSense is shown to them as a DualShock 4, with PlayStation prompts and rumble.")
             }
+            .gamepadOption("DualSense as a DualShock 4", isOn: $flags.dualSenseAsDualShock4)
             Toggle(isOn: lightbarChosen) {
                 Text("Light bar colour")
                 Text("The DualSense's light bar while the game has it: blue unless you choose a colour here. A colour the game sets itself still wins.")
             }
+            .gamepadOption("Light bar colour", isOn: lightbarChosen)
             if lightbarChosen.wrappedValue {
                 ColorPicker("Colour", selection: lightbarColor, supportsOpacity: false)
             }
@@ -185,6 +199,7 @@ struct DualSenseSection: View {
                 Text("DualSense as an XInput controller")
                 Text("For games that read only Xbox controllers, such as TEKKEN 8: the DualSense is offered to them as one, and reported to Steam Input as a DualSense, so games that ask Steam show PlayStation prompts. The game isn't told when Steam's overlay opens (TEKKEN 8 dropped those prompts on it), so it may not pause then.")
             }
+            .gamepadOption("DualSense as an XInput controller", isOn: $flags.dualSenseAsXInput)
         } header: {
             Text("DualSense")
         } footer: {
@@ -202,6 +217,7 @@ struct ManualControllersSection: View {
     var body: some View {
         Section {
             Toggle("Disable hidraw", isOn: $flags.disableHidraw)
+                .gamepadOption("Disable hidraw", isOn: $flags.disableHidraw)
         } header: {
             Text("Controllers")
         } footer: {
@@ -262,6 +278,7 @@ struct ShaderCacheSection: View {
             if let pipelineCache {
                 VStack(alignment: .leading, spacing: 4) {
                     Toggle("Silo's pipeline cache", isOn: pipelineCache)
+                        .gamepadOption("Silo's pipeline cache", isOn: pipelineCache)
                     Text("Keeps the pipelines Metal had to compile — the ones its own cache didn't have, or no longer has room for — in a cache of Silo's own, and uses them at the next launch. Launches from Steam for macOS only, GPTK only. Being tested.")
                         .font(.caption).foregroundStyle(.secondary)
                 }

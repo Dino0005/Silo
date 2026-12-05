@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 struct ManualGameSettingsSheet: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
+    /// The controller's way through the options (`GamepadFormCursor`); its Options button saves.
+    @Environment(GamepadFormCursor.self) private var formCursor: GamepadFormCursor?
     /// A local editable copy — only written back on Save.
     @ViewState var game: ManualGame
     /// Whether the chosen executable needs D3D12 (drives the DXMT warning). Recomputed whenever the user
@@ -26,6 +28,10 @@ struct ManualGameSettingsSheet: View {
     /// On success, and only when no cover has been chosen, Steam's artwork is downloaded and archived like
     /// any other cover. Copying it beats relying on the URL cache — a file on disk still shows with no
     /// network, which is exactly when a game library is least useful if it can't draw itself.
+    private func save() {
+        Task { await env.gameLibrary.updateManual(game); dismiss() }
+    }
+
     private func createCard() async {
         guard let appID = Int(appIDField.trimmingCharacters(in: .whitespaces)) else { return }
         checkingCard = true
@@ -162,6 +168,7 @@ struct ManualGameSettingsSheet: View {
                     Picker("Graphics", selection: $game.graphics) {
                         ForEach(GraphicsChoice.allCases) { Text(LocalizedStringKey($0.displayName)).tag($0) }
                     }
+                    .gamepadOption("Graphics", selection: $game.graphics, choices: GraphicsChoice.allCases)
                     Text(LocalizedStringKey(game.graphics.recommendedFor))
                         .font(.caption).foregroundStyle(.secondary)
                     DXMTMismatchNote(choice: game.graphics, needsD3D12: needsD3D12,
@@ -184,15 +191,18 @@ struct ManualGameSettingsSheet: View {
                 ShaderCacheSection(gameID: game.id.uuidString, executables: [game.executablePath.lastPathComponent])
             }
             .formStyle(.grouped)
+            .gamepadScrollsToOption()
+            .gamepadSheetHints()
             .navigationTitle(game.name)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { Task { await env.gameLibrary.updateManual(game); dismiss() } }
+                    Button("Save", action: save)
                 }
             }
         }
         .frame(width: 480, height: 560)
+        .onAppear { formCursor?.saveAction = save }
         // Keyed on the executable so picking a different one re-answers the question. Off the main actor:
         // reading a PE's imports and walking the install tree is disk work, and the game may live on an
         // external drive.

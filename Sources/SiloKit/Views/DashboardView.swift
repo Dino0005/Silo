@@ -13,8 +13,9 @@ struct DashboardView: View {
     let onDetails: (LibraryEntry) -> Void
     /// A sheet (details, settings) is open over the dashboard: the controller leaves the selection alone.
     var inputPaused = false
-    /// B on the controller: closes the open details or settings sheet (as Done / Cancel — nothing is saved).
-    var onBack: () -> Void = {}
+    /// The controller's input while a sheet is up (`inputPaused`): the library routes it to the sheet — B
+    /// closes, and in a settings sheet the D-pad, A and Options drive its options (`GamepadFormCursor`).
+    var onSheetInput: (DashboardGamepad.Action) -> Void = { _ in }
 
     /// The selected game, remembered across launches like the PS5's last-played tile.
     @AppStorage("dashboardSelection") private var selectedID = ""
@@ -22,6 +23,8 @@ struct DashboardView: View {
     @ViewState private var removeTarget: ManualGame?
     @FocusState private var focused: Bool
     @ViewState private var gamepad = DashboardGamepad()
+    /// The settings sheets' cursor: told which controller is connected, for its highlight and hints.
+    @Environment(GamepadFormCursor.self) private var formCursor: GamepadFormCursor?
     /// The dashboard's width, so the selected tile can tell whether its title still fits on its right.
     @ViewState private var dashboardWidth: CGFloat = 0
 
@@ -57,7 +60,8 @@ struct DashboardView: View {
         // `inputPaused` of the view value it was made from.
         .onChange(of: entries.map(\.id), initial: true) { _, _ in gamepad.start(handleGamepad) }
         .onChange(of: inputPaused) { _, _ in gamepad.start(handleGamepad) }
-        .onDisappear { gamepad.stop() }
+        .onDisappear { gamepad.stop(); formCursor?.glyphs = nil }
+        .onChange(of: gamepad.glyphs, initial: true) { _, glyphs in formCursor?.glyphs = glyphs }
         // The controller's row at the foot: its battery from the description's left edge (the controls' column
         // plus the gap, past the side margin), the button hints at the right.
         .overlay(alignment: .bottom) {
@@ -290,9 +294,9 @@ struct DashboardView: View {
     }
 
     private func handleGamepad(_ action: DashboardGamepad.Action) {
-        // With a sheet up, only B does anything: it closes the sheet.
+        // With a sheet up, the input is the sheet's.
         if inputPaused {
-            if action == .back { onBack() }
+            onSheetInput(action)
             return
         }
         guard uninstallTarget == nil, removeTarget == nil else { return }
@@ -302,7 +306,7 @@ struct DashboardView: View {
         case .play: if let selected { play(selected) }
         case .details: if let selected { onDetails(selected) }
         case .settings: if let selected { onSettings(selected) }
-        case .back: break
+        case .back, .vertical: break
         }
     }
 
