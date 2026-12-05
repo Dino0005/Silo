@@ -347,6 +347,16 @@
 "%@ is running — quit it first." = "%@ è in esecuzione — chiudilo prima.";
 "%@ needs Steam, which couldn't start%@." = "%@ richiede Steam, che non è riuscito ad avviarsi%@.";
 "Told Steam to uninstall %@." = "Richiesta a Steam la disinstallazione di %@.";
+"Opening Steam for macOS…" = "Apertura di Steam per macOS…";
+"Steam for macOS is open." = "Steam per macOS è aperto.";
+"Asked Steam for macOS to uninstall %@." = "Richiesta a Steam per macOS la disinstallazione di %@.";
+"Starting %@ in Steam for macOS…" = "Avvio di %@ in Steam per macOS…";
+"Asked Steam for macOS to start %@." = "Richiesto a Steam per macOS l'avvio di %@.";
+"“Steam (Silo)” isn't installed: turn Steam for macOS off and on again in Settings." = "“Steam (Silo)” non è installato: spegni e riaccendi Steam per macOS nelle Impostazioni.";
+"Steam for macOS didn't start. Open “Steam (Silo)” and try again." = "Steam per macOS non si è avviato. Apri “Steam (Silo)” e riprova.";
+"Couldn't reach Steam for macOS." = "Impossibile contattare Steam per macOS.";
+"Use Steam for macOS in Silo" = "Usa Steam per macOS in Silo";
+"Play, the Steam button and Uninstall in Silo's library go through Steam for macOS — opened as “Steam (Silo)” when it's closed — instead of Silo's Windows Steam. The two share one library." = "Gioca, il pulsante Steam e Disinstalla nella libreria di Silo passano da Steam per macOS — aperto come “Steam (Silo)” quando è chiuso — invece che dallo Steam per Windows di Silo. I due condividono un'unica libreria.";
 "Couldn't reach Steam: %@" = "Impossibile raggiungere Steam: %@";
 "%@: %@" = "%@: %@";
 "Couldn't set up the game's bottle: %@" = "Impossibile creare la bottiglia del gioco: %@";

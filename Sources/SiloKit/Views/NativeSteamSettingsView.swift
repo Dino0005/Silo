@@ -5,6 +5,8 @@ import AppKit
 struct NativeSteamSettingsView: View {
     @ViewState private var model = NativeSteamSettingsModel()
     @ViewState private var confirmingBottleRemoval = false
+    /// "Use Steam for macOS in Silo" (`MacSteamHandoff`): the library's Steam actions go to macOS Steam.
+    @AppStorage(MacSteamHandoff.optionKey) private var playViaMacSteam = false
 
     var body: some View {
         Form {
@@ -23,6 +25,14 @@ struct NativeSteamSettingsView: View {
                         Text("Steam for macOS isn't installed")
                         SettingsDescription("Install Steam for Mac from Valve, open it once and sign in, then turn this on.")
                     }
+                }
+                // Only once Steam for macOS is on: it's what the library would hand its games to.
+                if model.status.enabled {
+                    Toggle(isOn: $playViaMacSteam) {
+                        Text("Use Steam for macOS in Silo")
+                        SettingsDescription("Play, the Steam button and Uninstall in Silo's library go through Steam for macOS — opened as “Steam (Silo)” when it's closed — instead of Silo's Windows Steam. The two share one library.")
+                    }
+                    .disabled(model.isWorking)
                 }
                 if model.isWorking {
                     HStack(spacing: 8) {

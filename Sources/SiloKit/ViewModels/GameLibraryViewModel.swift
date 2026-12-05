@@ -56,6 +56,11 @@ public final class GameLibraryViewModel {
     public private(set) var loadState: LoadState = .idle
     /// Steam games mid-launch, keyed by appID so only the launching card's button spins.
     public private(set) var busyGames: Set<Int> = []
+    /// The "Use Steam for macOS in Silo" option: the hand-off to macOS Steam while it's on, nil while off. Asked at
+    /// each click, so switching the option needs no restart. Set by `AppEnvironment`; off in tests unless set.
+    public var macSteamRoute: @MainActor () -> MacSteamHandoff? = { nil }
+    /// True while "Steam (Silo)" is being opened from the toolbar (the button shows the spinner meanwhile).
+    private var macSteamOpening = false
     /// A Play that needs the other bottle's Steam shut down first. Non-nil puts the confirmation in
     /// front of the user; `confirmBottleSwitch` / `cancelBottleSwitch` resolve it.
     public private(set) var pendingBottleSwitch: PendingBottleSwitch?
@@ -337,6 +342,13 @@ public final class GameLibraryViewModel {
     /// itself: Wine's windows belong to `wine64`, not to an identifiable macOS app, and no Steam pid is
     /// tracked. Naming where the client is lets the user reach it with Cmd-Tab.
     public func openSteam() async {
+        if let mac = macSteamRoute() {
+            macSteamOpening = true
+            defer { macSteamOpening = false }
+            setStatus(String(localized: "Opening Steam for macOS…"), sticky: true)
+            reportMacSteam(await mac.openSteam(), sent: String(localized: "Steam for macOS is open."))
+            return
+        }
         if launchBlockedByBottles() { return }
         if mfSession.isRunning {
             setStatus(String(localized: "Steam is already running in the Media Foundation bottle."),
@@ -361,15 +373,35 @@ public final class GameLibraryViewModel {
 
     /// Whether either bottle's Steam is being brought up — the Library's Steam button shows a spinner (and
     /// ignores further clicks) meanwhile. A Play that starts the client counts too: it's the same wait.
-    public var isSteamLaunching: Bool { session.isLaunching || mfSession.isLaunching }
+    public var isSteamLaunching: Bool { session.isLaunching || mfSession.isLaunching || macSteamOpening }
 
     /// Ask the bottle's Steam to uninstall the game, then refresh. (Steam itself declines to uninstall a
     /// title that's running, so no separate guard is needed now that Silo doesn't track game PIDs.)
     public func uninstall(_ game: SteamApp) async {
+        if let mac = macSteamRoute() {
+            reportMacSteam(await mac.uninstall(appID: game.appID),
+                           sent: String(localized: "Asked Steam for macOS to uninstall \(game.name)."))
+            return
+        }
         do {
             try await session.sendURL("steam://uninstall/\(game.appID)")
             setStatus(String(localized: "Told Steam to uninstall \(game.name)."))
         } catch { setStatus(String(localized: "Couldn't reach Steam: \((error as NSError).localizedDescription)")) }
+    }
+
+    /// The status line for a hand-off to macOS Steam.
+    private func reportMacSteam(_ outcome: MacSteamHandoff.Outcome, sent: String) {
+        switch outcome {
+        case .sent:
+            setStatus(sent)
+        case .launcherMissing:
+            setStatus(String(localized: "“Steam (Silo)” isn't installed: turn Steam for macOS off and on again in Settings."),
+                      actionable: true)
+        case .steamDidNotStart:
+            setStatus(String(localized: "Steam for macOS didn't start. Open “Steam (Silo)” and try again."), actionable: true)
+        case .failed:
+            setStatus(String(localized: "Couldn't reach Steam for macOS."), actionable: true)
+        }
     }
 
     // MARK: - Launch (co-resident in the bottle)
@@ -397,6 +429,16 @@ public final class GameLibraryViewModel {
         guard backend.isWineConfigured, !busyGames.contains(game.appID) else { return }
         if launchBlockedByBottles() { return }
         busyGames.insert(game.appID); defer { busyGames.remove(game.appID) }
+        // With the option on, every Steam game starts in macOS Steam — one library, no fallback to the bottle's client.
+        // Its play date is written by Silo's launcher when the game really starts; noted here too, so the library's
+        // order follows the click at once.
+        if let mac = macSteamRoute() {
+            setStatus(String(localized: "Starting \(game.name) in Steam for macOS…"), sticky: true)
+            let outcome = await mac.play(appID: game.appID)
+            if outcome == .sent { steamLastPlayed[game.appID] = Date() }
+            reportMacSteam(outcome, sent: String(localized: "Asked Steam for macOS to start \(game.name)."))
+            return
+        }
         let config = await configStore.load().config(for: game.appID)
         let cfg = backend
         let dxmtConfigured = backend.libDir(for: .dxmt) != nil

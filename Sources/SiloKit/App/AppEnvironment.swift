@@ -146,6 +146,12 @@ public final class AppEnvironment {
             mfSession: mfClientSession,
             provisioner: WinePrefixProvisioner(runner: runner))
         self.gameLibrary = gameLibrary
+        // "Use Steam for macOS in Silo": read at each click, and only while Steam for macOS itself is on.
+        let macSteamSetup = NativeSteamSetup(paths: paths)
+        gameLibrary.macSteamRoute = {
+            guard UserDefaults.standard.bool(forKey: MacSteamHandoff.optionKey), macSteamSetup.isEnabled else { return nil }
+            return MacSteamHandoff(launcherApp: macSteamSetup.launcherAppURL)
+        }
 
         backendSettings.onChange = { [weak self] in self?.applyBackend($0) }
         gptkManager.onDefaultChanged = { [weak self] install in

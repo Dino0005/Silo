@@ -167,6 +167,27 @@ struct GameLibraryViewModelTests {
         #expect(vm.steamLastPlayed[220] == played)
     }
 
+    @Test("With Steam for macOS as the route, Play hands the game to macOS Steam and never starts the bottle's client")
+    func playViaMacSteam() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (vm, fake, paths) = make(tmp)
+        try installSteam(paths)
+        try writeManifest(paths, #""AppState" { "appid" "220" "name" "HL2" "StateFlags" "4" "installdir" "HL2" "LastOwner" "76561197960287930" }"#, appID: 220)
+        await vm.load()
+        let macRunner = FakeProcessRunner()
+        let launcher = URL(fileURLWithPath: "/Users/me/Applications/Steam (Silo).app")
+        vm.macSteamRoute = {
+            MacSteamHandoff(launcherApp: launcher, runner: macRunner, isSteamRunning: { true },
+                            launcherExists: { true }, poll: .milliseconds(1), settle: .zero)
+        }
+        let before = fake.invocations.count
+        await vm.play(vm.games[0])
+        #expect(macRunner.invocations.map(\.arguments) == [["steam://rungameid/220"]])
+        #expect(fake.invocations.count == before)        // nothing ran in the bottle: no Windows Steam, no Wine
+        #expect(vm.steamLastPlayed[220] != nil)          // the library's order follows the click at once
+        #expect(!vm.isBusy(vm.games[0]))
+    }
+
     @Test("steamReady is a cache: stale until load() re-probes off-main")
     func steamReadyCacheRefreshes() async throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
