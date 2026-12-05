@@ -16,6 +16,8 @@ final class DashboardGamepad {
         let settings: String
     }
     private(set) var glyphs: Glyphs?
+    /// The connected controller's battery; nil when it reports none (wired, or no battery information).
+    private(set) var battery: ControllerBattery?
 
     @ObservationIgnored private var handler: ((Action) -> Void)?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
@@ -23,6 +25,9 @@ final class DashboardGamepad {
     @ObservationIgnored private var stick = StickDirection.none
     @ObservationIgnored private var heldStep = 0
     @ObservationIgnored private var repeatTask: Task<Void, Never>?
+    @ObservationIgnored private var batteryTask: Task<Void, Never>?
+    /// GameController has no change callback for the battery, so it's read again this often.
+    static let batteryInterval: Duration = .seconds(30)
 
     /// Before a held direction starts repeating, then between repeats.
     static let repeatDelay: Duration = .milliseconds(400)
@@ -38,9 +43,18 @@ final class DashboardGamepad {
             })
         }
         attachAll()
+        batteryTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.batteryInterval)
+                self?.readBattery()
+            }
+        }
     }
 
     func stop() {
+        batteryTask?.cancel()
+        batteryTask = nil
+        battery = nil
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
         for controller in GCController.controllers() { detach(controller) }
@@ -57,6 +71,12 @@ final class DashboardGamepad {
                    details: pad.buttonY.sfSymbolsName ?? "y.circle",
                    settings: pad.buttonMenu.sfSymbolsName ?? "line.3.horizontal.circle")
         }
+        readBattery()
+    }
+
+    private func readBattery() {
+        let pad = GCController.controllers().first { $0.extendedGamepad != nil }
+        battery = pad?.battery.flatMap { ControllerBattery(level: $0.batteryLevel, state: $0.batteryState) }
     }
 
     private func attach(_ controller: GCController) {
@@ -123,6 +143,31 @@ final class DashboardGamepad {
     }
 }
 
+/// A controller's charge, as the Dashboard shows it: a percentage and whether it's on the cable.
+struct ControllerBattery: Equatable {
+    let percent: Int
+    let charging: Bool
+
+    /// nil when GameController doesn't know the state — it reports a level of 0 then, which isn't a reading.
+    init?(level: Float, state: GCDeviceBattery.State) {
+        guard state != .unknown else { return nil }
+        percent = Int((min(max(level, 0), 1) * 100).rounded())
+        charging = state == .charging || state == .full
+    }
+
+    /// The SF Symbol for the level: the bolt while charging, otherwise the nearest quarter.
+    var symbol: String {
+        if charging { return "battery.100percent.bolt" }
+        switch percent {
+        case 88...: return "battery.100percent"
+        case 63..<88: return "battery.75percent"
+        case 38..<63: return "battery.50percent"
+        case 13..<38: return "battery.25percent"
+        default: return "battery.0percent"
+        }
+    }
+}
+
 /// The left stick read as left / right / centred, with hysteresis: it has to be pushed past `press` to count and
 /// come back inside `release` to let go, so a stick resting near the threshold doesn't flicker between the two.
 enum StickDirection: Equatable {
@@ -146,6 +191,29 @@ enum StickDirection: Equatable {
         case .right: x < Self.release ? (x <= -Self.press ? .left : .none) : .right
         }
     }
+}
+
+/// The controller's battery at the Dashboard's foot: a controller, the battery, the percentage. Red at 15 % or
+/// less while not charging.
+struct DashboardBatteryIndicator: View {
+    let battery: ControllerBattery
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "gamecontroller.fill").imageScale(.large)
+            Image(systemName: battery.symbol)
+                .imageScale(.large)
+                .foregroundStyle(low ? Color.red : Color.white.opacity(0.8))
+            Text(verbatim: "\(battery.percent)%")
+                .monospacedDigit()
+        }
+        .font(.callout)
+        .foregroundStyle(.white.opacity(0.8))
+        .shadow(color: .black.opacity(0.6), radius: 6)
+        .help(Text(battery.charging ? "Charging" : "Controller battery"))
+    }
+
+    private var low: Bool { !battery.charging && battery.percent <= 15 }
 }
 
 /// The on-screen hints for the connected controller's buttons, at the Dashboard's foot.

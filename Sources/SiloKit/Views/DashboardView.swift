@@ -32,6 +32,8 @@ struct DashboardView: View {
     /// The bottom-left column — logo, tags, buttons — and the gap before the description beside it.
     private static let controlsWidth: CGFloat = 460
     private static let descriptionGap: CGFloat = 56
+    /// The foot's left and right margin.
+    private static let sideMargin: CGFloat = 48
 
     var body: some View {
         let selected = entries.first { $0.id == selectedID } ?? entries.first
@@ -56,12 +58,21 @@ struct DashboardView: View {
         .onChange(of: entries.map(\.id), initial: true) { _, _ in gamepad.start(handleGamepad) }
         .onChange(of: inputPaused) { _, _ in gamepad.start(handleGamepad) }
         .onDisappear { gamepad.stop() }
-        .overlay(alignment: .bottomTrailing) {
+        // The controller's row at the foot: its battery from the description's left edge (the controls' column
+        // plus the gap, past the side margin), the button hints at the right.
+        .overlay(alignment: .bottom) {
             if let glyphs = gamepad.glyphs {
-                DashboardGamepadHints(glyphs: glyphs)
-                    .padding(.trailing, 32)
-                    .padding(.bottom, 20)
-                    .allowsHitTesting(false)
+                HStack(alignment: .firstTextBaseline) {
+                    if let battery = gamepad.battery {
+                        DashboardBatteryIndicator(battery: battery)
+                    }
+                    Spacer(minLength: 24)
+                    DashboardGamepadHints(glyphs: glyphs)
+                }
+                .padding(.leading, Self.sideMargin + Self.controlsWidth + Self.descriptionGap)
+                .padding(.trailing, 32)
+                .padding(.bottom, 20)
+                .allowsHitTesting(false)
             }
         }
         .onKeyPress(.leftArrow) { move(by: -1, from: selected); return .handled }
@@ -177,7 +188,7 @@ struct DashboardView: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 48)
+        .padding(.horizontal, Self.sideMargin)
         .padding(.bottom, 44)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
