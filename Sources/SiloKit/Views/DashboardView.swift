@@ -24,6 +24,9 @@ struct DashboardView: View {
     private static let tileWidth: CGFloat = 100
     private static let selectedWidth: CGFloat = 132
     private static let coverAspect: CGFloat = 2.0 / 3.0
+    /// The bottom-left column — logo, tags, buttons — and the gap before the description beside it.
+    private static let controlsWidth: CGFloat = 460
+    private static let descriptionGap: CGFloat = 56
 
     var body: some View {
         let selected = entries.first { $0.id == selectedID } ?? entries.first
@@ -139,20 +142,18 @@ struct DashboardView: View {
 
     @ViewBuilder private func infoPanel(_ entry: LibraryEntry) -> some View {
         let lib = env.gameLibrary
-        // Two equal halves split at the window's centre: the controls on the left, the description centred in
-        // the right half — so it follows the window as it's resized — its foot level with the Play button's.
-        HStack(alignment: .playRowBottom, spacing: 0) {
+        // The description right after the controls' column (as wide as the largest logo), its foot level with
+        // the Play button's. Not centred in the right half: full screen, that put it far from everything else.
+        HStack(alignment: .playRowBottom, spacing: Self.descriptionGap) {
             controls(entry, lib)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Group {
-                if let appID = entry.artAppID {
-                    DashboardDescription(appID: appID)
-                        .id(entry.id)
-                        .frame(maxWidth: 440, alignment: .leading)
-                        .alignmentGuide(.playRowBottom) { $0[.bottom] }
-                }
+                .frame(width: Self.controlsWidth, alignment: .leading)
+            if let appID = entry.artAppID {
+                DashboardDescription(appID: appID)
+                    .id(entry.id)
+                    .frame(maxWidth: 460, alignment: .leading)
+                    .alignmentGuide(.playRowBottom) { $0[.bottom] }
             }
-            .frame(maxWidth: .infinity)
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 48)
         .padding(.bottom, 44)
@@ -163,7 +164,7 @@ struct DashboardView: View {
         VStack(alignment: .leading, spacing: 14) {
             DashboardLogo(entry: entry)
                 .id(entry.id)
-                .frame(maxWidth: 460, maxHeight: 150, alignment: .bottomLeading)
+                .frame(maxWidth: Self.controlsWidth, maxHeight: 150, alignment: .bottomLeading)
             HStack(spacing: 8) { subtitle(entry) }
             HStack(spacing: 12) {
                 playButton(entry)
