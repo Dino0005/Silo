@@ -314,7 +314,9 @@ struct LibraryGridView: View {
                     description: Text("Games you launch appear here, the most recent first."))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             case _ where tileStyle == .dashboard:
-                DashboardView(entries: entries, onSettings: openSettings(for:), onDetails: openDetails(for:))
+                DashboardView(entries: entries, onSettings: openSettings(for:), onDetails: openDetails(for:),
+                              inputPaused: showAddGame || settingsTarget != nil || manualSettingsTarget != nil
+                                  || detailTarget != nil || manualDetailTarget != nil)
             default:
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 16) {

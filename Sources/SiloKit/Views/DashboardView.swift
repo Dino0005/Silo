@@ -11,12 +11,15 @@ struct DashboardView: View {
     let entries: [LibraryEntry]
     let onSettings: (LibraryEntry) -> Void
     let onDetails: (LibraryEntry) -> Void
+    /// A sheet (details, settings) is open over the dashboard: the controller leaves the selection alone.
+    var inputPaused = false
 
     /// The selected game, remembered across launches like the PS5's last-played tile.
     @AppStorage("dashboardSelection") private var selectedID = ""
     @ViewState private var uninstallTarget: SteamApp?
     @ViewState private var removeTarget: ManualGame?
     @FocusState private var focused: Bool
+    @ViewState private var gamepad = DashboardGamepad()
     /// The dashboard's width, so the selected tile can tell whether its title still fits on its right.
     @ViewState private var dashboardWidth: CGFloat = 0
 
@@ -46,6 +49,19 @@ struct DashboardView: View {
         .focusEffectDisabled()
         .focused($focused)
         .onAppear { focused = true }
+        // The handler is handed over again whenever what it reads changes: a closure keeps the `entries` and
+        // `inputPaused` of the view value it was made from.
+        .onChange(of: entries.map(\.id), initial: true) { _, _ in gamepad.start(handleGamepad) }
+        .onChange(of: inputPaused) { _, _ in gamepad.start(handleGamepad) }
+        .onDisappear { gamepad.stop() }
+        .overlay(alignment: .bottomTrailing) {
+            if let glyphs = gamepad.glyphs {
+                DashboardGamepadHints(glyphs: glyphs)
+                    .padding(.trailing, 32)
+                    .padding(.bottom, 20)
+                    .allowsHitTesting(false)
+            }
+        }
         .onKeyPress(.leftArrow) { move(by: -1, from: selected); return .handled }
         .onKeyPress(.rightArrow) { move(by: 1, from: selected); return .handled }
         .onKeyPress(.return) {
@@ -258,6 +274,17 @@ struct DashboardView: View {
     private func select(_ entry: LibraryEntry) {
         selectedID = entry.id
         focused = true
+    }
+
+    private func handleGamepad(_ action: DashboardGamepad.Action) {
+        guard !inputPaused, uninstallTarget == nil, removeTarget == nil else { return }
+        let selected = entries.first { $0.id == selectedID } ?? entries.first
+        switch action {
+        case .move(let step): move(by: step, from: selected)
+        case .play: if let selected { play(selected) }
+        case .details: if let selected { onDetails(selected) }
+        case .settings: if let selected { onSettings(selected) }
+        }
     }
 
     private func move(by step: Int, from current: LibraryEntry?) {

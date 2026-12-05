@@ -1,0 +1,170 @@
+import SwiftUI
+import GameController
+
+/// Game-controller input for the Dashboard: the D-pad or the left stick moves the selection (held, it repeats),
+/// A plays, Y opens the details, Menu the game's settings. GameController only delivers input to the frontmost
+/// app, so a game being played never drives Silo behind it.
+@MainActor @Observable
+final class DashboardGamepad {
+    enum Action: Equatable { case move(Int), play, details, settings }
+
+    /// The SF Symbols for the connected controller's own buttons (✕/△ on a DualSense, A/Y on an Xbox pad), for the
+    /// on-screen hints. nil without a controller.
+    struct Glyphs: Equatable {
+        let play: String
+        let details: String
+        let settings: String
+    }
+    private(set) var glyphs: Glyphs?
+
+    @ObservationIgnored private var handler: ((Action) -> Void)?
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var dpadStep = 0
+    @ObservationIgnored private var stick = StickDirection.none
+    @ObservationIgnored private var heldStep = 0
+    @ObservationIgnored private var repeatTask: Task<Void, Never>?
+
+    /// Before a held direction starts repeating, then between repeats.
+    static let repeatDelay: Duration = .milliseconds(400)
+    static let repeatInterval: Duration = .milliseconds(120)
+
+    func start(_ handler: @escaping (Action) -> Void) {
+        self.handler = handler
+        guard observers.isEmpty else { return }
+        let center = NotificationCenter.default
+        for name in [Notification.Name.GCControllerDidConnect, .GCControllerDidDisconnect] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.attachAll() }
+            })
+        }
+        attachAll()
+    }
+
+    func stop() {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        for controller in GCController.controllers() { detach(controller) }
+        setHeld(0)
+        handler = nil
+        glyphs = nil
+    }
+
+    private func attachAll() {
+        let pads = GCController.controllers().filter { $0.extendedGamepad != nil }
+        pads.forEach(attach)
+        glyphs = pads.first?.extendedGamepad.map { pad in
+            Glyphs(play: pad.buttonA.sfSymbolsName ?? "a.circle",
+                   details: pad.buttonY.sfSymbolsName ?? "y.circle",
+                   settings: pad.buttonMenu.sfSymbolsName ?? "line.3.horizontal.circle")
+        }
+    }
+
+    private func attach(_ controller: GCController) {
+        guard let pad = controller.extendedGamepad else { return }
+        controller.handlerQueue = .main
+        pad.dpad.valueChangedHandler = { [weak self] _, x, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.dpadStep = x < -0.5 ? -1 : (x > 0.5 ? 1 : 0)
+                self.updateHeld()
+            }
+        }
+        pad.leftThumbstick.valueChangedHandler = { [weak self] _, x, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.stick = self.stick.next(x: x)
+                self.updateHeld()
+            }
+        }
+        pad.buttonA.pressedChangedHandler = press(.play)
+        pad.buttonY.pressedChangedHandler = press(.details)
+        pad.buttonMenu.pressedChangedHandler = press(.settings)
+    }
+
+    private func detach(_ controller: GCController) {
+        guard let pad = controller.extendedGamepad else { return }
+        pad.dpad.valueChangedHandler = nil
+        pad.leftThumbstick.valueChangedHandler = nil
+        pad.buttonA.pressedChangedHandler = nil
+        pad.buttonY.pressedChangedHandler = nil
+        pad.buttonMenu.pressedChangedHandler = nil
+    }
+
+    private func press(_ action: Action) -> GCControllerButtonValueChangedHandler {
+        { [weak self] _, _, pressed in
+            guard pressed else { return }
+            MainActor.assumeIsolated { self?.handler?(action) }
+        }
+    }
+
+    /// The D-pad wins over the stick when both are held.
+    private func updateHeld() {
+        setHeld(dpadStep != 0 ? dpadStep : stick.step)
+    }
+
+    /// A new direction moves at once, then repeats while it's held; letting go (or turning) stops the repeat.
+    private func setHeld(_ step: Int) {
+        guard step != heldStep else { return }
+        heldStep = step
+        repeatTask?.cancel()
+        repeatTask = nil
+        guard step != 0 else { return }
+        handler?(.move(step))
+        repeatTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.repeatDelay)
+            while !Task.isCancelled {
+                guard let self, self.heldStep == step else { return }
+                self.handler?(.move(step))
+                try? await Task.sleep(for: Self.repeatInterval)
+            }
+        }
+    }
+}
+
+/// The left stick read as left / right / centred, with hysteresis: it has to be pushed past `press` to count and
+/// come back inside `release` to let go, so a stick resting near the threshold doesn't flicker between the two.
+enum StickDirection: Equatable {
+    case left, none, right
+
+    static let press: Float = 0.6
+    static let release: Float = 0.35
+
+    var step: Int {
+        switch self {
+        case .left: -1
+        case .none: 0
+        case .right: 1
+        }
+    }
+
+    func next(x: Float) -> StickDirection {
+        switch self {
+        case .none: x <= -Self.press ? .left : (x >= Self.press ? .right : .none)
+        case .left: x > -Self.release ? (x >= Self.press ? .right : .none) : .left
+        case .right: x < Self.release ? (x <= -Self.press ? .left : .none) : .right
+        }
+    }
+}
+
+/// The on-screen hints for the connected controller's buttons, at the Dashboard's foot.
+struct DashboardGamepadHints: View {
+    let glyphs: DashboardGamepad.Glyphs
+
+    var body: some View {
+        HStack(spacing: 18) {
+            hint(glyphs.play, "Play")
+            hint(glyphs.details, "Details")
+            hint(glyphs.settings, "Settings")
+        }
+        .font(.callout)
+        .foregroundStyle(.white.opacity(0.8))
+        .shadow(color: .black.opacity(0.6), radius: 6)
+    }
+
+    private func hint(_ symbol: String, _ label: LocalizedStringKey) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol).imageScale(.large)
+            Text(label)
+        }
+    }
+}
