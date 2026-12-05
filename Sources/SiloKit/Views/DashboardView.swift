@@ -323,7 +323,9 @@ private struct DashboardTile: View {
             // The selection is a Liquid Glass frame around the cover rather than an opaque white ring.
             .padding(isSelected ? Self.rim : 0)
             .modifier(SelectionGlass(isOn: isSelected, cornerRadius: 14 + Self.rim))
-            .shadow(color: .black.opacity(isSelected ? 0.5 : 0.25), radius: isSelected ? 14 : 6, y: 4)
+            // No shadow on the selected tile: a wide one spilled past the row's edges, which cut it off into a
+            // dark rectangle on the backdrop. The glass rim already lifts it.
+            .shadow(color: .black.opacity(isSelected ? 0 : 0.25), radius: 6, y: 4)
             .opacity(isSelected ? 1 : 0.82)
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).maxX } action: { tileMaxX = $0 }
             // The title beside the tile's foot, under the smaller tiles, as on Arcane: an overlay, so it takes
