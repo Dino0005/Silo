@@ -314,14 +314,18 @@ h3 {
   margin: clamp(52px, 7vw, 92px) auto 0;
 }
 
+/* The glow behind the first screenshot. Sized from the width, not the height: with a second screenshot below, a
+   height-relative glow grew upwards over the hero's buttons and, being on top of them, swallowed their clicks. */
 .hero-shot::before {
   position: absolute;
-  inset: -14% 8% auto;
-  height: 72%;
+  inset: 0 8% auto;
+  aspect-ratio: 1.61;
+  translate: 0 -19.5%;
   background: radial-gradient(60% 100% at 50% 0%, rgba(79, 147, 255, 0.28), transparent 70%);
   filter: blur(46px);
   content: "";
   z-index: -1;
+  pointer-events: none;
 }
 
 .hero-shot img {
