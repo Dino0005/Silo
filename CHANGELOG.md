@@ -20,6 +20,11 @@ the commit message says why.
 ### Changed
 - The details' **Done** button is now **Close**, the action B / ◯ performs on the controller.
 
+### Fixed
+- **UNCHARTED: The Lost Legacy** (reached from the collection's menu, or when it was the last one played) now runs as
+  the game too: its name and icon in the Dock and Stage Manager, and it comes to the front instead of staying behind
+  Steam. Before, only Uncharted 4 did; The Lost Legacy showed as "wine" with a blank icon.
+
 ## 0.8.2
 
 ### Added
