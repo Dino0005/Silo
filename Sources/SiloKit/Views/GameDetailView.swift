@@ -54,11 +54,17 @@ struct GameDetailView: View {
                 }
                 .padding(20)
             }
+            .gamepadScrollsToOption()
+            .gamepadSheetHints(details: true)
             .navigationTitle(game.name)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Close") { dismiss() }
+                        .gamepadAction("detail.close", rank: 7) { dismiss() }
+                }
                 ToolbarItem {
-                    Button("Store") { if let url = game.storePageURL { NSWorkspace.shared.open(url) } }
+                    Button("Store") { openStore() }
+                        .gamepadAction("detail.store", rank: 6, action: openStore)
                 }
             }
         }
@@ -69,16 +75,29 @@ struct GameDetailView: View {
         }
     }
 
+    private func openStore() {
+        if let url = game.storePageURL { NSWorkspace.shared.open(url) }
+    }
+
+    private func openLog() {
+        openWindow(id: LogTarget.windowID,
+                   value: LogTarget(title: "\(game.name) — Log", url: env.logURL(forAppID: game.appID)))
+    }
+
+    /// The controller reaches every button here but Uninstall: that one asks a confirmation a controller can't
+    /// answer, and a stray press shouldn't land on a destructive button.
     @ViewBuilder private func actions(_ lib: GameLibraryViewModel) -> some View {
         HStack(spacing: 10) {
             Button { Task { await lib.play(game) } } label: { Label("Play", systemImage: "play.fill") }
                 .buttonStyle(.borderedProminent).disabled(!lib.canLaunch || lib.isBusy(game))
+                .gamepadAction("detail.play", rank: 1) {
+                    guard lib.canLaunch, !lib.isBusy(game) else { return }
+                    Task { await lib.play(game) }
+                }
             Button("Settings…", action: onSettings)
-            Button("Log") {
-                openWindow(id: LogTarget.windowID,
-                           value: LogTarget(title: "\(game.name) — Log",
-                                            url: env.logURL(forAppID: game.appID)))
-            }
+                .gamepadAction("detail.settings", rank: 2, action: onSettings)
+            Button("Log", action: openLog)
+                .gamepadAction("detail.log", rank: 3, action: openLog)
             Spacer()
             Button(role: .destructive) { confirmingUninstall = true } label: {
                 Label("Uninstall", systemImage: "trash")
@@ -124,6 +143,7 @@ struct GameDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
             }
             .font(.callout)
+            .gamepadAction("detail.requirements", rank: 5, isOn: $showRequirements)
         }
     }
 }

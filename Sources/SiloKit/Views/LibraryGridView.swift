@@ -160,10 +160,10 @@ struct LibraryGridView: View {
         .sheet(isPresented: $showAddGame) { AddGameSheet() }
         .sheet(item: $settingsTarget, onDismiss: { formCursor.reset() }) { GameSettingsSheet(game: $0) }
         .sheet(item: $manualSettingsTarget, onDismiss: { formCursor.reset() }) { ManualGameSettingsSheet(game: $0) }
-        .sheet(item: $detailTarget) { game in
+        .sheet(item: $detailTarget, onDismiss: { formCursor.reset() }) { game in
             GameDetailView(game: game, onSettings: { detailTarget = nil; settingsTarget = game })
         }
-        .sheet(item: $manualDetailTarget) { game in
+        .sheet(item: $manualDetailTarget, onDismiss: { formCursor.reset() }) { game in
             ManualGameDetailView(game: game,
                                  onSettings: { manualDetailTarget = nil; manualSettingsTarget = game })
         }
@@ -284,8 +284,12 @@ struct LibraryGridView: View {
     /// A or left/right change it, Options saves.
     private func handleSheetInput(_ action: DashboardGamepad.Action) {
         let inSettings = settingsTarget != nil || manualSettingsTarget != nil
+        let inDetails = detailTarget != nil || manualDetailTarget != nil
         switch action {
         case .back: closeGameSheet()
+        // Details: every direction walks the buttons in order, A presses the highlighted one.
+        case .vertical(let step) where inDetails, .move(let step) where inDetails: formCursor.move(step)
+        case .play where inDetails: formCursor.activate()
         case .vertical(let step) where inSettings: formCursor.move(step)
         case .move(let step) where inSettings: formCursor.adjust(step)
         case .play where inSettings: formCursor.activate()

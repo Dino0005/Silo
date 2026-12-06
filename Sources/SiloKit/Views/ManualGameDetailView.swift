@@ -48,19 +48,19 @@ struct ManualGameDetailView: View {
                 }
                 .padding(20)
             }
+            .gamepadScrollsToOption()
+            .gamepadSheetHints(details: true)
             .navigationTitle(game.name)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Close") { dismiss() }
+                        .gamepadAction("detail.close", rank: 7) { dismiss() }
+                }
                 // Where the Steam card puts Store — which a copy bought elsewhere has no use for, so the
                 // slot is free and the two cards stay symmetrical.
                 ToolbarItem {
-                    Button("Run Program…") {
-                        if let program = chooseExecutable(
-                            message: String(localized: "Choose an .exe or .msi to run in this game's bottle — an installer, a configuration tool."),
-                            installer: true) {
-                            Task { await env.gameLibrary.runInstaller(program, forBottle: game.bottleID) }
-                        }
-                    }
+                    Button("Run Program…", action: runProgram)
+                        .gamepadAction("detail.runProgram", rank: 6, action: runProgram)
                 }
             }
         }
@@ -98,16 +98,32 @@ struct ManualGameDetailView: View {
         }
     }
 
+    private func runProgram() {
+        if let program = chooseExecutable(
+            message: String(localized: "Choose an .exe or .msi to run in this game's bottle — an installer, a configuration tool."),
+            installer: true) {
+            Task { await env.gameLibrary.runInstaller(program, forBottle: game.bottleID) }
+        }
+    }
+
+    private func openLog() {
+        openWindow(id: LogTarget.windowID,
+                   value: LogTarget(title: "\(game.name) — Log", url: env.paths.manualLog(game.id)))
+    }
+
+    /// The controller reaches every button here but Remove (see `GameDetailView.actions`).
     @ViewBuilder private func actions(_ lib: GameLibraryViewModel) -> some View {
         HStack(spacing: 10) {
             Button { Task { await lib.playManual(game) } } label: { Label("Play", systemImage: "play.fill") }
                 .buttonStyle(.borderedProminent).disabled(!lib.canLaunch || lib.isBusy(game))
+                .gamepadAction("detail.play", rank: 1) {
+                    guard lib.canLaunch, !lib.isBusy(game) else { return }
+                    Task { await lib.playManual(game) }
+                }
             Button("Settings…", action: onSettings)
-            Button("Log") {
-                openWindow(id: LogTarget.windowID,
-                           value: LogTarget(title: "\(game.name) — Log",
-                                            url: env.paths.manualLog(game.id)))
-            }
+                .gamepadAction("detail.settings", rank: 2, action: onSettings)
+            Button("Log", action: openLog)
+                .gamepadAction("detail.log", rank: 3, action: openLog)
             Spacer()
             Button(role: .destructive) { confirmingRemove = true } label: {
                 Label("Remove", systemImage: "trash")
@@ -159,6 +175,7 @@ struct ManualGameDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
             }
             .font(.callout)
+            .gamepadAction("detail.requirements", rank: 5, isOn: $showRequirements)
         }
     }
 }

@@ -62,10 +62,10 @@ final class GamepadFormCursor {
 
     func save() { saveAction?() }
 
-    /// A sheet closed: nothing stays highlighted for the next one.
+    /// A sheet closed: nothing stays highlighted for the next one. `saveAction` is left alone: each settings sheet
+    /// sets its own when it appears, and a details sheet closing as the settings one opens must not clear it.
     func reset() {
         current = nil
-        saveAction = nil
     }
 }
 
@@ -101,14 +101,26 @@ extension View {
         }))
     }
 
+    /// A button the controller can reach and press with A, at a fixed place in the order (`rank`) rather than its
+    /// on-screen position — the details sheet's buttons, some of them in its toolbar.
+    func gamepadAction(_ id: String, rank: Int, action: @escaping () -> Void) -> some View {
+        modifier(GamepadOptionModifier(id: id, revision: 0, rank: rank, option: .init { _ in action() }))
+    }
+
+    /// A switch at a fixed place in the order (see `gamepadAction`) — the details sheet's "Minimum requirements".
+    func gamepadAction(_ id: String, rank: Int, isOn: Binding<Bool>) -> some View {
+        modifier(GamepadOptionModifier(id: id, revision: 0, rank: rank, option: .init { _ in isOn.wrappedValue.toggle() }))
+    }
+
     /// Keeps the controller's highlighted option in view: wrap the sheet's Form with it.
     func gamepadScrollsToOption() -> some View {
         modifier(GamepadScrollModifier())
     }
 
-    /// The controller's hints at the foot of a settings sheet, while one is connected.
-    func gamepadSheetHints() -> some View {
-        modifier(GamepadSheetHintsModifier())
+    /// The controller's hints at the foot of a settings sheet (or, `details`, of a details sheet), while one is
+    /// connected.
+    func gamepadSheetHints(details: Bool = false) -> some View {
+        modifier(GamepadSheetHintsModifier(details: details))
     }
 }
 
@@ -117,16 +129,21 @@ private struct GamepadOptionModifier: ViewModifier {
     let id: String
     /// Changes when a picker's choices do (an executable list arriving later), so the option registers again.
     let revision: Int
+    /// A fixed place in the order; nil = the on-screen position decides.
+    var rank: Int? = nil
     let option: GamepadFormCursor.Option
 
     func body(content: Content) -> some View {
         content
             .id(id)
-            .onAppear { cursor?.register(id, option) }
+            .onAppear {
+                cursor?.register(id, option)
+                if let rank { cursor?.setPosition(id, CGFloat(rank)) }
+            }
             .onChange(of: revision) { _, _ in cursor?.register(id, option) }
             .onDisappear { cursor?.unregister(id) }
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in
-                cursor?.setPosition(id, y)
+                if rank == nil { cursor?.setPosition(id, y) }
             }
             .overlay {
                 if let cursor, cursor.isActive, cursor.current == id {
@@ -154,15 +171,21 @@ private struct GamepadScrollModifier: ViewModifier {
 
 private struct GamepadSheetHintsModifier: ViewModifier {
     @Environment(GamepadFormCursor.self) private var cursor: GamepadFormCursor?
+    let details: Bool
 
     func body(content: Content) -> some View {
         content.safeAreaInset(edge: .bottom, spacing: 0) {
             if let glyphs = cursor?.glyphs {
                 HStack(spacing: 16) {
                     hint("dpad.up.filled", "Move")
-                    hint(glyphs.play, "Change")
-                    hint(glyphs.back, "Cancel")
-                    hint(glyphs.settings, "Save")
+                    if details {
+                        hint(glyphs.play, "Confirm")
+                        hint(glyphs.back, "Close")
+                    } else {
+                        hint(glyphs.play, "Change")
+                        hint(glyphs.back, "Cancel")
+                        hint(glyphs.settings, "Save")
+                    }
                 }
                 .font(.callout)
                 .foregroundStyle(.secondary)

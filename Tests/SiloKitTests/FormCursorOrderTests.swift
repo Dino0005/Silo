@@ -46,4 +46,19 @@ struct FormCursorOrderTests {
         cursor.unregister("b")
         #expect(cursor.current == nil)
     }
+
+    @MainActor
+    @Test("Closing a sheet clears the highlight but keeps the save action the next sheet just set")
+    func resetKeepsSave() {
+        let cursor = GamepadFormCursor()
+        var saved = false
+        cursor.register("detail.play", .init { _ in })
+        cursor.setPosition("detail.play", 1)
+        cursor.move(1)
+        cursor.saveAction = { saved = true }     // the settings sheet opening as the details one closes
+        cursor.reset()                           // the details sheet's onDismiss, a moment later
+        #expect(cursor.current == nil)
+        cursor.save()
+        #expect(saved)
+    }
 }
