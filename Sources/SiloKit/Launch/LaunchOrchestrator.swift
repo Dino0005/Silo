@@ -450,8 +450,9 @@ public struct LaunchOrchestrator: Sendable {
         let children = GameLauncherExe.windowOwners(
             forLauncher: gameExe, installDir: app.installURL,
             launchExecutables: steamLaunchEntries(for: app).map(\.executable))
-        let owners = UnrealLauncher.shippingExecutable(forLauncher: gameExe).map { [$0] }
-            ?? (children.isEmpty ? [gameExe] : children)
+        let owners = UnchartedFix.windowOwners(
+            UnrealLauncher.shippingExecutable(forLauncher: gameExe).map { [$0] } ?? (children.isEmpty ? [gameExe] : children),
+            installDir: app.installURL, fileManager: fileManager)
         let icon = (try? Data(contentsOf: owners[0], options: .mappedIfSafe)).flatMap(PEIcon.icoData(fromExecutable:))
         // Started by the Games app (no game): hand it to Steam (Silo) — see `GameAppLoader.gamesHandoffEnvironment`.
         let steamLauncher = fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true)

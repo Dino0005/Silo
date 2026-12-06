@@ -68,6 +68,18 @@ public struct UnchartedFix: Sendable {
         executableNames.contains(gameExe.lastPathComponent.lowercased())
     }
 
+    /// The game app's window owners for the collection: `owners` plus every exe of the collection in its folder.
+    /// Steam starts `u4.exe`, which hands over to The Lost Legacy (`tll.exe`) when that was the last one played, and
+    /// either to its `-l` build on a Mac; one not listed ran as a plain `wine` — no name or icon, and Steam kept the
+    /// front (measured 2026-12-06). `owners` stay first: the icon comes from the first. Other games: `owners` as is.
+    static func windowOwners(_ owners: [URL], installDir: URL, fileManager: FileManager = .default) -> [URL] {
+        guard owners.contains(where: isThisGame) else { return owners }
+        let listed = Set(owners.map { $0.lastPathComponent.lowercased() })
+        return owners + executableNames.sorted().filter { !listed.contains($0) }
+            .map { installDir.appendingPathComponent($0) }
+            .filter { fileManager.fileExists(atPath: $0.path) }
+    }
+
     static func isProxy(_ data: Data) -> Bool { data.range(of: marker) != nil }
 
     /// Bring the game folder in line with `enabled`. Never throws, and never touches a foreign `d3d12.dll`.

@@ -42,6 +42,17 @@ struct UnchartedFixTests {
         #expect(!FileManager.default.fileExists(atPath: proxyFile(other).path))
     }
 
+    @Test("The game app also owns The Lost Legacy and the -l builds that are on disk; u4.exe stays first")
+    func windowOwners() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let u4 = try folder(tmp)
+        for name in ["tll.exe", "u4-l.exe"] { _ = try folder(tmp, exe: name) }
+        let owners = UnchartedFix.windowOwners([u4], installDir: tmp.url)
+        #expect(owners.map(\.lastPathComponent) == ["u4.exe", "tll.exe", "u4-l.exe"])
+        let gow = try folder(tmp, exe: "GoW.exe")
+        #expect(UnchartedFix.windowOwners([gow], installDir: tmp.url) == [gow])
+    }
+
     @Test("A newer proxy from a Silo update replaces the old one")
     func refresh() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
