@@ -11,6 +11,8 @@
 // so Steam starts with Silo's library and its grants. Silo's own idea from its NotProton fork (49ee6f5); own code.
 #include <crt_externs.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <mach-o/dyld.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,13 +31,30 @@ static int names_game_exe(const char *arg, const char *names) {
     return 0;
 }
 
-static int is_game_exec(const char *path, char *const argv[]) {
+// Whether this process already runs from the game app's loader (the game starting another of its programs).
+static int runs_from(const char *loader) {
+    char self[PATH_MAX], a[PATH_MAX], b[PATH_MAX];
+    uint32_t size = sizeof self;
+    if (_NSGetExecutablePath(self, &size) || !realpath(self, a) || !realpath(loader, b)) return 0;
+    return !strcmp(a, b);
+}
+
+static int ends_with_exe(const char *arg) {
+    size_t n = strlen(arg);
+    return n >= 4 && !strcasecmp(arg + n - 4, ".exe");
+}
+
+static int is_game_exec(const char *path, char *const argv[], const char *loader) {
     const char *names = getenv("SILO_GAME_EXES");
     if (!path || !names || !argv) return 0;
     const char *base = strrchr(path, '/');
     base = base ? base + 1 : path;
     if (strcmp(base, "wine") && !strstr(path, "/winetemp-")) return 0;
     if (argv[1] && names_game_exe(argv[1], names)) return 1;   // the program itself, not its arguments
+    // Wine builds the new loader's arguments from the Windows command line, which needn't name the program:
+    // UNCHARTED's u4.exe starts The Lost Legacy with just "skiplogos" (measured 2026-12-06). Started by the game
+    // itself and naming no other .exe (a crash reporter does), it is the game too.
+    if (argv[1] && !ends_with_exe(argv[1]) && runs_from(loader)) return 1;
     return 0;
 }
 
@@ -63,7 +82,7 @@ static void keep_display_awake(void) {
 
 static int silo_execv(const char *path, char *const argv[]) {
     const char *loader = getenv("SILO_GAME_LOADER");
-    if (loader && strcmp(path, loader) && is_game_exec(path, argv) && access(loader, X_OK) == 0) {
+    if (loader && strcmp(path, loader) && is_game_exec(path, argv, loader) && access(loader, X_OK) == 0) {
         fprintf(stderr, "silo-game-loader: %s runs from the game app\n", argv[1]);
         keep_display_awake();
         return execv(loader, argv);
