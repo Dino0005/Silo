@@ -8,6 +8,18 @@ Upstream commits are integrated selectively — each one judged on its own, seve
 (DXVK is irrelevant to a library with no DirectX 9 titles). Where a port diverges from upstream's version,
 the commit message says why.
 
+## Unreleased
+
+### Added
+- **Controller navigation in a game's details** (opened with Y / △ from the Dashboard): the D-pad or the left stick
+  moves between the buttons in order — Play, Settings…, Log, Minimum requirements, Store (Run Program… for a non-Steam
+  game), Close — A / ✕ presses the highlighted one, B / ◯ closes. **Uninstall and Remove are deliberately left out:**
+  they ask for a confirmation a controller can't answer, and a stray press shouldn't land on a destructive button —
+  they stay one click away with the mouse.
+
+### Changed
+- The details' **Done** button is now **Close**, the action B / ◯ performs on the controller.
+
 ## 0.8.2
 
 ### Added
