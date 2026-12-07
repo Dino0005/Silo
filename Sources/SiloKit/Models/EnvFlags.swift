@@ -124,6 +124,12 @@ public struct EnvFlags: Codable, Sendable, Hashable {
     /// The DualSense's light bar for this game while Wine has the pad, `RRGGBB`; empty = the DualSense blue (Silo Wine
     /// patch 0037's `lightbar=`). A colour the game sets itself still wins; black from the game counts as none.
     public var dualSenseLightbar: String
+    /// "Correzioni CPU di Rosetta": Silo Wine patches 0038-0041 (Hrava's and MacGameFix's) make Rosetta's CPU look like the
+    /// one copy protection such as Denuvo checks for — CPUID leaf 7 bits, CLWB/RDPID emulated, execution breakpoints,
+    /// the Windows report of a non-canonical address, the cpuid Rosetta skips after self-modifying code. On in Wine for
+    /// every game; off emits `WINE_ROSETTA_CPUID7_OR=0`, which with patch 0041 turns all of them off for this game.
+    /// Silo's own Wine only: a Wine imported from CrossOver has none of them, so the switch does nothing there.
+    public var rosettaCPUFixes: Bool
     /// Free-form extra environment variables — a config.json-only escape hatch (no UI). Merged last in
     /// `environment()`, so it overrides the flags above — EXCEPT the sync keys (`WINEMSYNC`/`WINEESYNC`),
     /// which `LaunchOrchestrator.makePlan` force-overrides afterward for shared-bottle co-residency.
@@ -147,6 +153,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         dualSenseAsXInput: Bool = false,
         dualSenseAsDualShock4: Bool = false,
         dualSenseLightbar: String = "",
+        rosettaCPUFixes: Bool = true,
         extra: [String: String] = [:]
     ) {
         self.syncMode = syncMode
@@ -166,6 +173,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         self.dualSenseAsXInput = dualSenseAsXInput
         self.dualSenseAsDualShock4 = dualSenseAsDualShock4
         self.dualSenseLightbar = dualSenseLightbar
+        self.rosettaCPUFixes = rosettaCPUFixes
         self.extra = extra
     }
 
@@ -174,6 +182,8 @@ public struct EnvFlags: Codable, Sendable, Hashable {
     /// Read by the same patch: hide Steam's overlay callbacks from the game (implied by `steamInputDualSenseKey`).
     /// Set alone when Steam Input holds the DualSense of a game with "DualSense as an XInput controller" on.
     public static let steamQuietOverlayKey = "SILO_STEAM_QUIET_OVERLAY"
+    /// Read by Silo's Wine (patches 0038-0041) in each process's `ntdll.so` at start: "0" = no Rosetta CPU fix.
+    public static let rosettaCPUFixesKey = "WINE_ROSETTA_CPUID7_OR"
 
     /// Environment variables contributed by these flags, for the game's graphics backend (the MetalFX /
     /// DXR vars differ between GPTK's D3DMetal and DXMT). `extra` is merged last so it can override anything.
@@ -189,6 +199,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         // Silo's lsteamclient (patch 0004): with Steam Input off, Steam Input reports this DualSense (XInput slot 0)
         // as a PS5 controller, so a game that takes the controller type from Steam shows PlayStation prompts.
         if dualSenseAsXInput { env[Self.steamInputDualSenseKey] = "1" }
+        if !rosettaCPUFixes { env[Self.rosettaCPUFixesKey] = "0" }
         // DXMT's half of `metalFX` depends on the game and the installed DXMT, so `makePlan` emits it.
         if metalFX, graphics == .gptk { env["D3DM_ENABLE_METALFX"] = "1" }
         if dxr, graphics == .gptk { env["D3DM_SUPPORT_DXR"] = "1" }   // DX12 raytracing — GPTK only
@@ -219,6 +230,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         case syncMode, advertiseAVX, metalHUD, metalFX, dxr, metalBackend, mediaFoundationNative, depthFix
         case disableHidraw, spiderMan2Fix, unchartedFix, pipelineCache, extra
         case dualSenseBluetoothAsWired, dualSenseRumbleOnActuators, dualSenseAsXInput, dualSenseAsDualShock4, dualSenseLightbar
+        case rosettaCPUFixes
         case esync, msync   // legacy fields from configs written before the SyncMode enum
     }
 
@@ -253,6 +265,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         dualSenseAsXInput = try c.decodeIfPresent(Bool.self, forKey: .dualSenseAsXInput) ?? false
         dualSenseAsDualShock4 = try c.decodeIfPresent(Bool.self, forKey: .dualSenseAsDualShock4) ?? false
         dualSenseLightbar = try c.decodeIfPresent(String.self, forKey: .dualSenseLightbar) ?? ""
+        rosettaCPUFixes = try c.decodeIfPresent(Bool.self, forKey: .rosettaCPUFixes) ?? true
         extra = try c.decodeIfPresent([String: String].self, forKey: .extra) ?? [:]
     }
 
@@ -275,6 +288,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         try c.encode(dualSenseAsXInput, forKey: .dualSenseAsXInput)
         try c.encode(dualSenseAsDualShock4, forKey: .dualSenseAsDualShock4)
         try c.encode(dualSenseLightbar, forKey: .dualSenseLightbar)
+        try c.encode(rosettaCPUFixes, forKey: .rosettaCPUFixes)
         try c.encode(extra, forKey: .extra)
     }
 }

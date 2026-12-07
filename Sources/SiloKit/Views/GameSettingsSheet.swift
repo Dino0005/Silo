@@ -105,6 +105,7 @@ struct GameSettingsSheet: View {
             // macOS honours the choice.
             PerformanceFlagsSection(flags: $vm.config.envFlags, graphics: vm.config.graphics,
                                     sync: NativeSteamSetup(paths: env.paths).isEnabled ? .macSteamOnly : .fixedMSync)
+            CopyProtectionSection(flags: $vm.config.envFlags)
             if game.appID == DepthFix.steamAppID {
                 DepthFixSection(flags: $vm.config.envFlags)
             }

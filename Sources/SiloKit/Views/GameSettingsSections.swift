@@ -76,6 +76,24 @@ struct PerformanceFlagsSection: View {
     }
 }
 
+/// The Rosetta CPU fixes' switch (`EnvFlags.rosettaCPUFixes`), shared by both settings sheets and offered for every
+/// game: the fixes are on in Silo's Wine for all of them, and this turns them off for one.
+struct CopyProtectionSection: View {
+    @Binding var flags: EnvFlags
+
+    var body: some View {
+        Section {
+            Toggle("Rosetta CPU fixes", isOn: $flags.rosettaCPUFixes)
+                .gamepadOption("Rosetta CPU fixes", isOn: $flags.rosettaCPUFixes)
+        } header: {
+            Text("Copy protection")
+        } footer: {
+            Text("Make Rosetta's CPU look like the one copy protection such as Denuvo checks for, so those games can start. On for every game: turn them off for a game that misbehaves with them. Silo's Wine only, not a Wine imported from CrossOver. Takes effect next launch.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
 /// The depth-fix toggle (`EnvFlags.depthFix`), shared by both settings sheets and offered for God of War only
 /// (`DepthFix.offered`). Its own section, because it is a per-game workaround rather than a performance flag.
 struct DepthFixSection: View {

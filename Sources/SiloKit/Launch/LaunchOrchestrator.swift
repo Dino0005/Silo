@@ -382,11 +382,13 @@ public struct LaunchOrchestrator: Sendable {
     /// `AltLoaderSession.cleanup` stays available for a deliberate teardown.
     /// What the game's host process must have from its own start, not later from the socket: Rosetta reads
     /// `ROSETTA_ADVERTISE_AVX` at exec (see `AltLoaderSession.prepare`); lsteamclient's unix half reads
-    /// `EnvFlags.steamInputDualSenseKey` from that process's own environment.
+    /// `EnvFlags.steamInputDualSenseKey` from that process's own environment, and ntdll's Rosetta CPU fixes
+    /// `EnvFlags.rosettaCPUFixesKey` when the process starts.
     static func hostEnvironment(for flags: EnvFlags) -> [String: String] {
         var env: [String: String] = [:]
         if flags.advertiseAVX { env["ROSETTA_ADVERTISE_AVX"] = "1" }
         if flags.dualSenseAsXInput { env[EnvFlags.steamInputDualSenseKey] = "1" }
+        if !flags.rosettaCPUFixes { env[EnvFlags.rosettaCPUFixesKey] = "0" }
         return env
     }
 

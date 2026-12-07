@@ -16,6 +16,14 @@ the commit message says why.
   game), Close — A / ✕ presses the highlighted one, B / ◯ closes. **Uninstall and Remove are deliberately left out:**
   they ask for a confirmation a controller can't answer, and a stray press shouldn't land on a destructive button —
   they stay one click away with the mouse.
+- **Copy protection under Rosetta (Wine patches 0038–0041):** Silo's Wine makes Rosetta's CPU look like the one
+  copy protection such as Denuvo checks for — the CPUID bits it expects, CLWB/RDPID emulated, execution breakpoints,
+  the Windows report of a non-canonical address, the `cpuid` Rosetta skips after self-modifying code — so those
+  games can start. Written by Hrava and Mathias Kowoll (MacGameFix). On for every game; a new per-game switch,
+  **Copy protection → Rosetta CPU fixes** (also on Steam's Compatibility page), turns them all off for a game that
+  misbehaves with them. Needs the new Wine build (reinstall Wine).
+- **Wine patch 0042:** a timer set to expire in a practically infinite time no longer fires at once (MacGameFix's
+  fix, found on Forza Horizon 6).
 
 ### Changed
 - The details' **Done** button is now **Close**, the action B / ◯ performs on the controller.

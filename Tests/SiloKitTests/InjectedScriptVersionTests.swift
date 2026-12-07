@@ -30,7 +30,7 @@ struct InjectedScriptVersionTests {
         check("SteamCompatibilityPage", version: SteamCompatibilityPage.version,
               script: SteamCompatibilityPage.script(tools: [("silo", "Silo")], windowsOnly: [1], windowsBuild: [2],
                                                     known: [1, 2, 3]),
-              pinned: [10: "5580ec81ca72a52e", 11: "9dee670d2b60218c"])
+              pinned: [10: "5580ec81ca72a52e", 11: "9dee670d2b60218c", 12: "b2f5a542507f95ce"])
     }
 
     @Test("Library filters")

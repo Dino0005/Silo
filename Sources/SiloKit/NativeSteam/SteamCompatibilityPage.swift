@@ -18,7 +18,7 @@ import Foundation
 /// gets the page with the menu disabled. A Windows-only game set to Default is mapped back to Silo by the guard.
 public enum SteamCompatibilityPage {
     /// Bumped whenever the script changes, so a running Steam gets the new one.
-    public static let version = 11
+    public static let version = 12
 
     /// JavaScript that answers whether this version of the page is live in Steam.
     public static let probe = "String(window.__siloCompat && window.__siloCompat.version === \(version) && window.__siloCompat.installed === true)"
@@ -115,6 +115,8 @@ public enum SteamCompatibilityPage {
         dsNote: 'Con Steam Input spento per il gioco: allora è Wine a leggere il DualSense. Da MacGameFix, di Mathias Kowoll.',
         controllers: 'Controller (Steam per macOS)', hidraw: 'Disattiva hidraw',
         hidrawNote: 'Quando Steam Input gestisce un controller, Silo lo nasconde al gioco, così i due non lo usano insieme, e il gioco riceve invece il controller virtuale di Steam, come controller Xbox (i giochi che chiedono a Steam il tipo di controller mostrano comunque i simboli PlayStation). «Disattiva hidraw» fa leggere ogni controller tramite SDL (simboli Xbox), per un pad che non funziona bene: usalo con Steam Input disattivato.',
+        protection: 'Protezioni anticopia', rosettaFixes: 'Correzioni CPU di Rosetta',
+        rosettaNote: "Fanno sembrare la CPU di Rosetta quella che si aspettano le protezioni anticopia come Denuvo, così quei giochi riescono ad avviarsi. Attive per ogni gioco: disattivale per un gioco che con esse non funziona bene. Solo con il Wine di Silo, non con un Wine importato da CrossOver. Ha effetto al prossimo avvio.",
         mf: 'Media Foundation', mfToggle: 'Esegui nella bottiglia Media Foundation',
         mfNote: 'Per i giochi i cui video interni restano neri. Ha effetto al prossimo avvio. Le cartelle di salvataggio da condividere con quella bottiglia si scelgono in Silo.'
       } : {
@@ -142,6 +144,8 @@ public enum SteamCompatibilityPage {
         dsNote: 'With Steam Input off for the game: then Wine reads the DualSense itself. From MacGameFix, by Mathias Kowoll.',
         controllers: 'Controllers (macOS Steam)', hidraw: 'Disable hidraw',
         hidrawNote: "While Steam Input handles a controller, Silo hides it from the game so the two don't drive it together, and the game gets Steam's virtual controller instead, as an Xbox controller (games that ask Steam for the controller type still show PlayStation glyphs). \"Disable hidraw\" reads every controller through SDL (Xbox glyphs), for a pad that misbehaves — use it with Steam Input off.",
+        protection: 'Copy protection', rosettaFixes: 'Rosetta CPU fixes',
+        rosettaNote: "Make Rosetta's CPU look like the one copy protection such as Denuvo checks for, so those games can start. On for every game: turn them off for a game that misbehaves with them. Silo's Wine only, not a Wine imported from CrossOver. Takes effect next launch.",
         mf: 'Media Foundation', mfToggle: 'Run in the Media Foundation bottle',
         mfNote: 'For games whose in-game videos come up black. Takes effect next launch. The save folders to share with that bottle are chosen in Silo.'
       };
@@ -390,6 +394,10 @@ public enum SteamCompatibilityPage {
           metalRow.style.display = dxmt ? 'none' : 'flex';
           perfNote.textContent = dxmt ? T.perfNoteDXMT : T.perfNote;
         });
+
+        header(T.protection);
+        toggle('rosettaCPUFixes', T.rosettaFixes);
+        noteEl().textContent = T.rosettaNote;
 
         // Each fix is offered for its own game only; the section only when the game has one.
         if (appid === 1593500 || appid === 2651280 || appid === 1659420) header(T.rendering);

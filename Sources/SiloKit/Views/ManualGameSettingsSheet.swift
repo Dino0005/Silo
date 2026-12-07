@@ -180,6 +180,7 @@ struct ManualGameSettingsSheet: View {
                 }
 
                 PerformanceFlagsSection(flags: $game.envFlags, graphics: game.graphics)
+                CopyProtectionSection(flags: $game.envFlags)
                 if DepthFix.offered(steamAppID: game.steamAppID, exe: game.executablePath) {
                     DepthFixSection(flags: $game.envFlags)
                 }

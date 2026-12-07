@@ -17,6 +17,7 @@ public enum SteamGameSettings {
         case dualSenseBluetoothAsWired, dualSenseRumbleOnActuators, dualSenseAsXInput, dualSenseAsDualShock4
         /// The light bar's colour as `rrggbb`, or "" for the default blue.
         case dualSenseLightbar
+        case rosettaCPUFixes
     }
 
     /// The page's value of `field` for `config`.
@@ -41,6 +42,7 @@ public enum SteamGameSettings {
         case .dualSenseAsXInput: return bit(flags.dualSenseAsXInput)
         case .dualSenseAsDualShock4: return bit(flags.dualSenseAsDualShock4)
         case .dualSenseLightbar: return DualSenseOptions.lightbarHex(flags.dualSenseLightbar) ?? ""
+        case .rosettaCPUFixes: return bit(flags.rosettaCPUFixes)
         }
     }
 
@@ -63,7 +65,7 @@ public enum SteamGameSettings {
             config.envFlags.dualSenseLightbar = hex
         case .advertiseAVX, .metalHUD, .metalFX, .dxr, .depthFix, .disableHidraw, .mediaFoundationNative, .spiderMan2Fix,
              .unchartedFix, .dualSenseBluetoothAsWired, .dualSenseRumbleOnActuators, .dualSenseAsXInput,
-             .dualSenseAsDualShock4:
+             .dualSenseAsDualShock4, .rosettaCPUFixes:
             guard let on = bit() else { return false }
             switch field {
             case .advertiseAVX: config.envFlags.advertiseAVX = on
@@ -78,6 +80,7 @@ public enum SteamGameSettings {
             case .dualSenseRumbleOnActuators: config.envFlags.dualSenseRumbleOnActuators = on
             case .dualSenseAsXInput: config.envFlags.dualSenseAsXInput = on
             case .dualSenseAsDualShock4: config.envFlags.dualSenseAsDualShock4 = on
+            case .rosettaCPUFixes: config.envFlags.rosettaCPUFixes = on
             default: config.envFlags.mediaFoundationNative = on
             }
         }
