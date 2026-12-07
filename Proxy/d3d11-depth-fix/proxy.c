@@ -21,7 +21,13 @@
  *                         "0x01,0x03" (the default)
  *   SILO_DEPTH_FIX_CULLED_REFS  references that get it only with face culling on: a list, "none", or the
  *                         default "0x05"
- *   SILO_DEPTH_FIX_LOG    DOS path of a log file (off when unset)
+ *   SILO_DEPTH_FIX_PS     pixel shaders (bytecode hashes, hex) whose two-sided draws of a culled-only reference
+ *                         get the twin anyway: "all", "none" or a list; the default is the brambles' shader — the
+ *                         brambles that block chests share 0x05 and CullMode NONE with the foliage (2026-12-07),
+ *                         not their shaders
+ *   SILO_DEPTH_FIX_CONTROL DOS path of a file whose "ps=" line overrides that list while the game runs (tests)
+ *   SILO_DEPTH_FIX_LOG    DOS path of a log file (off when unset); also lists, every 2 s, the pixel shaders of
+ *                         the two-sided culled-only binds
  * Built by Scripts/build-depth-proxy.sh. Verified on God of War (GPTK) 2026-10-12; stencil filter 2026-11-30. */
 #define COBJMACROS
 #define INITGUID
@@ -41,12 +47,16 @@ typedef HRESULT (WINAPI *PFN_CDSS)(ID3D11Device *, const D3D11_DEPTH_STENCIL_DES
 typedef HRESULT (WINAPI *PFN_CDC)(ID3D11Device *, UINT, ID3D11DeviceContext **);
 typedef void (WINAPI *PFN_OMSDSS)(ID3D11DeviceContext *, ID3D11DepthStencilState *, UINT);
 typedef void (WINAPI *PFN_RSSS)(ID3D11DeviceContext *, ID3D11RasterizerState *);
+typedef HRESULT (WINAPI *PFN_CPS)(ID3D11Device *, const void *, SIZE_T, ID3D11ClassLinkage *, ID3D11PixelShader **);
+typedef void (WINAPI *PFN_PSSS)(ID3D11DeviceContext *, ID3D11PixelShader *, ID3D11ClassInstance *const *, UINT);
 
 /* A method's index in its COM vtable, from the SDK's own vtable struct rather than a counted number. */
 #define SLOT(iface, method) ((int)(offsetof(iface##Vtbl, method) / sizeof(void *)))
 _Static_assert(SLOT(ID3D11Device, CreateDepthStencilState) == 21, "ID3D11Device layout");
+_Static_assert(SLOT(ID3D11Device, CreatePixelShader) == 15, "ID3D11Device layout");
 _Static_assert(SLOT(ID3D11DeviceContext, OMSetDepthStencilState) == 36, "ID3D11DeviceContext layout");
 _Static_assert(SLOT(ID3D11DeviceContext, RSSetState) == 43, "ID3D11DeviceContext layout");
+_Static_assert(SLOT(ID3D11DeviceContext, PSSetShader) == 9, "ID3D11DeviceContext layout");
 
 static HMODULE real;
 static int fix_enabled = 1;
@@ -62,7 +72,38 @@ static CRITICAL_SECTION lock;
 #define MAX_VTBLS 8
 struct hook { void **vt; void *orig; };
 static struct hook cdss_hooks[MAX_VTBLS], cdc_hooks[MAX_VTBLS], omsdss_hooks[MAX_VTBLS], rsss_hooks[MAX_VTBLS];
-static volatile int ncdss, ncdc, nomsdss, nrsss;
+static struct hook cps_hooks[MAX_VTBLS], psss_hooks[MAX_VTBLS];
+static volatile int ncdss, ncdc, nomsdss, nrsss, ncps, npsss;
+
+/* Pixel shader -> a hash of its bytecode, the same on every run and on both backends. Open addressing, keyed by
+ * the shader's address; CreatePixelShader writes (under the lock), PSSetShader reads without it. A freed shader's
+ * address coming back is simply overwritten by the new shader's hash. */
+#define PS_SLOTS 32768
+static ID3D11PixelShader *volatile ps_key[PS_SLOTS];
+static volatile UINT64 ps_hash[PS_SLOTS];
+
+/* Two-sided draws of a culled-only reference (0x05: foliage AND, as found 2026-12-07, the brambles that block
+ * chests) get the twin only when their pixel shader is listed: SILO_DEPTH_FIX_PS ("all", "none" — the default —
+ * or hashes), or, for live A/B tests, the "ps=" line of the file SILO_DEPTH_FIX_CONTROL names (re-read when it
+ * changes). Writers swap the whole list under the lock; a reader racing a swap at worst decides one bind
+ * with the old list. */
+#define MAX_PS_LIST 256
+/* The brambles that block chests (found 2026-12-07 on DXMT by bisecting the 55 shaders drawn two-sided with 0x05
+ * at a chest but not near foliage: this one alone clears their specks; foliage untouched). */
+static const char default_ps_list[] = "437edf538539f467";
+static UINT64 ps_list[MAX_PS_LIST];
+static volatile LONG ps_list_n;
+static volatile LONG ps_list_all;
+static char control_path[MAX_PATH];
+static FILETIME control_time;
+static volatile ULONGLONG control_checked;
+
+/* Pixel shaders seen in two-sided binds of a culled-only reference since the last dump (log only). */
+#define MAX_SEEN 512
+static volatile UINT64 seen_hash[MAX_SEEN];
+static volatile LONG seen_count[MAX_SEEN], seen_twinned[MAX_SEEN];
+static volatile LONG nseen;
+static volatile ULONGLONG seen_dumped;
 
 /* EQUAL state -> its GREATER_EQUAL twin. The game creates it about forty times (D3DMetal answers all of them
  * with one object), so a small table is enough. Each original is AddRef'd: freed, its address could come back
@@ -77,7 +118,14 @@ static volatile LONG binds_culled_on, binds_culled_off;
 /* What each context was last asked to bind, so a change of rasterizer state can re-decide. A context is the
  * immediate one or a deferred one: a handful per game. Entries are written before the count covers them. */
 #define MAX_CTXS 16
-struct ctx_state { ID3D11DeviceContext *ctx; ID3D11DepthStencilState *equal; UINT ref; int cull_none; };
+struct ctx_state {
+    ID3D11DeviceContext *ctx;
+    ID3D11DepthStencilState *equal;     /* the game's state, as it asked */
+    ID3D11DepthStencilState *bound;     /* what was actually bound for it (the twin or the state itself) */
+    UINT ref;
+    int cull_none;
+    UINT64 ps;                          /* hash of the bound pixel shader, 0 for none */
+};
 static struct ctx_state ctxs[MAX_CTXS];
 static volatile LONG nctxs;
 
@@ -118,6 +166,119 @@ static void read_refs(void) {
     read_ref_list("SILO_DEPTH_FIX_CULLED_REFS", culled_refs, culled_default);
 }
 
+/* A pixel-shader list: "all", "none", or 16-digit hex hashes separated by anything else. Swapped under the lock. */
+static void set_ps_list(const char *v) {
+    UINT64 list[MAX_PS_LIST];
+    LONG n = 0, all = 0;
+    while (*v == ' ' || *v == '\t') v++;
+    if (!_strnicmp(v, "all", 3)) all = 1;
+    else if (_strnicmp(v, "none", 4)) {
+        for (const char *p = v; *p && *p != '\r' && *p != '\n'; ) {
+            char *end;
+            UINT64 h = strtoull(p, &end, 16);
+            if (end == p) { p++; continue; }
+            if (n < MAX_PS_LIST) list[n++] = h;
+            p = end;
+        }
+    }
+    EnterCriticalSection(&lock);
+    ps_list_n = 0;
+    MemoryBarrier();
+    memcpy(ps_list, list, (size_t)n * sizeof *list);
+    ps_list_all = all;
+    MemoryBarrier();
+    ps_list_n = n;
+    LeaveCriticalSection(&lock);
+    plog("silo-depth-fix: two-sided pixel shaders with the twin: %s (%ld listed)\n", all ? "all" : "list", n);
+}
+
+static int ps_twinned(UINT64 ps) {
+    if (ps_list_all) return 1;
+    LONG n = ps_list_n;
+    for (LONG i = 0; i < n; i++) if (ps_list[i] == ps) return 1;
+    return 0;
+}
+
+/* The control file's "ps=" line, re-read at most twice a second and only when the file changed. */
+static void check_control(void) {
+    if (!control_path[0]) return;
+    ULONGLONG now = GetTickCount64();
+    if (now - control_checked < 500) return;
+    control_checked = now;
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (!GetFileAttributesExA(control_path, GetFileExInfoStandard, &a) ||
+        !CompareFileTime(&a.ftLastWriteTime, &control_time)) return;
+    control_time = a.ftLastWriteTime;
+    FILE *f = fopen(control_path, "r");
+    if (!f) return;
+    char line[8192];
+    while (fgets(line, sizeof line, f))
+        if (!_strnicmp(line, "ps=", 3)) { set_ps_list(line + 3); break; }
+    fclose(f);
+}
+
+static UINT64 fnv1a(const unsigned char *p, SIZE_T n) {
+    UINT64 h = 0xcbf29ce484222325ULL;
+    for (SIZE_T i = 0; i < n; i++) h = (h ^ p[i]) * 0x100000001b3ULL;
+    return h ? h : 1;
+}
+
+static SIZE_T ps_slot(ID3D11PixelShader *ps) { return ((ULONG_PTR)ps >> 4) * 2654435761u % PS_SLOTS; }
+
+static void remember_ps(ID3D11PixelShader *ps, UINT64 h) {
+    EnterCriticalSection(&lock);
+    SIZE_T i = ps_slot(ps);
+    for (SIZE_T k = 0; k < PS_SLOTS; k++, i = (i + 1) % PS_SLOTS) {
+        if (ps_key[i] == ps || !ps_key[i]) {
+            ps_hash[i] = h;
+            MemoryBarrier();
+            ps_key[i] = ps;
+            break;
+        }
+    }
+    LeaveCriticalSection(&lock);
+}
+
+static UINT64 hash_of_ps(ID3D11PixelShader *ps) {
+    if (!ps) return 0;
+    SIZE_T i = ps_slot(ps);
+    for (SIZE_T k = 0; k < PS_SLOTS; k++, i = (i + 1) % PS_SLOTS) {
+        ID3D11PixelShader *key = ps_key[i];
+        if (key == ps) return ps_hash[i];
+        if (!key) return 0;
+    }
+    return 0;
+}
+
+/* Counts a two-sided bind of a culled-only reference by pixel shader, and every two seconds logs what was seen
+ * (hash, binds, how many got the twin) — the list to pick the brambles' shaders from. */
+static void note_seen(UINT64 ps, int twinned) {
+    if (!log_path[0]) return;
+    LONG n = nseen, i;
+    for (i = 0; i < n; i++) if (seen_hash[i] == ps) break;
+    if (i == n) {
+        EnterCriticalSection(&lock);
+        for (i = 0; i < nseen; i++) if (seen_hash[i] == ps) break;
+        if (i == nseen && nseen < MAX_SEEN) { seen_hash[i] = ps; seen_count[i] = 0; seen_twinned[i] = 0; MemoryBarrier(); nseen++; }
+        LeaveCriticalSection(&lock);
+        if (i >= MAX_SEEN) return;
+    }
+    InterlockedIncrement(&seen_count[i]);
+    if (twinned) InterlockedIncrement(&seen_twinned[i]);
+    ULONGLONG now = GetTickCount64();
+    if (now - seen_dumped < 2000) return;
+    EnterCriticalSection(&lock);
+    if (now - seen_dumped >= 2000) {
+        seen_dumped = now;
+        plog("silo-depth-fix: two-sided culled-only binds in the last 2 s, by pixel shader:\n");
+        for (LONG k = 0; k < nseen; k++) {
+            LONG c = InterlockedExchange(&seen_count[k], 0), t = InterlockedExchange(&seen_twinned[k], 0);
+            if (c) plog("  ps %016llx  %ld binds, %ld with the twin\n", (unsigned long long)seen_hash[k], c, t);
+        }
+    }
+    LeaveCriticalSection(&lock);
+}
+
 /* Lock-free: OMSetDepthStencilState runs thousands of times a second. An entry is complete before the count
  * that covers it is published, and the slot is redirected only after that. */
 static void *find_orig(struct hook *hooks, volatile int *n, void **vt) {
@@ -152,6 +313,11 @@ static HMODULE get_real(void) {
         char v[8], path[MAX_PATH];
         if (GetEnvironmentVariableA("SILO_DEPTH_EQUAL_FIX", v, sizeof v) && v[0] == '0') fix_enabled = 0;
         read_refs();
+        char list[4096];
+        DWORD m = GetEnvironmentVariableA("SILO_DEPTH_FIX_PS", list, sizeof list);
+        set_ps_list(m && m < sizeof list ? list : default_ps_list);
+        m = GetEnvironmentVariableA("SILO_DEPTH_FIX_CONTROL", control_path, sizeof control_path);
+        if (!m || m >= sizeof control_path) control_path[0] = 0;
         DWORD n = GetEnvironmentVariableA("SILO_REAL_D3D11", path, sizeof path);
         if (n && n < sizeof path) real = LoadLibraryA(path);
         if (!real) real = LoadLibraryA("d3dm_d3d11.dll");
@@ -219,12 +385,18 @@ static struct ctx_state *ctx_of(ID3D11DeviceContext *ctx) {
     return found;
 }
 
-/* What to bind for an EQUAL state that has a twin: the twin for the chosen references, and for the culled-only
- * ones while faces are culled; the game's own state otherwise. */
+/* What to bind for an EQUAL state that has a twin: the twin for the chosen references; for the culled-only ones,
+ * the twin while faces are culled, and when drawn two-sided only under a listed pixel shader; the game's own
+ * state otherwise. */
 static ID3D11DepthStencilState *choose(ID3D11DepthStencilState *equal, ID3D11DepthStencilState *twin, UINT ref,
-                                       int cull_none) {
+                                       int cull_none, UINT64 ps) {
     if (ref_twinned(ref)) return twin;
-    if (has_ref(culled_refs, ref)) return cull_none ? equal : twin;
+    if (has_ref(culled_refs, ref)) {
+        if (!cull_none) return twin;
+        int twinned = ps_twinned(ps);
+        note_seen(ps, twinned);
+        return twinned ? twin : equal;
+    }
     return equal;
 }
 
@@ -239,10 +411,25 @@ static void count_bind(ID3D11DepthStencilState *chosen, ID3D11DepthStencilState 
              "%ld two-sided\n", total, binds_twinned, binds_culled_on, binds_culled_off);
 }
 
+/* The rasterizer state or the pixel shader changed while a culled-only reference's EQUAL state is bound: bind
+ * again if the decision changes. */
+static void redecide(ID3D11DeviceContext *This, struct ctx_state *st) {
+    if (!st->equal || ref_twinned(st->ref) || !has_ref(culled_refs, st->ref)) return;
+    ID3D11DepthStencilState *twin = twin_of(st->equal);
+    PFN_OMSDSS om = (PFN_OMSDSS)find_orig(omsdss_hooks, &nomsdss, *(void ***)This);
+    if (!twin || !om) return;
+    ID3D11DepthStencilState *chosen = choose(st->equal, twin, st->ref, st->cull_none, st->ps);
+    if (chosen == st->bound) return;
+    count_bind(chosen, twin, st->ref, st->cull_none);
+    st->bound = chosen;
+    om(This, chosen, st->ref);
+}
+
 /* The twin is bound in place of its EQUAL state for the chosen stencil references only. */
 static void WINAPI hooked_omsdss(ID3D11DeviceContext *This, ID3D11DepthStencilState *state, UINT ref) {
     PFN_OMSDSS orig = (PFN_OMSDSS)find_orig(omsdss_hooks, &nomsdss, *(void ***)This);
     if (!orig) return;
+    check_control();
     struct ctx_state *st = ctx_of(This);
     ID3D11DepthStencilState *equal = state ? original_of(state) : NULL;
     if (equal) state = equal;       /* a twin got back from OMGetDepthStencilState */
@@ -250,13 +437,13 @@ static void WINAPI hooked_omsdss(ID3D11DeviceContext *This, ID3D11DepthStencilSt
     ID3D11DepthStencilState *twin = state && ntwins ? twin_of(state) : NULL;
     if (twin) {
         int cull_none = st ? st->cull_none : 0;
-        state = choose(state, twin, ref, cull_none);
+        state = choose(state, twin, ref, cull_none, st ? st->ps : 0);
         count_bind(state, twin, ref, cull_none);
     }
+    if (st) st->bound = state;
     orig(This, state, ref);
 }
 
-/* A new rasterizer state can change the decision for a culled-only reference already bound: bind again. */
 static void WINAPI hooked_rsss(ID3D11DeviceContext *This, ID3D11RasterizerState *rs) {
     PFN_RSSS orig = (PFN_RSSS)find_orig(rsss_hooks, &nrsss, *(void ***)This);
     if (!orig) return;
@@ -270,13 +457,29 @@ static void WINAPI hooked_rsss(ID3D11DeviceContext *This, ID3D11RasterizerState 
     struct ctx_state *st = ctx_of(This);
     if (!st || st->cull_none == cull_none) return;
     st->cull_none = cull_none;
-    if (!st->equal || ref_twinned(st->ref) || !has_ref(culled_refs, st->ref)) return;
-    ID3D11DepthStencilState *twin = twin_of(st->equal);
-    PFN_OMSDSS om = (PFN_OMSDSS)find_orig(omsdss_hooks, &nomsdss, *(void ***)This);
-    if (!twin || !om) return;
-    ID3D11DepthStencilState *chosen = choose(st->equal, twin, st->ref, cull_none);
-    count_bind(chosen, twin, st->ref, cull_none);
-    om(This, chosen, st->ref);
+    redecide(This, st);
+}
+
+static void WINAPI hooked_psss(ID3D11DeviceContext *This, ID3D11PixelShader *ps, ID3D11ClassInstance *const *ci,
+                               UINT n) {
+    PFN_PSSS orig = (PFN_PSSS)find_orig(psss_hooks, &npsss, *(void ***)This);
+    if (!orig) return;
+    orig(This, ps, ci, n);
+    struct ctx_state *st = ctx_of(This);
+    UINT64 h = hash_of_ps(ps);
+    if (!st || st->ps == h) return;
+    st->ps = h;
+    if (st->cull_none) redecide(This, st);
+}
+
+/* Each pixel shader is remembered by a hash of its bytecode. */
+static HRESULT WINAPI hooked_cps(ID3D11Device *This, const void *code, SIZE_T len, ID3D11ClassLinkage *link,
+                                 ID3D11PixelShader **out) {
+    PFN_CPS orig = (PFN_CPS)find_orig(cps_hooks, &ncps, *(void ***)This);
+    if (!orig) return E_FAIL;
+    HRESULT hr = orig(This, code, len, link, out);
+    if (SUCCEEDED(hr) && out && *out && code && len) remember_ps(*out, fnv1a(code, len));
+    return hr;
 }
 
 /* OMSetDepthStencilState and RSSetState of ID3D11DeviceContext and of every ID3D11DeviceContextN. */
@@ -291,6 +494,8 @@ static void hook_context(ID3D11DeviceContext *ctx) {
                       (void *)hooked_omsdss, "OMSetDepthStencilState");
             hook_slot(rsss_hooks, &nrsss, *(void ***)u, SLOT(ID3D11DeviceContext, RSSetState),
                       (void *)hooked_rsss, "RSSetState");
+            hook_slot(psss_hooks, &npsss, *(void ***)u, SLOT(ID3D11DeviceContext, PSSetShader),
+                      (void *)hooked_psss, "PSSetShader");
             IUnknown_Release(u);
         }
     }
@@ -318,6 +523,8 @@ static void hook_device(ID3D11Device *dev) {
                       (void *)hooked_cdss, "CreateDepthStencilState");
             hook_slot(cdc_hooks, &ncdc, vt, SLOT(ID3D11Device, CreateDeferredContext),
                       (void *)hooked_cdc, "CreateDeferredContext");
+            hook_slot(cps_hooks, &ncps, vt, SLOT(ID3D11Device, CreatePixelShader),
+                      (void *)hooked_cps, "CreatePixelShader");
             IUnknown_Release(u);
         }
     }
