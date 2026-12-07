@@ -18,7 +18,7 @@ import Foundation
 /// gets the page with the menu disabled. A Windows-only game set to Default is mapped back to Silo by the guard.
 public enum SteamCompatibilityPage {
     /// Bumped whenever the script changes, so a running Steam gets the new one.
-    public static let version = 12
+    public static let version = 13
 
     /// JavaScript that answers whether this version of the page is live in Steam.
     public static let probe = "String(window.__siloCompat && window.__siloCompat.version === \(version) && window.__siloCompat.installed === true)"
@@ -108,7 +108,7 @@ public enum SteamCompatibilityPage {
         sm2Fix: 'Correzione Spider-Man 2',
         sm2Note: "Corregge i personaggi bloccati in T-pose, le teste mancanti e il simbionte sui Mac M1–M4 (la correzione di macprotips). Silo la mette nella cartella del gioco prima di ogni avvio e ne ricostruisce gli shader dalla tua copia del gioco; la prima volta scarica gli strumenti shader di Microsoft (6 MB). Se la disattivi, la cartella torna com'era. Solo GPTK.",
         unchartedFix: 'Correzione Uncharted',
-        unchartedNote: "Corregge il crash quando esci dal menu del gioco, e la richiesta della modalità provvisoria che lasciava all'avvio successivo: il gioco rilascia alcune texture una volta di troppo, e Silo le tiene in vita un istante in più perché quel rilascio non faccia danni. Silo mette un piccolo d3d12.dll suo nella cartella del gioco prima di ogni avvio; disattivata, lo toglie. Solo GPTK.",
+        unchartedNote: "Corregge il crash quando esci dal menu del gioco, e la richiesta della modalità provvisoria che lasciava all'avvio successivo: il gioco rilascia alcune texture una volta di troppo, e Silo le tiene in vita un istante in più perché quel rilascio non faccia danni. Silo mette un piccolo d3d12.dll suo nella bottiglia prima di ogni avvio, mai nella cartella del gioco, così la verifica dei file e gli aggiornamenti di Steam non lo vedono; disattivata, lo toglie. Solo GPTK.",
         dualSense: 'DualSense', dsWired: 'DualSense Bluetooth come via cavo', dsActuators: 'Vibrazione sugli attuatori HD',
         dsXInput: 'DualSense come controller XInput',
         dsDS4: 'DualSense come DualShock 4', dsLightbar: 'Colore della barra luminosa',
@@ -137,7 +137,7 @@ public enum SteamCompatibilityPage {
         sm2Fix: 'Spider-Man 2 fix',
         sm2Note: "Fixes characters stuck in a T-pose, missing heads and the symbiote on M1–M4 Macs (macprotips' fix). Silo puts it in the game's folder before each launch and rebuilds its shaders from your copy of the game; the first time, it downloads Microsoft's shader tools (6 MB). Turned off, the folder goes back to how the game shipped it. GPTK only.",
         unchartedFix: 'Uncharted fix',
-        unchartedNote: "Fixes the crash when you quit from the game's menu, and the safe-mode prompt it left for the next start: the game releases some textures one time too many, and Silo keeps them alive a moment longer so the extra release does no harm. Silo puts a small d3d12.dll of its own in the game's folder before each launch; turned off, it takes it away. GPTK only.",
+        unchartedNote: "Fixes the crash when you quit from the game's menu, and the safe-mode prompt it left for the next start: the game releases some textures one time too many, and Silo keeps them alive a moment longer so the extra release does no harm. Silo puts a small d3d12.dll of its own in the bottle before each launch, never in the game's folder, so Steam's file checks and updates don't see it; turned off, it takes it away. GPTK only.",
         dualSense: 'DualSense', dsWired: 'Bluetooth DualSense as wired', dsActuators: 'Rumble on the HD actuators',
         dsXInput: 'DualSense as an XInput controller',
         dsDS4: 'DualSense as a DualShock 4', dsLightbar: 'Light bar colour',

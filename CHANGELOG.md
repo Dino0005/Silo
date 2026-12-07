@@ -27,6 +27,10 @@ the commit message says why.
 
 ### Changed
 - The details' **Done** button is now **Close**, the action B / ◯ performs on the controller.
+- **The Uncharted fix no longer touches the game's folder:** its `d3d12.dll` now goes in the bottle (`system32`), as the
+  depth fix's does, so Steam's file checks and updates never meet a file the game didn't ship. The first launch moves
+  the copy an older Silo left in the game folder. Only UNCHARTED's own launch loads it; every other game in the
+  bottle keeps Wine's.
 
 ### Fixed
 - **UNCHARTED: The Lost Legacy** (reached from the collection's menu, or when it was the last one played) now runs as

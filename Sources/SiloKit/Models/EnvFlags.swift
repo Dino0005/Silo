@@ -103,9 +103,9 @@ public struct EnvFlags: Codable, Sendable, Hashable {
     /// "Correzione Spider-Man 2": Silo's carrier for macprotips' T-pose fix in Marvel's Spider-Man 2's folder
     /// (`SpiderMan2Fix`, synced before each launch). On by default; does nothing for any other game, or under DXMT.
     public var spiderMan2Fix: Bool
-    /// "Correzione Uncharted": Silo's d3d12 proxy in UNCHARTED: Legacy of Thieves Collection's folder (`UnchartedFix`,
-    /// synced before each launch), which makes the game's extra resource Releases harmless — no more crash when it is
-    /// quit from its menu. On by default; does nothing for any other game, or under DXMT.
+    /// "Correzione Uncharted": Silo's d3d12 proxy for UNCHARTED: Legacy of Thieves Collection, in the bottle's system32
+    /// (`UnchartedFix`, synced before each launch), which makes the game's extra resource Releases harmless — no more
+    /// crash when it is quit from its menu. On by default; does nothing for any other game, or under DXMT.
     public var unchartedFix: Bool
     /// "Cache delle pipeline": Silo's own cache of the pipelines D3DMetal compiles (`PipelineCache`), for when Metal's
     /// per-app cache is full. macOS Steam launches under GPTK only; off by default while it is being measured.

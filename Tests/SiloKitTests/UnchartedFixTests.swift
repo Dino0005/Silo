@@ -2,33 +2,61 @@ import Foundation
 import Testing
 @testable import SiloKit
 
-/// The Uncharted fix (`UnchartedFix`): Silo's d3d12.dll proxy in UNCHARTED: Legacy of Thieves Collection's folder,
-/// which makes the game's extra resource Releases harmless (no crash at the menu quit). Verified on device 2026-11-22.
+/// The Uncharted fix (`UnchartedFix`): Silo's d3d12.dll proxy for UNCHARTED: Legacy of Thieves Collection, in the
+/// bottle's system32 (the game folder until 2026-12-07), which makes the game's extra resource Releases harmless (no
+/// crash at the menu quit). Verified on device 2026-11-22.
 @Suite("Uncharted fix")
 struct UnchartedFixTests {
     let proxy = Data("MZ".utf8) + UnchartedFix.marker + Data(" v1".utf8)
 
-    private func folder(_ tmp: TempDir, exe: String = "u4.exe") throws -> URL {
-        let url = tmp.url.appendingPathComponent(exe)
+    /// A game folder with the exe, and a bottle whose system32 holds Wine's own d3d12.dll, as wineboot leaves it.
+    private func setUp(_ tmp: TempDir, exe: String = "u4.exe") throws -> (exe: URL, prefix: URL) {
+        let game = try tmp.makeDir("game")
+        let url = game.appendingPathComponent(exe)
         try Data("MZ game".utf8).write(to: url)
-        return url
+        let prefix = tmp.url.appendingPathComponent("bottle")
+        let system32 = try tmp.makeDir("bottle/drive_c/windows/system32")
+        try WinePlaceholderDLL.bytes.write(to: system32.appendingPathComponent("d3d12.dll"))
+        return (url, prefix)
     }
 
-    private func proxyFile(_ exe: URL) -> URL {
+    private func inBottle(_ prefix: URL) -> URL {
+        prefix.appendingPathComponent("drive_c/windows/system32").appendingPathComponent(UnchartedFix.proxyName)
+    }
+
+    private func inFolder(_ exe: URL) -> URL {
         exe.deletingLastPathComponent().appendingPathComponent(UnchartedFix.proxyName)
     }
 
-    // MARK: - The game folder
+    // MARK: - Where the proxy goes
 
-    @Test("On: the proxy goes into the game folder, then is reported in place")
+    @Test("On: the proxy goes into the bottle's system32, never the game folder, then is reported in place")
     func install() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
-        let exe = try folder(tmp)
+        let (exe, prefix) = try setUp(tmp)
         let fix = UnchartedFix(proxy: proxy)
-        #expect(fix.sync(gameExe: exe, enabled: true) == .installed)
-        #expect(try Data(contentsOf: proxyFile(exe)) == proxy)
-        #expect(fix.sync(gameExe: exe, enabled: true) == .upToDate)
+        #expect(fix.sync(gameExe: exe, prefix: prefix, enabled: true) == .installed)
+        #expect(try Data(contentsOf: inBottle(prefix)) == proxy)
+        #expect(!FileManager.default.fileExists(atPath: inFolder(exe).path))
+        #expect(fix.sync(gameExe: exe, prefix: prefix, enabled: true) == .upToDate)
         #expect(UnchartedFix.Outcome.installed.isActive && UnchartedFix.Outcome.upToDate.isActive)
+    }
+
+    @Test("An older Silo's copy in the game folder is taken out, on or off")
+    func movedOutOfTheGameFolder() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (exe, prefix) = try setUp(tmp)
+        try proxy.write(to: inFolder(exe))
+        #expect(UnchartedFix(proxy: proxy).sync(gameExe: exe, prefix: prefix, enabled: true) == .installed)
+        #expect(!FileManager.default.fileExists(atPath: inFolder(exe).path))
+        #expect(try Data(contentsOf: inBottle(prefix)) == proxy)
+
+        let tmp2 = try TempDir(); defer { tmp2.cleanup() }
+        let (exe2, prefix2) = try setUp(tmp2)
+        try proxy.write(to: inFolder(exe2))
+        #expect(UnchartedFix(proxy: proxy).sync(gameExe: exe2, prefix: prefix2, enabled: false) == .removed)
+        #expect(!FileManager.default.fileExists(atPath: inFolder(exe2).path))
+        #expect(WinePlaceholderDLL.isPlaceholder(try Data(contentsOf: inBottle(prefix2))))
     }
 
     @Test("Every exe of the collection counts, in any case; other games are left alone")
@@ -37,65 +65,80 @@ struct UnchartedFixTests {
         for name in ["u4.exe", "U4-L.EXE", "tll.exe", "tll-l.exe"] {
             #expect(UnchartedFix.isThisGame(tmp.url.appendingPathComponent(name)), "\(name)")
         }
-        let other = try folder(tmp, exe: "GoW.exe")
-        #expect(UnchartedFix(proxy: proxy).sync(gameExe: other, enabled: true) == .notThisGame)
-        #expect(!FileManager.default.fileExists(atPath: proxyFile(other).path))
+        let (other, prefix) = try setUp(tmp, exe: "GoW.exe")
+        #expect(UnchartedFix(proxy: proxy).sync(gameExe: other, prefix: prefix, enabled: true) == .notThisGame)
+        #expect(WinePlaceholderDLL.isPlaceholder(try Data(contentsOf: inBottle(prefix))))
     }
 
     @Test("The game app also owns The Lost Legacy and the -l builds that are on disk; u4.exe stays first")
     func windowOwners() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
-        let u4 = try folder(tmp)
-        for name in ["tll.exe", "u4-l.exe"] { _ = try folder(tmp, exe: name) }
-        let owners = UnchartedFix.windowOwners([u4], installDir: tmp.url)
+        let (u4, _) = try setUp(tmp)
+        let dir = u4.deletingLastPathComponent()
+        for name in ["tll.exe", "u4-l.exe"] { try Data("MZ".utf8).write(to: dir.appendingPathComponent(name)) }
+        let owners = UnchartedFix.windowOwners([u4], installDir: dir)
         #expect(owners.map(\.lastPathComponent) == ["u4.exe", "tll.exe", "u4-l.exe"])
-        let gow = try folder(tmp, exe: "GoW.exe")
-        #expect(UnchartedFix.windowOwners([gow], installDir: tmp.url) == [gow])
+        let gow = dir.appendingPathComponent("GoW.exe")
+        #expect(UnchartedFix.windowOwners([gow], installDir: dir) == [gow])
     }
 
     @Test("A newer proxy from a Silo update replaces the old one")
     func refresh() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
-        let exe = try folder(tmp)
-        _ = UnchartedFix(proxy: proxy).sync(gameExe: exe, enabled: true)
+        let (exe, prefix) = try setUp(tmp)
+        _ = UnchartedFix(proxy: proxy).sync(gameExe: exe, prefix: prefix, enabled: true)
         let newer = Data("MZ".utf8) + UnchartedFix.marker + Data(" v2".utf8)
-        #expect(UnchartedFix(proxy: newer).sync(gameExe: exe, enabled: true) == .installed)
-        #expect(try Data(contentsOf: proxyFile(exe)) == newer)
+        #expect(UnchartedFix(proxy: newer).sync(gameExe: exe, prefix: prefix, enabled: true) == .installed)
+        #expect(try Data(contentsOf: inBottle(prefix)) == newer)
     }
 
-    @Test("Off: Silo's proxy is taken away; nothing to do when it isn't there")
+    @Test("Off: the proxy goes and Wine's own file comes back; nothing to do when it isn't there")
     func remove() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
-        let exe = try folder(tmp)
+        let (exe, prefix) = try setUp(tmp)
         let fix = UnchartedFix(proxy: proxy)
-        _ = fix.sync(gameExe: exe, enabled: true)
-        #expect(fix.sync(gameExe: exe, enabled: false) == .removed)
-        #expect(!FileManager.default.fileExists(atPath: proxyFile(exe).path))
-        #expect(fix.sync(gameExe: exe, enabled: false) == .nothingToRemove)
+        _ = fix.sync(gameExe: exe, prefix: prefix, enabled: true)
+        #expect(fix.sync(gameExe: exe, prefix: prefix, enabled: false) == .removed)
+        #expect(WinePlaceholderDLL.isPlaceholder(try Data(contentsOf: inBottle(prefix))))
+        #expect(fix.sync(gameExe: exe, prefix: prefix, enabled: false) == .nothingToRemove)
         #expect(!UnchartedFix.Outcome.removed.isActive)
     }
 
-    @Test("A d3d12.dll that isn't Silo's is never touched, on or off")
-    func foreignFile() throws {
+    @Test("A foreign d3d12.dll in system32 is kept aside while the proxy is there, and put back")
+    func foreignInBottle() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
-        let exe = try folder(tmp)
+        let (exe, prefix) = try setUp(tmp)
         let foreign = Data("MZ someone else's d3d12".utf8)
-        try foreign.write(to: proxyFile(exe))
+        try foreign.write(to: inBottle(prefix))
         let fix = UnchartedFix(proxy: proxy)
-        let on = fix.sync(gameExe: exe, enabled: true)
-        #expect(!on.isActive)
-        if case .failed = on {} else { Issue.record("expected .failed, got \(on)") }
-        #expect(fix.sync(gameExe: exe, enabled: false) == .nothingToRemove)
-        #expect(try Data(contentsOf: proxyFile(exe)) == foreign)
+        #expect(fix.sync(gameExe: exe, prefix: prefix, enabled: true) == .installed)
+        #expect(try Data(contentsOf: inBottle(prefix)) == proxy)
+        #expect(fix.sync(gameExe: exe, prefix: prefix, enabled: false) == .removed)
+        #expect(try Data(contentsOf: inBottle(prefix)) == foreign)
     }
 
-    @Test("Without the proxy in Silo's resources it fails, and the folder stays as it is")
+    @Test("A foreign d3d12.dll in the game folder would win over system32: never touched, and the fix reports it")
+    func foreignInFolder() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (exe, prefix) = try setUp(tmp)
+        let foreign = Data("MZ someone else's d3d12".utf8)
+        try foreign.write(to: inFolder(exe))
+        let fix = UnchartedFix(proxy: proxy)
+        let on = fix.sync(gameExe: exe, prefix: prefix, enabled: true)
+        #expect(!on.isActive)
+        if case .failed = on {} else { Issue.record("expected .failed, got \(on)") }
+        #expect(fix.sync(gameExe: exe, prefix: prefix, enabled: false) == .nothingToRemove)
+        #expect(try Data(contentsOf: inFolder(exe)) == foreign)
+        #expect(WinePlaceholderDLL.isPlaceholder(try Data(contentsOf: inBottle(prefix))))
+    }
+
+    @Test("Without the proxy in Silo's resources it fails, and the bottle stays as it is")
     func missingProxy() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
-        let exe = try folder(tmp)
-        let outcome = UnchartedFix(proxy: nil).sync(gameExe: exe, enabled: true)
+        let (exe, prefix) = try setUp(tmp)
+        let outcome = UnchartedFix(proxy: nil).sync(gameExe: exe, prefix: prefix, enabled: true)
         #expect(!outcome.isActive)
-        #expect(!FileManager.default.fileExists(atPath: proxyFile(exe).path))
+        #expect(WinePlaceholderDLL.isPlaceholder(try Data(contentsOf: inBottle(prefix))))
     }
 
     @Test("The bundled proxy carries the marker Silo looks for")

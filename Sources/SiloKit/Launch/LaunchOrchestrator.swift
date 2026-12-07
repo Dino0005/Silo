@@ -14,7 +14,7 @@ public struct LaunchOrchestrator: Sendable {
     private let steamClientRoot: URL?
     /// Spider-Man 2's T-pose fix in the game's folder (`SpiderMan2Fix`), synced before each Steam launch.
     private let spiderMan2Fix: SpiderMan2Fix
-    /// UNCHARTED's quit-crash fix in the game's folder (`UnchartedFix`), synced before each Steam launch.
+    /// UNCHARTED's quit-crash fix in the bottle's system32 (`UnchartedFix`), synced before each Steam launch.
     private let unchartedFix: UnchartedFix
     /// Where the game's DualSense options are written before each Steam launch (`DualSenseOptions`); nil writes none.
     private let dualSenseFolder: URL?
@@ -103,7 +103,7 @@ public struct LaunchOrchestrator: Sendable {
     ///   extensions AND the game ships DLSS (`Self.dxmtDLSS(backend:gameExe:)`). Decides what the game's
     ///   `metalFX` means under DXMT: DLSS on MetalFX's temporal scaler when true, MetalFX's spatial upscale of
     ///   the swapchain when false.
-    /// - Parameter unchartedFix: whether `UnchartedFix.sync` put its proxy in the game folder for this launch
+    /// - Parameter unchartedFix: whether `UnchartedFix.sync` put its proxy in the bottle's system32 for this launch
     ///   (`Outcome.isActive`). Under GPTK it adds `d3d12=n,b` and `SILO_REAL_D3D12`; nothing otherwise.
     /// - Parameter sharedBottle: `true` only for a game co-resident with the real Steam client in the
     ///   shared Steam bottle (`launchInBottle`) — the ONE case `Silo.enforceMsync` exists to protect
@@ -189,8 +189,8 @@ public struct LaunchOrchestrator: Sendable {
                 environment["DXMT_CONFIG"] = [environment["DXMT_CONFIG"], "d3d11.depthEqualAsGreaterEqual=False"]
                     .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ";")
             }
-            // The Uncharted fix (`UnchartedFix`, already in the game folder when this is true): the game's d3d12
-            // becomes Silo's proxy beside the exe, which reaches D3DMetal through the renamed copy in the runtime.
+            // The Uncharted fix (`UnchartedFix`, already in the bottle's system32 when this is true): the game's d3d12
+            // becomes Silo's proxy there, which reaches D3DMetal through the renamed copy in the runtime.
             if unchartedFix, graphics == .gptk {
                 overrides = mergeOverride(overrides, "d3d12=n,b")
                 environment["SILO_REAL_D3D12"] = dosPath(for: WineRuntimeLayout(wineBinary: wine)
@@ -347,7 +347,8 @@ public struct LaunchOrchestrator: Sendable {
         // A D3DMetal bug only (the fix rides on D3D12): under DXMT the folder goes back to the game's own files.
         let fix = await spiderMan2Fix.sync(gameExe: gameExe, enabled: config.envFlags.spiderMan2Fix && graphics == .gptk)
         // Also D3DMetal only: the proxy stands in for D3DMetal's d3d12, which a DXMT launch doesn't load.
-        let uncharted = unchartedFix.sync(gameExe: gameExe, enabled: config.envFlags.unchartedFix && graphics == .gptk)
+        let uncharted = unchartedFix.sync(gameExe: gameExe, prefix: prefix,
+                                          enabled: config.envFlags.unchartedFix && graphics == .gptk)
         // The game's DualSense options for Silo's Wine, read by its winebus/winecoreaudio when the game starts.
         let dualSense = dualSenseFolder.map { DualSenseOptions.write(config.envFlags, appID: app.appID, folder: $0) }
         var socket = altLoaderSocket
