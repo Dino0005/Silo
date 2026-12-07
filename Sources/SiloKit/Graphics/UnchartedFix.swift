@@ -21,8 +21,8 @@ import Foundation
 /// `sync` runs before every launch of the game (`LaunchOrchestrator.launchInBottle`): with the option on and GPTK it
 /// puts the proxy in place (or refreshes it after a Silo update); off, or under DXMT, it takes it away and puts Wine's
 /// own file back. A copy left in the game folder by an older Silo is removed first. It never touches a `d3d12.dll`
-/// that isn't Silo's: a foreign one in system32 is kept aside and put back; one in the game folder would win over
-/// system32, so the fix then reports it isn't applied. Verified on device 2026-11-22 (GPTK 4 beta 3, macOS Steam):
+/// that isn't Silo's: a foreign one in system32 is kept aside and put back (`SiloD3D12Proxy`, the slot it shares with
+/// Spider-Man 2's proxy); one in the game folder would win over system32, so the fix then reports it isn't applied. Verified on device 2026-11-22 (GPTK 4 beta 3, macOS Steam):
 /// no crash at the menu quit.
 public struct UnchartedFix: Sendable {
     public static let appID = 1_659_420
@@ -35,8 +35,6 @@ public struct UnchartedFix: Sendable {
     public static let realModuleName = "d3dm_d3d12.dll"
     /// How Silo recognises its own proxy (`proxy.c`'s `silo_marker`). Keep in sync.
     static let marker = Data("Silo Uncharted fix d3d12 proxy".utf8)
-    /// Where a foreign native `d3d12.dll` found in system32 is kept while the proxy stands in for it.
-    static let backupName = "d3d12.dll.silo-uncharted-fix-backup"
 
     /// Silo's proxy, built by `Scripts/build-uncharted-fix.sh` into the resources.
     public static func bundledProxy() -> Data? {
@@ -112,37 +110,18 @@ public struct UnchartedFix: Sendable {
             movedOut = true
         }
 
-        let system32 = prefix.appendingPathComponent("drive_c/windows/system32")
-        let dst = system32.appendingPathComponent(Self.proxyName)
-        let backup = system32.appendingPathComponent(Self.backupName)
-        let existing = fm.contents(atPath: dst.path)
-        let ours = existing.map(Self.isProxy) ?? false
-
         guard enabled else {
-            guard ours else { return movedOut ? .removed : .nothingToRemove }
             do {
-                try fm.removeItem(at: dst)
-                if fm.fileExists(atPath: backup.path) {
-                    try fm.moveItem(at: backup, to: dst)
-                } else {
-                    try WinePlaceholderDLL.bytes.write(to: dst)
-                }
-                return .removed
+                let removed = try SiloD3D12Proxy.remove(marker: Self.marker, prefix: prefix)
+                return removed || movedOut ? .removed : .nothingToRemove
             } catch {
                 return .failed(String(describing: error))
             }
         }
         guard let proxy else { return .failed("proxy missing from Silo's resources") }
-        if existing == proxy { return movedOut ? .installed : .upToDate }
         do {
-            try fm.createDirectory(at: system32, withIntermediateDirectories: true)
-            // A native d3d12.dll that isn't Wine's own (nor ours) is kept, to be put back when the fix goes.
-            if let existing, !ours, !WinePlaceholderDLL.isBuiltin(existing), !WinePlaceholderDLL.isPlaceholder(existing),
-               !fm.fileExists(atPath: backup.path) {
-                try fm.moveItem(at: dst, to: backup)
-            }
-            try proxy.write(to: dst, options: .atomic)
-            return .installed
+            let installed = try SiloD3D12Proxy.install(proxy, prefix: prefix)
+            return installed || movedOut ? .installed : .upToDate
         } catch {
             return .failed(String(describing: error))
         }

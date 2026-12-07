@@ -105,6 +105,8 @@ public struct LaunchOrchestrator: Sendable {
     ///   the swapchain when false.
     /// - Parameter unchartedFix: whether `UnchartedFix.sync` put its proxy in the bottle's system32 for this launch
     ///   (`Outcome.isActive`). Under GPTK it adds `d3d12=n,b` and `SILO_REAL_D3D12`; nothing otherwise.
+    /// - Parameter spiderMan2FixDir: Silo's folder for the Spider-Man 2 fix, when `SpiderMan2Fix.sync` put its proxy in
+    ///   the bottle for this launch. Under GPTK: the same `d3d12=n,b` + `SILO_REAL_D3D12`, and `SILO_SM2_FIX_DIR`.
     /// - Parameter sharedBottle: `true` only for a game co-resident with the real Steam client in the
     ///   shared Steam bottle (`launchInBottle`) — the ONE case `Silo.enforceMsync` exists to protect
     ///   (splitting the wineserver there would silently break Steamworks IPC). Manual games each get their
@@ -126,7 +128,8 @@ public struct LaunchOrchestrator: Sendable {
         altLoaderSocket: URL? = nil,
         dxmtDLSS: Bool = false,
         steamBridge: NativeSteamBridge? = nil,
-        unchartedFix: Bool = false
+        unchartedFix: Bool = false,
+        spiderMan2FixDir: URL? = nil
     ) throws -> LaunchPlan {
         guard let wine = wine ?? backend.wineBinaryPath else {
             throw LaunchError.wineNotConfigured
@@ -189,9 +192,13 @@ public struct LaunchOrchestrator: Sendable {
                 environment["DXMT_CONFIG"] = [environment["DXMT_CONFIG"], "d3d11.depthEqualAsGreaterEqual=False"]
                     .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ";")
             }
-            // The Uncharted fix (`UnchartedFix`, already in the bottle's system32 when this is true): the game's d3d12
-            // becomes Silo's proxy there, which reaches D3DMetal through the renamed copy in the runtime.
-            if unchartedFix, graphics == .gptk {
+            // The Uncharted and Spider-Man 2 fixes (`UnchartedFix`, `SpiderMan2Fix`, already in the bottle's system32
+            // when these are set): the game's d3d12 becomes Silo's proxy there, which reaches D3DMetal through the
+            // renamed copy in the runtime. Spider-Man 2's also reads its shaders from Silo's folder.
+            if let dir = spiderMan2FixDir, graphics == .gptk {
+                environment["SILO_SM2_FIX_DIR"] = dosPath(for: dir)
+            }
+            if unchartedFix || spiderMan2FixDir != nil, graphics == .gptk {
                 overrides = mergeOverride(overrides, "d3d12=n,b")
                 environment["SILO_REAL_D3D12"] = dosPath(for: WineRuntimeLayout(wineBinary: wine)
                     .windowsModulesDir.appendingPathComponent(UnchartedFix.realModuleName))
@@ -345,7 +352,8 @@ public struct LaunchOrchestrator: Sendable {
                          depthFix: DepthFix.applies(config.envFlags, gameExe: gameExe))
         try presenceInstaller.apply(strategy: config.presence, appID: app.appID, gameExe: gameExe)
         // A D3DMetal bug only (the fix rides on D3D12): under DXMT the folder goes back to the game's own files.
-        let fix = await spiderMan2Fix.sync(gameExe: gameExe, enabled: config.envFlags.spiderMan2Fix && graphics == .gptk)
+        let fix = await spiderMan2Fix.sync(gameExe: gameExe, prefix: prefix,
+                                           enabled: config.envFlags.spiderMan2Fix && graphics == .gptk)
         // Also D3DMetal only: the proxy stands in for D3DMetal's d3d12, which a DXMT launch doesn't load.
         let uncharted = unchartedFix.sync(gameExe: gameExe, prefix: prefix,
                                           enabled: config.envFlags.unchartedFix && graphics == .gptk)
@@ -369,7 +377,8 @@ public struct LaunchOrchestrator: Sendable {
             steamArguments: steamLaunchEntry(for: app)?.arguments ?? [],
             altLoaderSocket: socket,
             dxmtDLSS: graphics == .dxmt && config.envFlags.metalFX && Self.dxmtDLSS(backend: backend, gameExe: gameExe),
-            steamBridge: steamBridge, unchartedFix: uncharted.isActive)
+            steamBridge: steamBridge, unchartedFix: uncharted.isActive,
+            spiderMan2FixDir: fix.isActive ? spiderMan2Fix.filesDirectory : nil)
         return try await spawn(plan, notes: [hostNote, fix.logLine, uncharted.logLine, dualSense].compactMap { $0 })
     }
 

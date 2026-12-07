@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build Silo's Spider-Man 2 fix carrier (Proxy/sm2-tpose-fix) into the committed resource
-# Sources/SiloKit/Resources/silo-sm2-fix-amd_ags_x64.dll.
+# Build Silo's Spider-Man 2 fix d3d12 proxy (Proxy/sm2-tpose-fix) into the committed resource
+# Sources/SiloKit/Resources/silo-sm2-fix-d3d12.dll.
 #
 # Same scheme as Scripts/build-depth-proxy.sh: a Windows PE needs a mingw cross-compiler, which the normal
 # SwiftPM build (constraint #1) doesn't have, so the built file is COMMITTED and this script only regenerates
@@ -18,7 +18,7 @@ MINGW_DIR="llvm-mingw-${LLVM_MINGW_VERSION}-ucrt-macos-universal"
 TOOLCHAINS="$ROOT/.toolchains"
 CC="$TOOLCHAINS/$MINGW_DIR/bin/x86_64-w64-mingw32-gcc"
 SRC="$ROOT/Proxy/sm2-tpose-fix"
-OUT="$ROOT/Sources/SiloKit/Resources/silo-sm2-fix-amd_ags_x64.dll"
+OUT="$ROOT/Sources/SiloKit/Resources/silo-sm2-fix-d3d12.dll"
 
 if [ ! -x "$CC" ]; then
   echo "==> Fetch llvm-mingw $LLVM_MINGW_VERSION"
@@ -30,13 +30,13 @@ if [ ! -x "$CC" ]; then
 fi
 
 echo "==> Build $(basename "$OUT")"
-# Built as amd_ags_x64.dll (its export-table name is the output file name), then stored under the resource name.
+# Built as d3d12.dll (its export-table name is the output file name), then stored under the resource name.
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 "$CC" -O2 -shared -s -std=c11 -Wall -Wextra -Wno-unused-parameter -Wno-cast-function-type \
-  -o "$TMP/amd_ags_x64.dll" "$SRC/carrier.c" "$SRC/sm2fix_core.c" "$SRC/carrier.def" -ldxguid
-cp "$TMP/amd_ags_x64.dll" "$OUT"
+  -o "$TMP/d3d12.dll" "$SRC/proxy.c" "$SRC/sm2fix_core.c" "$SRC/thunks.S" "$SRC/proxy.def" -Wl,--kill-at -ldxguid
+cp "$TMP/d3d12.dll" "$OUT"
 
-# The marker Silo uses to recognise its own file in a game folder must survive.
-grep -q "Silo Spider-Man 2 fix carrier" "$OUT" || { echo "ERROR: marker missing from $OUT"; exit 1; }
+# The marker Silo uses to recognise its own file in the bottle must survive.
+grep -q "Silo Spider-Man 2 fix d3d12 proxy" "$OUT" || { echo "ERROR: marker missing from $OUT"; exit 1; }
 echo "==> Built $OUT"

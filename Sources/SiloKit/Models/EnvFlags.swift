@@ -100,8 +100,9 @@ public struct EnvFlags: Codable, Sendable, Hashable {
     /// instead of directly (Xbox glyphs) — for a pad that misbehaves over hidraw, meant with Steam Input off. Silo
     /// removes the value again only if it set it. macOS Steam launches only (NotProton's `NOTPROTON_DISABLE_HIDRAW`).
     public var disableHidraw: Bool
-    /// "Correzione Spider-Man 2": Silo's carrier for macprotips' T-pose fix in Marvel's Spider-Man 2's folder
-    /// (`SpiderMan2Fix`, synced before each launch). On by default; does nothing for any other game, or under DXMT.
+    /// "Correzione Spider-Man 2": Silo's d3d12 proxy for macprotips' T-pose fix, in the bottle's system32, with its
+    /// shaders in Silo's own folder — nothing in Marvel's Spider-Man 2's folder (`SpiderMan2Fix`, synced before each
+    /// launch). On by default; does nothing for any other game, or under DXMT.
     public var spiderMan2Fix: Bool
     /// "Correzione Uncharted": Silo's d3d12 proxy for UNCHARTED: Legacy of Thieves Collection, in the bottle's system32
     /// (`UnchartedFix`, synced before each launch), which makes the game's extra resource Releases harmless — no more

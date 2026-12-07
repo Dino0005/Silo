@@ -2,8 +2,9 @@ import Foundation
 import Testing
 @testable import SiloKit
 
-/// The Spider-Man 2 fix (`SpiderMan2Fix`): Silo's amd_ags_x64.dll carrier for macprotips' T-pose fix, synced into
-/// the game's folder before each launch. Verified on device 2026-11-22 (M3 Pro, GPTK, Metal 3).
+/// The Spider-Man 2 fix (`SpiderMan2Fix`): Silo's d3d12.dll proxy for macprotips' T-pose fix, in the bottle's system32,
+/// with its shaders in Silo's own folder — nothing in the game's folder (an `amd_ags_x64.dll` carrier there until
+/// 2026-12-07). Verified on device 2026-11-22 (M3 Pro, GPTK, Metal 3), as the carrier.
 @Suite("Spider-Man 2 fix")
 struct SpiderMan2FixTests {
     /// Counts shader builds; an actor so the `@Sendable` builder closure can bump it.
@@ -27,18 +28,31 @@ struct SpiderMan2FixTests {
     }
 
     let original = Data("MZ the game's own AGS".utf8)
-    let carrier = Data("MZ".utf8) + SpiderMan2Fix.marker + Data(" v1".utf8)
+    let proxy = Data("MZ".utf8) + SpiderMan2Fix.marker + Data(" v1".utf8)
+    let legacyCarrier = Data("MZ".utf8) + SpiderMan2Fix.legacyCarrierMarker + Data(" v1".utf8)
 
-    /// A game folder with the exe and the game's own DLL.
-    private func gameFolder(_ tmp: TempDir, stamp: UInt32 = 0x6a79_a155) throws -> URL {
-        let exe = tmp.url.appendingPathComponent(SpiderMan2Fix.executableName)
-        try Self.pe(stamp: stamp, image: 0x0d06_9000).write(to: exe)
-        try original.write(to: tmp.url.appendingPathComponent(SpiderMan2Fix.agsName))
-        return exe
+    /// A game folder (the exe and the game's own DLL), a bottle as wineboot leaves it, and Silo's folder for the fix.
+    struct Layout {
+        let exe: URL
+        let game: URL
+        let prefix: URL
+        let files: URL
+        var slot: URL { prefix.appendingPathComponent("drive_c/windows/system32/d3d12.dll") }
     }
 
-    private func fix(_ builds: Builds, fail: Bool = false) -> SpiderMan2Fix {
-        SpiderMan2Fix(carrier: carrier) { _ in
+    private func layout(_ tmp: TempDir, stamp: UInt32 = 0x6a79_a155) throws -> Layout {
+        let game = try tmp.makeDir("game")
+        let exe = game.appendingPathComponent(SpiderMan2Fix.executableName)
+        try Self.pe(stamp: stamp, image: 0x0d06_9000).write(to: exe)
+        try original.write(to: game.appendingPathComponent(SpiderMan2Fix.agsName))
+        let system32 = try tmp.makeDir("bottle/drive_c/windows/system32")
+        try WinePlaceholderDLL.bytes.write(to: system32.appendingPathComponent("d3d12.dll"))
+        return Layout(exe: exe, game: game, prefix: tmp.url.appendingPathComponent("bottle"),
+                      files: tmp.url.appendingPathComponent("Silo/Fixes/SpiderMan2"))
+    }
+
+    private func fix(_ builds: Builds, _ l: Layout, fail: Bool = false) -> SpiderMan2Fix {
+        SpiderMan2Fix(proxy: proxy, filesDir: l.files) { _ in
             await builds.bump()
             if fail { throw ShaderBuilder.Failure.shaderNotFound("CS_ModelSkinning") }
             var files: [String: Data] = [:]
@@ -47,18 +61,25 @@ struct SpiderMan2FixTests {
         }
     }
 
-    private func read(_ tmp: TempDir, _ name: String) -> Data? {
-        try? Data(contentsOf: tmp.url.appendingPathComponent(name))
+    private func read(_ dir: URL, _ name: String) -> Data? {
+        try? Data(contentsOf: dir.appendingPathComponent(name))
     }
 
-    private func siloFiles(_ tmp: TempDir) -> [String] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: tmp.url.path)) ?? [])
+    /// Silo's files in a folder: settings, log, shaders, the renamed AGS.
+    private func siloFiles(_ dir: URL) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
             .filter { $0.hasPrefix("silo-sm2-") || $0 == SpiderMan2Fix.realAGSName }
+    }
+
+    /// The game folder exactly as shipped: the exe and the game's own DLL.
+    private func asShipped(_ l: Layout) -> Bool {
+        let names = Set((try? FileManager.default.contentsOfDirectory(atPath: l.game.path)) ?? [])
+        return names == [SpiderMan2Fix.executableName, SpiderMan2Fix.agsName] && read(l.game, SpiderMan2Fix.agsName) == original
     }
 
     // MARK: - Pure pieces
 
-    @Test("the game build is the PE timestamp and SizeOfImage, as the carrier reads them")
+    @Test("the game build is the PE timestamp and SizeOfImage, as the proxy reads them")
     func gameBuild() {
         #expect(SpiderMan2Fix.gameBuild(peHeader: Self.pe(stamp: 0x6a79_a155, image: 0x0d06_9000)) == "6a79a155-0d069000")
         #expect(SpiderMan2Fix.gameBuild(peHeader: Data("not a PE".utf8)) == nil)
@@ -74,10 +95,11 @@ struct SpiderMan2FixTests {
         #expect(SpiderMan2Fix.shaders[0].fileName == "silo-sm2-pool-3d50acdb571dce22.dxil")
     }
 
-    @Test("the bundled carrier is in the resources and carries its marker")
-    func bundledCarrier() throws {
-        let data = try #require(SpiderMan2Fix.bundledCarrier())
-        #expect(SpiderMan2Fix.isCarrier(data))
+    @Test("the bundled proxy is in the resources and carries its marker")
+    func bundledProxy() throws {
+        let data = try #require(SpiderMan2Fix.bundledProxy())
+        #expect(SpiderMan2Fix.isProxy(data))
+        #expect(SiloD3D12Proxy.isSilos(data))
         #expect(data.prefix(2) == Data("MZ".utf8))
     }
 
@@ -123,99 +145,156 @@ struct SpiderMan2FixTests {
         #expect(SteamCompatibilityPage.template.contains("appid === \(SpiderMan2Fix.appID)"))
     }
 
-    // MARK: - The game folder
+    // MARK: - Where things go
 
     @Test("another game's exe is left alone")
     func notThisGame() async throws {
-        let tmp = try TempDir()
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let l = try layout(tmp)
         let builds = Builds()
-        let outcome = await fix(builds).sync(gameExe: tmp.url.appendingPathComponent("TEKKEN 8.exe"), enabled: true)
+        let outcome = await fix(builds, l).sync(gameExe: l.game.appendingPathComponent("TEKKEN 8.exe"), prefix: l.prefix,
+                                                enabled: true)
         #expect(outcome == .notThisGame)
         #expect(await builds.count == 0)
+        #expect(WinePlaceholderDLL.isPlaceholder(try Data(contentsOf: l.slot)))
     }
 
-    @Test("install: shaders + settings written, the game's DLL renamed, the carrier in its place; then up to date")
+    @Test("install: shaders + settings in Silo's folder, the proxy in system32, the game folder untouched; then up to date")
     func install() async throws {
-        let tmp = try TempDir()
-        let exe = try gameFolder(tmp)
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let l = try layout(tmp)
         let builds = Builds()
-        #expect(await fix(builds).sync(gameExe: exe, enabled: true) == .installed)
-        #expect(read(tmp, SpiderMan2Fix.agsName) == carrier)
-        #expect(read(tmp, SpiderMan2Fix.realAGSName) == original)
-        for shader in SpiderMan2Fix.shaders { #expect(read(tmp, shader.fileName) != nil) }
-        let settings = try #require(read(tmp, SpiderMan2Fix.settingsName))
+        let outcome = await fix(builds, l).sync(gameExe: l.exe, prefix: l.prefix, enabled: true)
+        #expect(outcome == .installed && outcome.isActive)
+        #expect(try Data(contentsOf: l.slot) == proxy)
+        for shader in SpiderMan2Fix.shaders { #expect(read(l.files, shader.fileName) != nil) }
+        let settings = try #require(read(l.files, SpiderMan2Fix.settingsName))
         #expect(SpiderMan2Fix.settingsBuild(String(decoding: settings, as: UTF8.self)) == "6a79a155-0d069000")
+        #expect(asShipped(l))
 
-        #expect(await fix(builds).sync(gameExe: exe, enabled: true) == .upToDate)
+        #expect(await fix(builds, l).sync(gameExe: l.exe, prefix: l.prefix, enabled: true) == .upToDate)
         #expect(await builds.count == 1)   // nothing rebuilt
     }
 
-    @Test("a game update rebuilds the shaders; a DLL Steam restored is moved aside again")
+    @Test("a game update rebuilds the shaders")
     func afterUpdate() async throws {
-        let tmp = try TempDir()
-        let exe = try gameFolder(tmp)
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let l = try layout(tmp)
         let builds = Builds()
-        _ = await fix(builds).sync(gameExe: exe, enabled: true)
-
-        // New game build: new exe, and Steam put a (new) original DLL back over the carrier.
-        try Self.pe(stamp: 0x6b00_0000, image: 0x0d06_9000).write(to: exe)
-        let updated = Data("MZ the game's new AGS".utf8)
-        try updated.write(to: tmp.url.appendingPathComponent(SpiderMan2Fix.agsName))
-        #expect(await fix(builds).sync(gameExe: exe, enabled: true) == .installed)
+        _ = await fix(builds, l).sync(gameExe: l.exe, prefix: l.prefix, enabled: true)
+        try Self.pe(stamp: 0x6b00_0000, image: 0x0d06_9000).write(to: l.exe)
+        #expect(await fix(builds, l).sync(gameExe: l.exe, prefix: l.prefix, enabled: true) == .installed)
         #expect(await builds.count == 2)
-        #expect(read(tmp, SpiderMan2Fix.agsName) == carrier)
-        #expect(read(tmp, SpiderMan2Fix.realAGSName) == updated)
+        let settings = try #require(read(l.files, SpiderMan2Fix.settingsName))
+        #expect(SpiderMan2Fix.settingsBuild(String(decoding: settings, as: UTF8.self)) == "6b000000-0d069000")
     }
 
-    @Test("off: the game's own DLL back and every Silo file gone; then nothing to remove")
+    @Test("off: the proxy goes (Wine's file back) and Silo's files go; then nothing to remove")
     func remove() async throws {
-        let tmp = try TempDir()
-        let exe = try gameFolder(tmp)
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let l = try layout(tmp)
         let builds = Builds()
-        _ = await fix(builds).sync(gameExe: exe, enabled: true)
-        try Data("log".utf8).write(to: tmp.url.appendingPathComponent(SpiderMan2Fix.logName))
+        _ = await fix(builds, l).sync(gameExe: l.exe, prefix: l.prefix, enabled: true)
+        try Data("log".utf8).write(to: l.files.appendingPathComponent(SpiderMan2Fix.logName))
 
-        #expect(await fix(builds).sync(gameExe: exe, enabled: false) == .removed)
-        #expect(read(tmp, SpiderMan2Fix.agsName) == original)
-        #expect(siloFiles(tmp).isEmpty)
-        #expect(await fix(builds).sync(gameExe: exe, enabled: false) == .nothingToRemove)
+        #expect(await fix(builds, l).sync(gameExe: l.exe, prefix: l.prefix, enabled: false) == .removed)
+        #expect(WinePlaceholderDLL.isPlaceholder(try Data(contentsOf: l.slot)))
+        #expect(siloFiles(l.files).isEmpty)
+        #expect(asShipped(l))
+        #expect(await fix(builds, l).sync(gameExe: l.exe, prefix: l.prefix, enabled: false) == .nothingToRemove)
     }
 
-    @Test("off after Steam restored the DLL: the stale copy goes, Steam's file stays")
-    func removeAfterSteamRestore() async throws {
-        let tmp = try TempDir()
-        let exe = try gameFolder(tmp)
-        _ = await fix(Builds()).sync(gameExe: exe, enabled: true)
-        let restored = Data("MZ restored by Steam".utf8)
-        try restored.write(to: tmp.url.appendingPathComponent(SpiderMan2Fix.agsName))
+    @Test("an older Silo's carrier in the game folder: the game's own DLL goes back, Silo's files leave the folder")
+    func migratesTheGameFolder() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let l = try layout(tmp)
+        try original.write(to: l.game.appendingPathComponent(SpiderMan2Fix.realAGSName))
+        try legacyCarrier.write(to: l.game.appendingPathComponent(SpiderMan2Fix.agsName))
+        try Data("old".utf8).write(to: l.game.appendingPathComponent(SpiderMan2Fix.settingsName))
+        try Data("DXBC".utf8).write(to: l.game.appendingPathComponent(SpiderMan2Fix.shaders[0].fileName))
 
-        #expect(await fix(Builds()).sync(gameExe: exe, enabled: false) == .removed)
-        #expect(read(tmp, SpiderMan2Fix.agsName) == restored)
-        #expect(siloFiles(tmp).isEmpty)
+        #expect(await fix(Builds(), l).sync(gameExe: l.exe, prefix: l.prefix, enabled: true) == .installed)
+        #expect(asShipped(l))
+        #expect(try Data(contentsOf: l.slot) == proxy)
     }
 
-    @Test("a failed shader build leaves the folder as the game shipped it")
+    @Test("off, with Steam's restored DLL in front of an older carrier's stale copy: the copy goes, Steam's file stays")
+    func migratesAfterSteamRestore() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let l = try layout(tmp)
+        try Data("MZ stale".utf8).write(to: l.game.appendingPathComponent(SpiderMan2Fix.realAGSName))
+        #expect(await fix(Builds(), l).sync(gameExe: l.exe, prefix: l.prefix, enabled: false) == .removed)
+        #expect(asShipped(l))
+    }
+
+    @Test("an older carrier with the game's own DLL gone: nothing is installed, the fix says why")
+    func legacyWithoutOriginal() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let l = try layout(tmp)
+        try legacyCarrier.write(to: l.game.appendingPathComponent(SpiderMan2Fix.agsName))
+        let outcome = await fix(Builds(), l).sync(gameExe: l.exe, prefix: l.prefix, enabled: true)
+        #expect(outcome == .failed("the game's \(SpiderMan2Fix.agsName) is missing: verify the game's files in Steam"))
+        #expect(WinePlaceholderDLL.isPlaceholder(try Data(contentsOf: l.slot)))
+    }
+
+    @Test("a failed shader build: no proxy, no files, the game folder as shipped")
     func buildFails() async throws {
-        let tmp = try TempDir()
-        let exe = try gameFolder(tmp)
-        let outcome = await fix(Builds(), fail: true).sync(gameExe: exe, enabled: true)
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let l = try layout(tmp)
+        let outcome = await fix(Builds(), l, fail: true).sync(gameExe: l.exe, prefix: l.prefix, enabled: true)
         guard case .failed(let reason) = outcome else {
             Issue.record("expected .failed, got \(outcome)")
             return
         }
         #expect(reason.contains("isn't supported yet"))
-        #expect(read(tmp, SpiderMan2Fix.agsName) == original)
-        #expect(siloFiles(tmp).isEmpty)
+        #expect(WinePlaceholderDLL.isPlaceholder(try Data(contentsOf: l.slot)))
+        #expect(siloFiles(l.files).isEmpty)
+        #expect(asShipped(l))
     }
 
-    @Test("without the game's own DLL nothing is installed")
-    func noOriginal() async throws {
-        let tmp = try TempDir()
-        let exe = try gameFolder(tmp)
-        try FileManager.default.removeItem(at: tmp.url.appendingPathComponent(SpiderMan2Fix.agsName))
-        let outcome = await fix(Builds()).sync(gameExe: exe, enabled: true)
-        #expect(outcome == .failed("the game's \(SpiderMan2Fix.agsName) is missing"))
-        #expect(read(tmp, SpiderMan2Fix.agsName) == nil)
-        #expect(siloFiles(tmp).isEmpty)
+    @Test("one system32 slot for both fixes: Spider-Man 2's replaces UNCHARTED's, and turning it off leaves UNCHARTED's")
+    func sharedSlot() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let l = try layout(tmp)
+        let uncharted = Data("MZ".utf8) + UnchartedFix.marker + Data(" v1".utf8)
+        try uncharted.write(to: l.slot)
+        #expect(await fix(Builds(), l).sync(gameExe: l.exe, prefix: l.prefix, enabled: true) == .installed)
+        #expect(try Data(contentsOf: l.slot) == proxy)
+        #expect(!FileManager.default.fileExists(
+            atPath: l.slot.deletingLastPathComponent().appendingPathComponent(SiloD3D12Proxy.backupName).path))
+
+        try uncharted.write(to: l.slot)
+        _ = await fix(Builds(), l).sync(gameExe: l.exe, prefix: l.prefix, enabled: false)
+        #expect(try Data(contentsOf: l.slot) == uncharted)
+    }
+
+    // MARK: - What a launch emits
+
+    private func plan(_ dir: URL?, graphics: GraphicsBackend) throws -> LaunchPlan {
+        var b = BackendConfig()
+        b.wineBinaryPath = URL(fileURLWithPath: "/w/bin/wine64")
+        b.gptkLibDirPath = URL(fileURLWithPath: "/g/lib/wine/x86_64-windows")
+        b.dxmtLibDirPath = URL(fileURLWithPath: "/d/x86_64-windows")
+        return try LaunchOrchestrator.makePlan(
+            config: GameConfig(appID: SpiderMan2Fix.appID), backend: b, graphics: graphics,
+            gameExe: URL(fileURLWithPath: "/lib/game/Spider-Man2.exe"), prefix: URL(fileURLWithPath: "/p/2651280"),
+            logURL: URL(fileURLWithPath: "/p/2651280.log"), spiderMan2FixDir: dir)
+    }
+
+    @Test("GPTK with the proxy in place: d3d12=n,b, D3DMetal's renamed copy and Silo's folder for the shaders")
+    func planActive() throws {
+        let env = try plan(URL(fileURLWithPath: "/S/Fixes/SpiderMan2"), graphics: .gptk).environment
+        #expect(env["WINEDLLOVERRIDES"] == GraphicsBackend.gptk.dllOverrides + ";d3d12=n,b")
+        #expect(env["SILO_REAL_D3D12"] == #"Z:\w\lib\wine\x86_64-windows\d3dm_d3d12.dll"#)
+        #expect(env["SILO_SM2_FIX_DIR"] == #"Z:\S\Fixes\SpiderMan2"#)
+    }
+
+    @Test("Not in place, or under DXMT: the launch is exactly as without the fix")
+    func planInactive() throws {
+        let off = try plan(nil, graphics: .gptk).environment
+        #expect(off["WINEDLLOVERRIDES"] == GraphicsBackend.gptk.dllOverrides)
+        #expect(off["SILO_REAL_D3D12"] == nil && off["SILO_SM2_FIX_DIR"] == nil)
+        let dxmt = try plan(URL(fileURLWithPath: "/S/Fixes/SpiderMan2"), graphics: .dxmt).environment
+        #expect(dxmt["SILO_SM2_FIX_DIR"] == nil && dxmt["SILO_REAL_D3D12"] == nil)
     }
 }

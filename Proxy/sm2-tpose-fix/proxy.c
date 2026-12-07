@@ -1,4 +1,4 @@
-/* Silo's Spider-Man 2 T-pose fix: an amd_ags_x64.dll carrier for macprotips' fix.
+/* Silo's Spider-Man 2 T-pose fix: a d3d12.dll proxy carrying macprotips' fix.
  *
  * THE FIX (macprotips, github.com/macprotips/SpiderMan2Fix, Unlicense / public domain). On M1-M4 Macs
  * D3DMetal backs a typed buffer view with a Metal texture buffer, whose width is capped at 2^28 elements:
@@ -11,13 +11,14 @@
  *      (silo-sm2-pool-<hash>.dxil, built on the user's Mac from their own Spider-Man2.exe by sm2-shaders).
  * It acts only when silo-sm2-fix.ini names this exact game build and every listed shader is present.
  *
- * WHERE IT LOADS (ours). Their shim is d3d12.dll, which needs a d3d12=n override — and Silo launches GPTK
- * games with WINEDLLOVERRIDES d3d12=b, which beats any registry setting. This file instead takes the place of
- * amd_ags_x64.dll, which the game imports statically and no runner ships; the original is renamed
- * amd_ags_x64_real.dll and every AGS export is forwarded to it (carrier.def). The game loads d3d12.dll later,
- * at run time: a loader notification sees it arrive and points the export-table entry of D3D12CreateDevice at
- * a jump to this module before anyone can look it up, so whoever creates the device (the game, or NVIDIA
- * Streamline beneath it) creates D3DMetal's device through here.
+ * WHERE IT LOADS (ours). Like their shim, this is d3d12.dll — in the bottle's system32, never in the game's
+ * folder, so a Steam file check or update never meets it. Silo's launch of the game adds d3d12=n,b (every other
+ * launch keeps Wine's builtin), and the proxy reaches D3DMetal through the renamed copy Silo keeps in the
+ * runtime (SILO_REAL_D3D12, else "d3dm_d3d12.dll" by name): D3D12CreateDevice goes through the hooks below,
+ * every other export straight to D3DMetal (proxy.def keeps D3DMetal's ordinals; thunks.S passes the
+ * undocumented ones through). Whoever creates the device — the game, or NVIDIA Streamline beneath it — creates
+ * it here. (Until 2026-12-07 this file posed as the game's amd_ags_x64.dll and re-pointed d3d12.dll's
+ * D3D12CreateDevice export from a loader notification; same hooks, now without the disguise.)
  *
  * VTABLE HOOKS (ours). A slot is patched in place when VirtualProtect allows it; otherwise the object gets a
  * private copy of its vtable with the slot replaced (D3DMetal's vtables can live outside Wine's views).
@@ -27,7 +28,9 @@
  * 2"): the next pass can otherwise read its output half written. Here: a UAV barrier after every Dispatch of a
  * pipeline built from that shader. On when the ini says fog_barrier = 1.
  *
- * Log: silo-sm2-fix.log beside this file, replaced on every launch. Built by Scripts/build-sm2-fix.sh. */
+ * Settings, shaders and log (silo-sm2-fix.ini, silo-sm2-pool-<hash>.dxil, silo-sm2-fix.log, replaced on every
+ * launch) live in the folder SILO_SM2_FIX_DIR names (a DOS path into Silo's own folder), else beside this file.
+ * Built by Scripts/build-sm2-fix.sh. */
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
 #include <windows.h>
@@ -44,7 +47,7 @@
 #include "sm2fix_core.h"
 
 /* How Silo recognises its own file in a game folder. Keep in sync with Silo. */
-__attribute__((used)) static const char silo_marker[] = "Silo Spider-Man 2 fix carrier";
+__attribute__((used)) static const char silo_marker[] = "Silo Spider-Man 2 fix d3d12 proxy";
 
 #define FIX_VERSION "1.0"
 #define WIDE_VIEW (1u << 28)          /* D3DMetal's typed buffer limit on M1-M4 */
@@ -66,8 +69,7 @@ static BOOL g_active, g_fog_barrier;
 static struct { uint64_t hash; void *data; size_t size; } g_shaders[MAX_SHADERS];
 static unsigned int g_shader_count;
 static volatile LONG g_views, g_uavs, g_pipelines, g_fog_barriers;
-static PFN_CREATE_DEVICE g_create_device;
-static volatile LONG g_redirected;
+static HMODULE g_real;
 
 /* ------------------------------------------------------------------ helpers (macprotips) */
 
@@ -86,10 +88,19 @@ static void log_msg(const char *fmt, ...)
     ReleaseSRWLockExclusive(&g_log_lock);
 }
 
-static void path_next_to_self(WCHAR *out, size_t len, const WCHAR *file)
+/* A file in the fix's folder: SILO_SM2_FIX_DIR (Silo's), else beside this module. */
+static void path_in_fix_dir(WCHAR *out, size_t len, const WCHAR *file)
 {
     WCHAR *slash;
+    DWORD n = GetEnvironmentVariableW(L"SILO_SM2_FIX_DIR", out, (DWORD)len);
 
+    if (n && n < len - 2)
+    {
+        if (out[n - 1] != L'\\' && out[n - 1] != L'/')
+            wcscat(out, L"\\");
+        wcsncat(out, file, len - wcslen(out) - 1);
+        return;
+    }
     GetModuleFileNameW(g_self, out, (DWORD)len);
     slash = wcsrchr(out, L'\\');
     if (!slash)
@@ -144,7 +155,7 @@ static int read_settings(char *build, size_t build_len, uint64_t *hashes, unsign
 
     *count = 0;
     build[0] = 0;
-    path_next_to_self(path, MAX_PATH, L"silo-sm2-fix.ini");
+    path_in_fix_dir(path, MAX_PATH, L"silo-sm2-fix.ini");
     if (!(f = _wfopen(path, L"r")))
         return 0;
     while (fgets(line, sizeof(line), f))
@@ -186,10 +197,10 @@ static BOOL CALLBACK init_once(INIT_ONCE *once, void *param, void **context)
     uint64_t hashes[MAX_SHADERS];
     unsigned int count = 0, i;
 
-    path_next_to_self(path, MAX_PATH, L"silo-sm2-fix.log");
+    path_in_fix_dir(path, MAX_PATH, L"silo-sm2-fix.log");
     g_log = _wfopen(path, L"w");
-    log_msg("Silo Spider-Man 2 fix " FIX_VERSION " (macprotips' SpiderMan2Fix, carried on amd_ags_x64.dll)");
-    log_msg("D3D12CreateDevice %s", g_redirected ? "redirected through this module" : "NOT redirected");
+    log_msg("Silo Spider-Man 2 fix " FIX_VERSION " (macprotips' SpiderMan2Fix, carried on a d3d12.dll proxy)");
+    log_msg("D3DMetal's d3d12 %s", g_real ? "loaded" : "NOT FOUND: the game gets no D3D12 device");
 
     game_build(running, sizeof(running));
     if (!read_settings(expected, sizeof(expected), hashes, &count))
@@ -208,7 +219,7 @@ static BOOL CALLBACK init_once(INIT_ONCE *once, void *param, void **context)
             void *data;
 
             swprintf(name, ARRAYSIZE(name), L"silo-sm2-pool-%016llx.dxil", (unsigned long long)hashes[i]);
-            path_next_to_self(path, MAX_PATH, name);
+            path_in_fix_dir(path, MAX_PATH, name);
             data = read_file(path, &size);
             if (!data || size < 32 || memcmp(data, "DXBC", 4))
             {
@@ -659,12 +670,35 @@ static void hook_device(IUnknown *device)
     }
 }
 
-static HRESULT WINAPI carrier_D3D12CreateDevice(IUnknown *adapter, D3D_FEATURE_LEVEL level, REFIID riid, void **device)
+/* ---------------------------------------------------------------- exports (ours) */
+
+/* D3DMetal's d3d12, loaded on first use, never from DllMain (loader lock). */
+static HMODULE get_real(void)
 {
+    if (!g_real)
+    {
+        WCHAR path[MAX_PATH];
+        DWORD n = GetEnvironmentVariableW(L"SILO_REAL_D3D12", path, MAX_PATH);
+
+        if (n && n < MAX_PATH)
+            g_real = LoadLibraryW(path);
+        if (!g_real)
+            g_real = LoadLibraryW(L"d3dm_d3d12.dll");
+    }
+    return g_real;
+}
+
+HRESULT WINAPI D3D12CreateDevice(IUnknown *adapter, D3D_FEATURE_LEVEL level, REFIID riid, void **device)
+{
+    static PFN_CREATE_DEVICE create;
     HRESULT hr;
 
+    if (!create && get_real())
+        create = (PFN_CREATE_DEVICE)(void *)GetProcAddress(g_real, "D3D12CreateDevice");
     ensure_init();
-    hr = g_create_device(adapter, level, riid, device);
+    if (!create)
+        return E_FAIL;
+    hr = create(adapter, level, riid, device);
     if (SUCCEEDED(hr) && g_active && device && *device)
     {
         hook_device(*device);
@@ -673,114 +707,50 @@ static HRESULT WINAPI carrier_D3D12CreateDevice(IUnknown *adapter, D3D_FEATURE_L
     return hr;
 }
 
-/* ---------------------------------------------------------------- d3d12.dll export redirect (ours) */
-
-/* A jump to carrier_D3D12CreateDevice placed within 4 GB above d3d12.dll's base, so its export-table entry
- * (a 32-bit RVA) can point at it: jmp qword ptr [rip+0] followed by the 8-byte target. */
-static void *place_jump(BYTE *base, SIZE_T image_size, void *target)
-{
-    BYTE *at = (BYTE *)(((ULONG_PTR)base + image_size + 0xffff) & ~(ULONG_PTR)0xffff);
-    MEMORY_BASIC_INFORMATION info;
-    BYTE *code = NULL;
-    DWORD old;
-
-    while (at < base + 0xf0000000 && VirtualQuery(at, &info, sizeof(info)))
-    {
-        if (info.State == MEM_FREE
-                && (code = VirtualAlloc(at, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE)))
-            break;
-        at = (BYTE *)(((ULONG_PTR)info.BaseAddress + info.RegionSize + 0xffff) & ~(ULONG_PTR)0xffff);
+#define FORWARD(name, ret, params, args)                                            \
+    ret WINAPI name params                                                         \
+    {                                                                              \
+        static ret (WINAPI *fn) params;                                            \
+        if (!fn && get_real())                                                     \
+            fn = (ret (WINAPI *) params)(void *)GetProcAddress(g_real, #name);    \
+        if (!fn)                                                                   \
+            return (ret)E_FAIL;                                                    \
+        return fn args;                                                            \
     }
-    if (!code)
-        return NULL;
-    code[0] = 0xff;
-    code[1] = 0x25;
-    memset(code + 2, 0, 4);
-    memcpy(code + 6, &target, sizeof(target));
-    VirtualProtect(code, 0x1000, PAGE_EXECUTE_READ, &old);
-    FlushInstructionCache(GetCurrentProcess(), code, 14);
-    return code;
+
+FORWARD(D3D12GetDebugInterface, HRESULT, (REFIID riid, void **out), (riid, out))
+FORWARD(D3D12GetInterface, HRESULT, (REFCLSID clsid, REFIID riid, void **out), (clsid, riid, out))
+FORWARD(D3D12EnableExperimentalFeatures, HRESULT, (UINT n, const IID *ids, void *cfg, UINT *sizes), (n, ids, cfg, sizes))
+FORWARD(D3D12SerializeRootSignature, HRESULT,
+        (const D3D12_ROOT_SIGNATURE_DESC *d, D3D_ROOT_SIGNATURE_VERSION v, ID3DBlob **b, ID3DBlob **e), (d, v, b, e))
+FORWARD(D3D12SerializeVersionedRootSignature, HRESULT,
+        (const D3D12_VERSIONED_ROOT_SIGNATURE_DESC *d, ID3DBlob **b, ID3DBlob **e), (d, b, e))
+FORWARD(D3D12CreateRootSignatureDeserializer, HRESULT, (const void *data, SIZE_T len, REFIID riid, void **out),
+        (data, len, riid, out))
+FORWARD(D3D12CreateVersionedRootSignatureDeserializer, HRESULT, (const void *data, SIZE_T len, REFIID riid, void **out),
+        (data, len, riid, out))
+
+/* For thunks.S: the exports passed straight through, resolved on first call. */
+void *sm2_thunk_ptrs[4];
+static const char *const thunk_names[4] =
+{
+    "GetBehaviorValue", "D3D12CoreCreateLayeredDevice", "D3D12CoreGetLayeredDeviceSize", "D3D12CoreRegisterLayers",
+};
+
+static void sm2_missing(void)
+{
+    log_msg("A pass-through export is missing from D3DMetal's d3d12");
+    ExitProcess(3);
 }
 
-/* Points d3d12.dll's D3D12CreateDevice export at this module; keeps the original. Runs under the loader lock
- * (from the notification), so it only touches memory. */
-static void redirect_d3d12(BYTE *base)
+void *sm2_resolve(int idx)
 {
-    const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)base;
-    const IMAGE_NT_HEADERS64 *nt;
-    const IMAGE_DATA_DIRECTORY *dir;
-    const IMAGE_EXPORT_DIRECTORY *exports;
-    const DWORD *names;
-    const WORD *ordinals;
-    DWORD *functions, i, old;
-    void *jump;
+    void *p = get_real() ? (void *)GetProcAddress(g_real, thunk_names[idx]) : NULL;
 
-    if (g_redirected || dos->e_magic != IMAGE_DOS_SIGNATURE)
-        return;
-    nt = (const IMAGE_NT_HEADERS64 *)(base + dos->e_lfanew);
-    dir = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
-    if (!dir->VirtualAddress)
-        return;
-    exports = (const IMAGE_EXPORT_DIRECTORY *)(base + dir->VirtualAddress);
-    names = (const DWORD *)(base + exports->AddressOfNames);
-    ordinals = (const WORD *)(base + exports->AddressOfNameOrdinals);
-    functions = (DWORD *)(base + exports->AddressOfFunctions);
-    for (i = 0; i < exports->NumberOfNames; i++)
-    {
-        DWORD *slot;
-
-        if (strcmp((const char *)(base + names[i]), "D3D12CreateDevice"))
-            continue;
-        slot = &functions[ordinals[i]];
-        if (*slot >= dir->VirtualAddress && *slot < dir->VirtualAddress + dir->Size)
-            return;   /* a forwarder string, not code: leave it alone */
-        if (!(jump = place_jump(base, nt->OptionalHeader.SizeOfImage, (void *)carrier_D3D12CreateDevice)))
-            return;
-        g_create_device = (PFN_CREATE_DEVICE)(base + *slot);
-        if (!VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &old))
-            return;
-        *slot = (DWORD)((BYTE *)jump - base);
-        VirtualProtect(slot, sizeof(*slot), old, &old);
-        g_redirected = 1;
-        return;
-    }
-}
-
-/* LdrRegisterDllNotification's types (not in mingw's headers). */
-typedef struct
-{
-    ULONG Flags;
-    const UNICODE_STRING *FullDllName;
-    const UNICODE_STRING *BaseDllName;
-    void *DllBase;
-    ULONG SizeOfImage;
-} DLL_NOTIFICATION_DATA;
-typedef void (CALLBACK *DLL_NOTIFICATION_FN)(ULONG reason, const DLL_NOTIFICATION_DATA *data, void *context);
-typedef LONG (NTAPI *PFN_REGISTER_NOTIFICATION)(ULONG flags, DLL_NOTIFICATION_FN fn, void *context, void **cookie);
-#define DLL_NOTIFICATION_LOADED 1
-
-static BOOL is_d3d12(const UNICODE_STRING *name)
-{
-    return name && name->Length == 9 * sizeof(WCHAR) && !_wcsnicmp(name->Buffer, L"d3d12.dll", 9);
-}
-
-static void CALLBACK on_dll(ULONG reason, const DLL_NOTIFICATION_DATA *data, void *context)
-{
-    if (reason == DLL_NOTIFICATION_LOADED && data && is_d3d12(data->BaseDllName))
-        redirect_d3d12(data->DllBase);
-}
-
-static void watch_for_d3d12(void)
-{
-    PFN_REGISTER_NOTIFICATION reg = (PFN_REGISTER_NOTIFICATION)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"),
-            "LdrRegisterDllNotification");
-    HMODULE loaded = GetModuleHandleW(L"d3d12.dll");
-    void *cookie;
-
-    if (loaded)
-        redirect_d3d12((BYTE *)loaded);
-    else if (reg)
-        reg(0, on_dll, NULL, &cookie);
+    if (!p)
+        p = (void *)sm2_missing;
+    sm2_thunk_ptrs[idx] = p;
+    return p;
 }
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
@@ -789,7 +759,6 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
     {
         g_self = instance;
         DisableThreadLibraryCalls(instance);
-        watch_for_d3d12();
     }
     else if (reason == DLL_PROCESS_DETACH && g_log)
     {

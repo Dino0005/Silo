@@ -123,7 +123,7 @@ struct SpiderMan2FixSection: View {
         } header: {
             Text("Rendering")
         } footer: {
-            Text("Fixes characters stuck in a T-pose, missing heads and the symbiote on M1–M4 Macs (macprotips' fix). Silo puts it in the game's folder before each launch and rebuilds its shaders from your copy of the game; the first time, it downloads Microsoft's shader tools (6 MB). Turned off, the folder goes back to how the game shipped it. GPTK only.")
+            Text("Fixes characters stuck in a T-pose, missing heads and the symbiote on M1–M4 Macs (macprotips' fix). Silo puts it in the bottle before each launch, never in the game's folder, and rebuilds its shaders from your copy of the game into its own folder; the first time, it downloads Microsoft's shader tools (6 MB). Turned off, it takes it all away. GPTK only.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

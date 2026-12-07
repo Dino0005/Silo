@@ -34,6 +34,9 @@ public struct AppPaths: Sendable, Hashable {
     /// "Depth fix" checkbox reads `d3d11.dll` from here, as it reads `media-foundation`. Silo's own
     /// launches use the proxy in its resources.
     public var depthFixDir: URL { runtimesDir.appendingPathComponent("depth-fix", isDirectory: true) }
+    /// Spider-Man 2 fix's shaders, settings and log (`SpiderMan2Fix`): rebuilt from the user's own game, kept here
+    /// rather than in the game's folder. Disposable: deleting it costs one rebuild at the next launch.
+    public var spiderMan2FixDir: URL { supportDir.appendingPathComponent("Fixes/SpiderMan2", isDirectory: true) }
     public var logsDir: URL { supportDir.appendingPathComponent("Logs", isDirectory: true) }
     public var configFile: URL { supportDir.appendingPathComponent("config.json") }
     /// Scratch dir for downloaded app-update archives (the inline updater stages the `.zip` here).

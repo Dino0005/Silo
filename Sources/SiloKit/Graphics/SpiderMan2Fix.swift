@@ -6,16 +6,21 @@ import Foundation
 /// lost, silently. The game reads and writes its 2 GB character mesh pool through typed views of ~536M elements.
 ///
 /// The fix is macprotips' SpiderMan2Fix (public domain): the wide views are created raw, and the four shaders that
-/// use them are swapped for copies whose accesses are raw. Silo carries it on its own `amd_ags_x64.dll`
-/// (`Proxy/sm2-tpose-fix`), which takes the place of the game's (renamed `amd_ags_x64_real.dll`, every export
-/// forwarded to it) — no DLL override needed, so it works under Silo's `d3d12=b` launches from the library and
-/// from macOS Steam alike. Plus vkd3d-proton's missing barrier after the game's volumetric fog copy.
+/// use them are swapped for copies whose accesses are raw. Silo carries it on its own `d3d12.dll` proxy
+/// (`Proxy/sm2-tpose-fix`) in the bottle's system32 — the slot it shares with UNCHARTED's (`SiloD3D12Proxy`) — and the
+/// launch adds `d3d12=n,b`, `SILO_REAL_D3D12` and `SILO_SM2_FIX_DIR` for it (`LaunchOrchestrator.makePlan`). Plus
+/// vkd3d-proton's missing barrier after the game's volumetric fog copy.
+///
+/// **Nothing goes in the game's folder** (since 2026-12-07; MacGameFix 2.0's idea): the shaders and the settings
+/// file live in Silo's own folder (`AppPaths.spiderMan2FixDir`), the proxy in the bottle, so a Steam file check or
+/// update never meets a file the game didn't ship. Until then the fix was an `amd_ags_x64.dll` carrier in the game's
+/// folder (the game's own renamed `amd_ags_x64_real.dll`); every sync first puts that folder back as shipped.
 ///
 /// The shaders are game data, so they never ship: `sync` rebuilds them from the user's own `Spider-Man2.exe` with
 /// Microsoft's DXC (`DXCTools`, downloaded once), and accepts each only if it hashes to the one macprotips verified.
 /// It runs before every launch of the game (`LaunchOrchestrator.launchInBottle`): it installs, refreshes after a
-/// game update (new build → shaders rebuilt; a restored original DLL → moved aside again), or, with the option off
-/// or under DXMT, puts the game folder back as it was. Verified on device 2026-11-22 (M3 Pro, GPTK, Metal 3).
+/// game update (new build → shaders rebuilt), or, with the option off or under DXMT, takes the proxy and Silo's files
+/// away. Verified on device 2026-11-22 (M3 Pro, GPTK, Metal 3), as the carrier.
 public struct SpiderMan2Fix: Sendable {
     public static let appID = 2_651_280
     public static let executableName = "Spider-Man2.exe"
@@ -23,8 +28,10 @@ public struct SpiderMan2Fix: Sendable {
     static let realAGSName = "amd_ags_x64_real.dll"
     static let settingsName = "silo-sm2-fix.ini"
     static let logName = "silo-sm2-fix.log"
-    /// How Silo recognises its own carrier (`carrier.c`'s `silo_marker`). Keep in sync.
-    static let marker = Data("Silo Spider-Man 2 fix carrier".utf8)
+    /// How Silo recognises its own proxy (`proxy.c`'s `silo_marker`). Keep in sync.
+    static let marker = Data("Silo Spider-Man 2 fix d3d12 proxy".utf8)
+    /// The marker of the `amd_ags_x64.dll` carrier an older Silo put in the game's folder.
+    static let legacyCarrierMarker = Data("Silo Spider-Man 2 fix carrier".utf8)
 
     /// One of the game's shaders that read (T-pose) or write (symbiote) the pool through a typed view: the view
     /// that becomes raw, and the hash of the rewritten shader macprotips verified (their `ShaderBuilder.swift`).
@@ -50,31 +57,38 @@ public struct SpiderMan2Fix: Sendable {
                    name: "CS_AnimSplineMeshGenIndicesFinalize"),
     ]
 
-    /// Silo's carrier, built by `Scripts/build-sm2-fix.sh` into the resources.
-    public static func bundledCarrier() -> Data? {
-        Bundle.module.url(forResource: "silo-sm2-fix-amd_ags_x64", withExtension: "dll")
+    /// Silo's proxy, built by `Scripts/build-sm2-fix.sh` into the resources.
+    public static func bundledProxy() -> Data? {
+        Bundle.module.url(forResource: "silo-sm2-fix-d3d12", withExtension: "dll")
             .flatMap { try? Data(contentsOf: $0) }
     }
 
     /// Rebuilds the fix's shaders from the game's exe: file name → contents.
     public typealias ShaderSource = @Sendable (_ gameExe: URL) async throws -> [String: Data]
 
-    private let carrier: Data?
+    private let proxy: Data?
     private let buildShaders: ShaderSource
+    private let filesDir: URL?
 
-    public init(carrier: Data? = SpiderMan2Fix.bundledCarrier(), buildShaders: @escaping ShaderSource) {
-        self.carrier = carrier
+    /// `filesDir`: where the shaders, settings and log live (`AppPaths.spiderMan2FixDir`); nil = the standard one.
+    public init(proxy: Data? = SpiderMan2Fix.bundledProxy(), filesDir: URL? = nil,
+                buildShaders: @escaping ShaderSource) {
+        self.proxy = proxy
+        self.filesDir = filesDir
         self.buildShaders = buildShaders
     }
 
     /// The real thing: DXC from this repo's `dxc-*` release, then `ShaderBuilder`. `paths` nil = `AppPaths.standard()`,
     /// resolved only when shaders are actually built.
     public init(paths: AppPaths?, runner: ProcessRunning) {
-        self.init { exe in
+        self.init(filesDir: paths?.spiderMan2FixDir) { exe in
             let tools = try await DXCTools(paths: paths ?? .standard(), runner: runner).ensure()
             return try await ShaderBuilder(tools: tools, runner: runner).build(fromGame: exe)
         }
     }
+
+    /// The folder the proxy reads its settings and shaders from (the launch passes it as `SILO_SM2_FIX_DIR`).
+    public var filesDirectory: URL { filesDir ?? AppPaths.standard().spiderMan2FixDir }
 
     public enum Outcome: Sendable, Equatable {
         /// Not Spider-Man 2's exe: nothing done.
@@ -83,80 +97,82 @@ public struct SpiderMan2Fix: Sendable {
         case upToDate
         case removed
         case nothingToRemove
-        /// Couldn't apply it; the folder is as the game shipped it (the game runs without the fix).
+        /// Couldn't apply it; the game runs without the fix.
         case failed(String)
+
+        /// Whether the proxy is in the bottle for this launch (the launch then loads it).
+        public var isActive: Bool { self == .installed || self == .upToDate }
 
         /// One line for the launch log; nil when there's nothing worth saying.
         public var logLine: String? {
             switch self {
             case .notThisGame, .nothingToRemove: nil
-            case .installed: "Spider-Man 2 fix: installed in the game folder"
+            case .installed: "Spider-Man 2 fix: installed in the bottle (system32), shaders in Silo's folder"
             case .upToDate: "Spider-Man 2 fix: in place"
-            case .removed: "Spider-Man 2 fix: removed, the game folder is as shipped"
+            case .removed: "Spider-Man 2 fix: removed; the game folder is as shipped"
             case .failed(let reason): "Spider-Man 2 fix: NOT applied (\(reason))"
             }
         }
     }
 
-    /// Bring the game folder in line with `enabled`. Never throws: a failure leaves the game's own DLL in place.
-    public func sync(gameExe: URL, enabled: Bool) async -> Outcome {
+    /// Bring the bottle and Silo's folder in line with `enabled`, after putting the game folder back as shipped.
+    /// Never throws.
+    public func sync(gameExe: URL, prefix: URL, enabled: Bool) async -> Outcome {
         guard gameExe.lastPathComponent.caseInsensitiveCompare(Self.executableName) == .orderedSame else {
             return .notThisGame
         }
-        let dir = gameExe.deletingLastPathComponent()
-        guard enabled else { return remove(from: dir) }
-        guard let carrier else { return .failed("carrier missing from Silo's resources") }
+        // An older Silo's carrier in the game folder: the game's own DLL goes back first, on or off.
+        let folder = restoreGameFolder(gameExe.deletingLastPathComponent())
+        if case .failed = folder { return folder }
+        let movedOut = folder == .removed
+        let dir = filesDirectory
+
+        guard enabled else {
+            do {
+                let removed = try SiloD3D12Proxy.remove(marker: Self.marker, prefix: prefix)
+                let deleted = removeFiles(from: dir)
+                return removed || deleted || movedOut ? .removed : .nothingToRemove
+            } catch {
+                return .failed(String(describing: error))
+            }
+        }
+        guard let proxy else { return .failed("proxy missing from Silo's resources") }
         guard let build = Self.gameBuild(ofExecutableAt: gameExe) else { return .failed("can't read \(Self.executableName)") }
 
-        var changed = false
-        // 1. The shaders, for this exact build. Done first: until the DLLs are swapped the folder is untouched.
+        var changed = movedOut
+        // 1. The shaders, for this exact build, in Silo's folder.
         if !shadersCurrent(in: dir, build: build) {
             do {
                 let files = try await buildShaders(gameExe)
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 for (name, data) in files { try data.write(to: dir.appendingPathComponent(name), options: .atomic) }
                 try Data(Self.settings(build: build).utf8)
                     .write(to: dir.appendingPathComponent(Self.settingsName), options: .atomic)
                 changed = true
             } catch {
-                _ = remove(from: dir)
+                _ = removeFiles(from: dir)
+                _ = try? SiloD3D12Proxy.remove(marker: Self.marker, prefix: prefix)
                 return .failed(String(describing: error))
             }
         }
-
-        // 2. The game's own DLL moves aside (a fresh one — first time, or Steam restored it — replaces the old copy).
-        let fm = FileManager.default
-        let ags = dir.appendingPathComponent(Self.agsName)
-        let real = dir.appendingPathComponent(Self.realAGSName)
+        // 2. The proxy in the bottle.
         do {
-            if let current = try? Data(contentsOf: ags), !Self.isCarrier(current) {
-                if fm.fileExists(atPath: real.path) { try fm.removeItem(at: real) }
-                try fm.moveItem(at: ags, to: real)
-                changed = true
-            }
-            guard fm.fileExists(atPath: real.path) else {
-                _ = remove(from: dir)
-                return .failed("the game's \(Self.agsName) is missing")
-            }
-            // 3. The carrier in its place.
-            if (try? Data(contentsOf: ags)) != carrier {
-                try carrier.write(to: ags, options: .atomic)
-                changed = true
-            }
+            if try SiloD3D12Proxy.install(proxy, prefix: prefix) { changed = true }
         } catch {
-            _ = remove(from: dir)
             return .failed(String(describing: error))
         }
         return changed ? .installed : .upToDate
     }
 
-    /// The game folder as the game shipped it: its own DLL back, Silo's files gone.
-    func remove(from dir: URL) -> Outcome {
+    /// The game folder as the game shipped it, undoing an older Silo's carrier: its own DLL back, Silo's files gone.
+    /// `.failed` only when the carrier is there and the game's DLL isn't.
+    func restoreGameFolder(_ dir: URL) -> Outcome {
         let fm = FileManager.default
         let ags = dir.appendingPathComponent(Self.agsName)
         let real = dir.appendingPathComponent(Self.realAGSName)
         var changed = false
         var problem: String?
-        let ours = (try? Data(contentsOf: ags)).map(Self.isCarrier)
+        let ours = (try? Data(contentsOf: ags)).map(Self.isLegacyCarrier)
         do {
             if fm.fileExists(atPath: real.path) {
                 if ours != false {
@@ -174,13 +190,21 @@ public struct SpiderMan2Fix: Sendable {
         } catch {
             problem = String(describing: error)
         }
+        if removeFiles(from: dir) { changed = true }
+        if let problem { return .failed(problem) }
+        return changed ? .removed : .nothingToRemove
+    }
+
+    /// Deletes the fix's settings, log and shaders from `dir`; true when something was there.
+    private func removeFiles(from dir: URL) -> Bool {
+        let fm = FileManager.default
+        var changed = false
         let files = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
         for name in files where name == Self.settingsName || name == Self.logName
             || (name.hasPrefix("silo-sm2-pool-") && name.hasSuffix(".dxil")) {
             if (try? fm.removeItem(at: dir.appendingPathComponent(name))) != nil { changed = true }
         }
-        if let problem { return .failed(problem) }
-        return changed ? .removed : .nothingToRemove
+        return changed
     }
 
     private func shadersCurrent(in dir: URL, build: String) -> Bool {
@@ -193,9 +217,10 @@ public struct SpiderMan2Fix: Sendable {
 
     // MARK: - Pure pieces
 
-    static func isCarrier(_ data: Data) -> Bool { data.range(of: marker) != nil }
+    static func isProxy(_ data: Data) -> Bool { data.range(of: marker) != nil }
+    static func isLegacyCarrier(_ data: Data) -> Bool { data.range(of: legacyCarrierMarker) != nil }
 
-    /// The game build the carrier checks: PE timestamp and SizeOfImage, `%08x-%08x` (`carrier.c`'s `game_build`).
+    /// The game build the proxy checks: PE timestamp and SizeOfImage, `%08x-%08x` (`proxy.c`'s `game_build`).
     static func gameBuild(peHeader data: Data) -> String? {
         let bytes = [UInt8](data)
         func u32(_ at: Int) -> UInt32? {
@@ -214,7 +239,7 @@ public struct SpiderMan2Fix: Sendable {
         return (try? handle.read(upToCount: 4096)).flatMap { gameBuild(peHeader: $0) }
     }
 
-    /// `silo-sm2-fix.ini`, as `carrier.c`'s `read_settings` reads it.
+    /// `silo-sm2-fix.ini`, as `proxy.c`'s `read_settings` reads it.
     static func settings(build: String) -> String {
         """
         # Silo's Spider-Man 2 fix (macprotips' SpiderMan2Fix). Written by Silo; removed when the fix is off.
@@ -366,7 +391,7 @@ public struct ShaderBuilder: Sendable {
         guard result.succeeded else { throw Failure.toolFailed(name, result.stderrString + result.stdoutString) }
     }
 
-    /// 64-bit FNV-1 of a DXBC container, the hash the carrier and vkd3d-proton use.
+    /// 64-bit FNV-1 of a DXBC container, the hash the proxy and vkd3d-proton use.
     static func hash(_ data: Data) -> UInt64 {
         data.withUnsafeBytes { sf_shader_hash($0.baseAddress, $0.count) }
     }

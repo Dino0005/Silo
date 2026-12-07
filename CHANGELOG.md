@@ -31,6 +31,10 @@ the commit message says why.
   depth fix's does, so Steam's file checks and updates never meet a file the game didn't ship. The first launch moves
   the copy an older Silo left in the game folder. Only UNCHARTED's own launch loads it; every other game in the
   bottle keeps Wine's.
+- **The Spider-Man 2 fix no longer touches the game's folder either:** it is now a `d3d12.dll` in the bottle, like
+  UNCHARTED's, instead of a stand-in for the game's `amd_ags_x64.dll`, and its shaders are rebuilt into Silo's own
+  folder (`Fixes/SpiderMan2`). The first launch puts the game's own `amd_ags_x64.dll` back and clears Silo's files
+  out of the game folder.
 
 ### Fixed
 - **UNCHARTED: The Lost Legacy** (reached from the collection's menu, or when it was the last one played) now runs as
