@@ -1,0 +1,105 @@
+Silo patch 0041 — ntdll: WINE_ROSETTA_CPUID7_OR=0 turns every Rosetta CPU fix off, not only the CPUID bits
+
+Origin: Silo (2026-12-07). License: LGPL-2.1-or-later, like Wine.
+
+Why: 0038-0040 are on for every game. Their own switch, WINE_ROSETTA_CPUID7_OR=0, only leaves CPUID leaf 7 (and with
+it the CLWB/RDPID emulation) as Rosetta has it; the breakpoint emulation, the non-canonical fault report and the
+skipped-cpuid run stay on. Silo offers one option per game to turn these fixes off, which should give that game a
+Wine as without 0038-0040. So the same value now turns them all off: a rosetta_fixes flag, set in
+rosetta_extend_cpuid (is_rosetta2 and at least one bit Rosetta can back requested), replaces is_rosetta2 in every
+check 0038 and 0039 added. CrossOver's own is_rosetta2 checks are unchanged.
+
+--- a/dlls/ntdll/unix/signal_x86_64.c
++++ b/dlls/ntdll/unix/signal_x86_64.c
+@@ -84,6 +84,8 @@
+ /* CW Hack 24256 */
+ #include <sys/sysctl.h>
+ static BOOL is_rosetta2;
++/* Silo: the Rosetta CPU fixes below are on under Rosetta, unless WINE_ROSETTA_CPUID7_OR=0 (see rosetta_extend_cpuid) */
++static BOOL rosetta_fixes;
+ static void sync_sw_breakpoints( ULONG_PTR resume_rip );  /* HRAVA_HW_EXEC_BREAKPOINT */
+ static unsigned int rosetta_cpuid7_ebx, rosetta_cpuid7_ecx;  /* HRAVA_ROSETTA_CPUID: leaf-7 bits added for this process */
+ 
+@@ -998,7 +1000,7 @@
+     context->Dr7    = amd64_thread_data()->dr7;
+ #ifdef __APPLE__
+     /* HRAVA_HW_EXEC_BREAKPOINT: bit 10 of Dr7 reads as set while breakpoints are enabled */
+-    if (is_rosetta2 && (context->Dr7 & 0xff)) context->Dr7 |= 0x400;
++    if (rosetta_fixes && (context->Dr7 & 0xff)) context->Dr7 |= 0x400;
+ #endif
+     if (FPU_sig(sigcontext))
+     {
+@@ -1611,7 +1613,7 @@
+ 
+ #ifdef __APPLE__
+         /* HRAVA_HW_EXEC_BREAKPOINT: under Rosetta the registers live in thread data only */
+-        if (!is_rosetta2)
++        if (!rosetta_fixes)
+ #endif
+         if (!(context->EFlags & 0x100) || (context->Dr7 & 0xff))
+         {
+@@ -2123,7 +2125,7 @@
+     ULONG64 target;
+     unsigned int eax, ebx, ecx, edx;
+ 
+-    if (!is_rosetta2) return FALSE;
++    if (!rosetta_fixes) return FALSE;
+     if (virtual_uninterrupted_read_memory( (BYTE *)RIP_sig(sigcontext) - 1, code, sizeof(code) ) != sizeof(code))
+         return FALSE;
+     if (code[0] != 0x0f || code[1] != 0xa2) return FALSE;
+@@ -2723,7 +2725,7 @@
+     ULONG_PTR want[4] = { 0 };
+     unsigned int i, j;
+ 
+-    if (!is_rosetta2) return;
++    if (!rosetta_fixes) return;
+     for (i = 0; i < 4; i++)
+     {
+         if (!(dr7 & (3 << (i * 2)))) continue;        /* neither L nor G enable bit */
+@@ -2802,7 +2804,7 @@
+     ULONG_PTR rip = RIP_sig(ucontext);
+     unsigned int j;
+ 
+-    if (!is_rosetta2) return FALSE;
++    if (!rosetta_fixes) return FALSE;
+     for (j = 0; j < ARRAY_SIZE(sw_breakpoints); j++)
+     {
+         struct sw_breakpoint *bp = &sw_breakpoints[j];
+@@ -2829,7 +2831,7 @@
+     BOOL inside = FALSE;
+     unsigned int j;
+ 
+-    if (!is_rosetta2 || !is_sw_stepping( tid )) return FALSE;
++    if (!rosetta_fixes || !is_sw_stepping( tid )) return FALSE;
+     for (j = 0; j < ARRAY_SIZE(sw_breakpoints); j++)
+     {
+         struct sw_breakpoint *bp = &sw_breakpoints[j];
+@@ -2875,7 +2877,7 @@
+     DWORD_PTR dr7 = data->dr7, addr[4] = { data->dr0, data->dr1, data->dr2, data->dr3 };
+     unsigned int i;
+ 
+-    if (!is_rosetta2 || !(dr7 & 0xff)) return FALSE;
++    if (!rosetta_fixes || !(dr7 & 0xff)) return FALSE;
+     for (i = 0; i < 4; i++)
+     {
+         if (!(dr7 & (3 << (i * 2)))) continue;        /* neither L nor G enable bit */
+@@ -2972,7 +2974,7 @@
+          * carrying the real address instead. Copy protection dereferences such pointers on
+          * purpose and recognises its own trap by the -1; given anything else its handler
+          * resumes the same instruction and the fault repeats forever. */
+-        if (is_rosetta2 && ((INT64)(ULONG_PTR)siginfo->si_addr >> 47) != 0 &&
++        if (rosetta_fixes && ((INT64)(ULONG_PTR)siginfo->si_addr >> 47) != 0 &&
+             ((INT64)(ULONG_PTR)siginfo->si_addr >> 47) != -1)
+         {
+             TRACE_(seh)( "non-canonical address %p at %p, reporting a general protection fault\n",
+@@ -3508,6 +3510,10 @@
+     if (!(env = rosetta_cpuid_setting( setting, sizeof(setting) ))) env = "01800000,00400000";
+     mask = strtoul( env, &next, 16 ) & 0x01800000;   /* CLFLUSHOPT, CLWB: nothing else is backed */
+     if (*next == ',') mask_ecx = strtoul( next + 1, NULL, 16 ) & 0x00400000;   /* RDPID */
++    /* Silo: 0 (no bit Rosetta can back) turns every Rosetta CPU fix in this file off, not only the leaf:
++     * the breakpoint emulation, the non-canonical fault and the skipped cpuid. One switch per game, so a game
++     * these fixes upset plays as on a Wine without them. */
++    rosetta_fixes = mask || mask_ecx;
+     if (!mask && !mask_ecx) return;
+     for (;;)
+     {
