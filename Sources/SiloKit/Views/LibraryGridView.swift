@@ -344,11 +344,6 @@ struct LibraryGridView: View {
             case .error(let message):
                 ContentUnavailableView("Couldn't load the library", systemImage: "exclamationmark.triangle",
                     description: Text(LocalizedStringKey(message))).frame(maxWidth: .infinity, maxHeight: .infinity)
-            // Recently Played with nothing played yet would be a blank page — say why it's empty.
-            case _ where kindFilter == .recent && entries.isEmpty && lib.searchText.isEmpty:
-                ContentUnavailableView("No games played yet", systemImage: "clock",
-                    description: Text("Games you launch appear here, the most recent first."))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             case _ where tileStyle == .dashboard:
                 DashboardView(entries: entries, onSettings: openSettings(for:), onDetails: openDetails(for:),
                               inputPaused: showAddGame || settingsTarget != nil || manualSettingsTarget != nil

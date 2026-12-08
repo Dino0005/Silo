@@ -441,8 +441,7 @@
 "Controller battery" = "Batteria del controller";
 "Details" = "Dettagli";
 "Last played: %@" = "Hai giocato: %@";
-"No games played yet" = "Nessun gioco avviato finora";
-"Games you launch appear here, the most recent first." = "I giochi che avvii compaiono qui, dal più recente.";
+"Never played" = "Mai giocato";
 "Show" = "Mostra";
 "Steam" = "Steam";
 "Tile Style" = "Stile riquadri";

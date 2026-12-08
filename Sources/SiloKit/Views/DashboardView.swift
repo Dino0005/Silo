@@ -225,6 +225,8 @@ struct DashboardView: View {
             if let date = lib.lastPlayed(entry) {
                 Text("Last played: \(Self.relative(date))")
                     .font(.callout).foregroundStyle(.secondary)
+            } else {
+                Text("Never played").font(.callout).foregroundStyle(.secondary)
             }
             if let message = lib.statusMessage {
                 Text(LocalizedStringKey(message)).font(.callout).foregroundStyle(.secondary)

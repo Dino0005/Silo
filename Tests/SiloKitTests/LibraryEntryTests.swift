@@ -52,10 +52,10 @@ struct LibraryEntryTests {
         #expect(LibraryKindFilter.allCases.map(\.rawValue) == ["all", "steam", "nonSteam", "recent"])
     }
 
-    @Test("Recent keeps only played games of both kinds, newest first, name on a tie")
+    @Test("Recent puts played games of both kinds first, newest first, name on a tie; never played last")
     func recent() {
         let never = steam(1, "Never Played"), old = steam(2, "Old"), tieB = steam(3, "B Tie")
-        let fresh = manual("Fresh"), tieA = manual("A Tie")
+        let fresh = manual("Fresh"), tieA = manual("A Tie"), added = manual("Just Added")
         let t = Date(timeIntervalSince1970: 1_000_000)
         let dates: [String: Date] = [
             LibraryEntry.steam(old).id: t,
@@ -63,15 +63,16 @@ struct LibraryEntryTests {
             LibraryEntry.steam(tieB).id: t.addingTimeInterval(100),
             LibraryEntry.manual(tieA).id: t.addingTimeInterval(100),
         ]
-        let entries = LibraryEntry.merged(steam: [never, old, tieB], manual: [fresh, tieA], filter: .recent,
+        let entries = LibraryEntry.merged(steam: [never, old, tieB], manual: [fresh, tieA, added], filter: .recent,
                                           lastPlayed: { dates[$0.id] })
-        #expect(entries.map(\.name) == ["Fresh", "A Tie", "B Tie", "Old"])
+        let names = entries.map(\.name)
+        #expect(names == ["Fresh", "A Tie", "B Tie", "Old", "Just Added", "Never Played"])
     }
 
-    @Test("Without play dates, Recent is empty — and the other filters ignore the dates")
-    func recentNeedsDates() {
+    @Test("Without play dates, Recent lists every game by name — and the other filters ignore the dates")
+    func recentWithoutDates() {
         let s = [steam(1, "B")], m = [manual("A")]
-        #expect(LibraryEntry.merged(steam: s, manual: m, filter: .recent).isEmpty)
+        #expect(LibraryEntry.merged(steam: s, manual: m, filter: .recent).map(\.name) == ["A", "B"])
         let backwards = LibraryEntry.merged(steam: s, manual: m, filter: .all,
                                             lastPlayed: { $0.name == "B" ? Date() : .distantPast })
         #expect(backwards.map(\.name) == ["A", "B"])

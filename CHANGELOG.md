@@ -45,6 +45,8 @@ the commit message says why.
 - **UNCHARTED: The Lost Legacy** (reached from the collection's menu, or when it was the last one played) now runs as
   the game too: its name and icon in the Dock and Stage Manager, and it comes to the front instead of staying behind
   Steam. Before, only Uncharted 4 did; The Lost Legacy showed as "wine" with a blank icon.
+- **Recently Played now lists every game.** A game you just added (or never started) was missing from it; it now sits
+  at the end of the list, marked "Never played".
 - **God of War: no more white specks on the brambles that block chests** (Depth fix). They are drawn like the foliage,
   which the fix has to leave alone, so they are now told apart by their shader; grass and leaves stay as they were.
 
