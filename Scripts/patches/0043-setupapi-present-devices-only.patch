@@ -1,0 +1,63 @@
+Silo patch 0043 — setupapi: with DIGCF_PRESENT, a device that has no present interface stays out of the set
+
+Origin: Silo (2026-12-08). License: LGPL-2.1-or-later, like Wine. Upstream Wine reached the same result by rewriting
+SETUPDI_EnumerateMatchingInterfaces on top of CM_Get_Device_Interface_List (present interfaces only); that rewrite
+leans on newer cfgmgr32, so 11.0 gets this smaller change instead.
+
+Why: Marvel's Spider-Man 2 never played its DualSense haptics with Steam Input off. Sony's libScePad (PSPC SDK 3.50,
+the game's pad library) lists HID interfaces with SetupDiGetClassDevs(HID, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE) and
+reads the pad's container with SetupDiEnumDeviceInfo(set, <interface index>) + SPDRP_BASE_CONTAINERID. On Windows the
+set holds present devices only, so with one HID interface per device the two indices match. Wine 11.0 created a device
+for every instance that ever had an interface under the class key (a Steam Input virtual Xbox pad, the DualSense's
+earlier cable connections...) and filtered only the interfaces, so the indices slid: libScePad read another device's
+container (or none), scePadGetContainerIdInformation failed (0x809200FF), and the game never looked for the pad's
+audio output. Now, with DIGCF_PRESENT, a device enters the set only if one of its interfaces there is linked.
+
+Measured 2026-12-08 in Silo's macOS Steam bottle, Bluetooth DualSense shown as wired (0022): a probe that walks the
+set as libScePad does got the Steam virtual pad for interface 0 and an old cable DualSense for interface 1 before,
+each interface's own device after; libScePad's scePadGetContainerIdInformation went from 0x809200FF to success; and
+Spider-Man 2 played its haptics on the pad (pad.log "the game plays haptics on the Bluetooth DualSense's output"),
+in the menus and in game. dlls/setupapi/devinst.c only.
+
+--- a/dlls/setupapi/devinst.c
++++ b/dlls/setupapi/devinst.c
+@@ -2315,7 +2315,29 @@
+     }
+     /* FIXME: find and add all the device's interfaces to the device */
+ }
++
++/* Silo: whether one of the device's interfaces under this class key is present (linked). With DIGCF_PRESENT,
++ * Windows lists only present devices, so the set's device index i and interface index i match for a class with
++ * one interface per device; programs rely on that (Sony's libScePad reads the pad's container with
++ * SetupDiEnumDeviceInfo(set, interface index)). Wine 11.0 added every device that ever had an interface. */
++static BOOL has_linked_interface(HKEY key)
++{
++    WCHAR name[MAX_PATH];
++    DWORD i, len;
++    BOOL ret = FALSE;
++    HKEY sub;
+ 
++    for (i = 0; !ret; i++)
++    {
++        len = ARRAY_SIZE(name);
++        if (RegEnumKeyExW(key, i, name, &len, NULL, NULL, NULL, NULL)) break;
++        if (*name != '#' || RegOpenKeyExW(key, name, 0, KEY_READ, &sub)) continue;
++        ret = is_linked(sub);
++        RegCloseKey(sub);
++    }
++    return ret;
++}
++
+ static void SETUPDI_EnumerateMatchingInterfaces(HDEVINFO DeviceInfoSet,
+         HKEY key, const GUID *guid, const WCHAR *enumstr, DWORD flags)
+ {
+@@ -2372,7 +2394,8 @@
+                                 deviceClassStr[37] = 0;
+                                 UuidFromStringW(&deviceClassStr[1],
+                                         &deviceClass);
+-                                if ((device = create_device(set, &deviceClass, deviceInst, FALSE)))
++                                if ((!(flags & DIGCF_PRESENT) || has_linked_interface(subKey)) &&
++                                        (device = create_device(set, &deviceClass, deviceInst, FALSE)))
+                                     SETUPDI_AddDeviceInterfaces(device, subKey, guid, flags);
+                             }
+                             RegCloseKey(deviceKey);
