@@ -46,8 +46,9 @@ struct ManualGameDetailView: View {
                         requirements(d)
                     }
                 }
-                .padding(20)
+                .padding(GameDetailSheetLayout.padding)
             }
+            .detailSheetScrollBar()
             .gamepadScrollsToOption()
             .gamepadSheetHints(details: true)
             .navigationTitle(game.name)
@@ -64,7 +65,7 @@ struct ManualGameDetailView: View {
                 }
             }
         }
-        .frame(width: 560, height: 620)
+        .frame(width: GameDetailSheetLayout.width, height: GameDetailSheetLayout.height)
         .task {
             if let cover = CoverArtStore(coversDir: env.paths.coversDir)
                 .url(named: game.coverArtFileName) {
@@ -85,7 +86,8 @@ struct ManualGameDetailView: View {
     @ViewBuilder private var hero: some View {
         if let art = coverArt {
             Image(nsImage: art).resizable().aspectRatio(contentMode: .fit)
-                .frame(maxWidth: .infinity).clipShape(RoundedRectangle(cornerRadius: 12))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .detailHeroFrame(aspect: art.size.height > 0 ? art.size.width / art.size.height : 460.0 / 215.0)
         } else {
             AsyncImage(url: details?.headerImageURL) { phase in
                 switch phase {
@@ -94,7 +96,8 @@ struct ManualGameDetailView: View {
                         .aspectRatio(460.0 / 215.0, contentMode: .fit)
                 }
             }
-            .frame(maxWidth: .infinity).clipShape(RoundedRectangle(cornerRadius: 12))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .detailHeroFrame(aspect: 460.0 / 215.0)
         }
     }
 

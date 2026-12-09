@@ -53,6 +53,11 @@ the commit message says why.
   plays a video through Wine, and with a newly installed Wine that happened in the middle of the video: FATAL FURY's
   intro stayed black for several seconds behind its sound, then ran late. Silo now builds that catalogue in the
   background right after installing Wine (and at startup when it's missing), before any game needs it.
+- **A game's details no longer flicker under the pointer, and show a scroll bar only when there is something to
+  scroll.** When the page was right at the height of the sheet (Batman: Arkham Origins), the scroll bar appeared and
+  disappeared in a loop (it narrowed the header image, which made the page short enough to drop the bar), and a page
+  longer only by its bottom margin kept a bar that scrolled nothing but empty space. The header now has a fixed height,
+  and the bar shows only when real content is out of sight.
 - **Recently Played now lists every game.** A game you just added (or never started) was missing from it; it now sits
   at the end of the list, marked "Never played".
 - **God of War: no more white specks on the brambles that block chests** (Depth fix). They are drawn like the foliage,

@@ -21,7 +21,7 @@ struct GameDetailView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     AsyncImage(url: details?.headerImageURL ?? game.headerArtURL) { phase in
                         switch phase {
-                        case .success(let image): image.resizable().aspectRatio(contentMode: .fit)
+                        case .success(let image): image.resizable().aspectRatio(contentMode: .fill)
                         default:
                             // The store's image needs the network twice over — the API call for its URL,
                             // then the image itself — so offline this is all there is. The tile's cached
@@ -36,7 +36,8 @@ struct GameDetailView: View {
                             }
                         }
                     }
-                    .frame(maxWidth: .infinity).clipShape(RoundedRectangle(cornerRadius: 12))
+                    .detailHeroFrame(aspect: 460.0 / 215.0)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
 
                     actions(lib)
 
@@ -52,8 +53,9 @@ struct GameDetailView: View {
                         requirements(d)
                     }
                 }
-                .padding(20)
+                .padding(GameDetailSheetLayout.padding)
             }
+            .detailSheetScrollBar()
             .gamepadScrollsToOption()
             .gamepadSheetHints(details: true)
             .navigationTitle(game.name)
@@ -68,7 +70,7 @@ struct GameDetailView: View {
                 }
             }
         }
-        .frame(width: 560, height: 620)
+        .frame(width: GameDetailSheetLayout.width, height: GameDetailSheetLayout.height)
         .task {
             details = await env.steamStore.details(appID: game.appID)
             loading = false
@@ -145,5 +147,61 @@ struct GameDetailView: View {
             .font(.callout)
             .gamepadAction("detail.requirements", rank: 5, isOn: $showRequirements)
         }
+    }
+}
+
+extension View {
+    /// The header image's box in a details sheet: the sheet's fixed width minus its padding, and a FIXED height
+    /// from the image's proportions. Sized from the available width instead, the image grew and shrank with the
+    /// scroll bar, which decides whether the bar is needed: a page right at the limit (Batman: Arkham Origins) made
+    /// the bar appear and disappear in a loop under the pointer. The Steam header fills the box (with no bar, a
+    /// sliver of its sides is cut); a cover of unknown proportions fits inside it instead.
+    func detailHeroFrame(aspect: CGFloat) -> some View {
+        frame(maxWidth: .infinity).frame(height: GameDetailSheetLayout.heroHeight(aspect: aspect))
+    }
+}
+
+extension View {
+    /// The details sheet's scroll bar, shown only when there is something to scroll to. macOS shows it as soon as the
+    /// content is taller than the sheet, and a page longer only by its bottom margin (Batman: Arkham Origins) kept a bar
+    /// that scrolled nothing but empty space.
+    func detailSheetScrollBar() -> some View { modifier(DetailSheetScrollBar()) }
+}
+
+private struct DetailSheetScrollBar: ViewModifier {
+    @ViewState private var overflow: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height - $0.containerSize.height }
+                action: { _, new in overflow = new }
+            // `.never`, not `.hidden`: with a mouse attached macOS keeps the bar visible despite `.hidden`.
+            .scrollIndicators(GameDetailSheetLayout.showsScrollBar(overflow: overflow) ? .automatic : .never)
+    }
+}
+
+/// The details sheets' fixed geometry, shared by the Steam and the non-Steam sheet.
+enum GameDetailSheetLayout {
+    static let width: CGFloat = 560
+    static let height: CGFloat = 620
+    static let padding: CGFloat = 20
+    /// The content's width with no scroll bar.
+    static var contentWidth: CGFloat { width - 2 * padding }
+    /// What a legacy (always-shown) scroll bar takes from it, as with a mouse attached.
+    static let scrollBarWidth: CGFloat = 15
+
+    /// The header image's height for an image of `aspect` (width / height): the width left WITH a scroll bar, the
+    /// narrowest the content gets, so a page that fits with the bar never needs it (based on the full width, Batman:
+    /// Arkham Origins' page ended a few points too long and kept the bar). A degenerate aspect is clamped so a broken
+    /// image can't make the box huge.
+    static func heroHeight(aspect: CGFloat) -> CGFloat {
+        ((contentWidth - scrollBarWidth) / max(aspect, 0.25)).rounded()
+    }
+
+    /// Whether the page needs a scroll bar: it is taller than the sheet by more than its bottom margin, so something
+    /// other than empty space is out of sight. Stable either way: with the bar gone the content gets wider and at most
+    /// shorter, with the bar shown narrower and at most taller, so the decision can't flip back and forth.
+    static func showsScrollBar(overflow: CGFloat) -> Bool {
+        overflow > padding
     }
 }
