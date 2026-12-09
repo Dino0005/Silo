@@ -158,7 +158,10 @@ public final class AppEnvironment {
             Task { await self?.backendSettings.applyDefaultGPTK(install) }
         }
         runtime.onDefaultChanged = { [weak self] install in
-            Task { await self?.backendSettings.applyDefaultWine(install) }
+            Task {
+                await self?.backendSettings.applyDefaultWine(install)
+                self?.warmGStreamer()   // a newly installed Wine has no GStreamer registry yet
+            }
         }
         // The DXMT default persists to a different config field (the DXMT lib dir); an unusable install
         // (no module dir) is ignored so the config never adopts a broken runtime.
@@ -382,6 +385,19 @@ public final class AppEnvironment {
             }
     }
 
+    /// GStreamer's plugin registry for the default Wine and its DXMT clone, built in the background when missing
+    /// (`GStreamerWarmup`), so no game's first video waits for it. In macOS Steam's bottle, where the games that play
+    /// videos through Wine run, or the Steam bottle when that one isn't there.
+    func warmGStreamer() {
+        guard let wine = backendSettings.config.wineBinaryPath else { return }
+        let prefixes = [paths.nativeSteamBottle, paths.steamBottle]
+        let warmup = GStreamerWarmup(runner: runner)
+        Task.detached(priority: .utility) {
+            guard let prefix = prefixes.first(where: { FileManager.default.fileExists(atPath: $0.path) }) else { return }
+            await warmup.warmAll(baseWine: wine, prefix: prefix)
+        }
+    }
+
     public func bootstrap() async {
         mediaFoundation.refresh()   // so the MF tab shows its real state before it's first opened
         guard !didBootstrap, !isBootstrapping else { return }
@@ -414,6 +430,7 @@ public final class AppEnvironment {
         await runtime.refresh()
         dxmtRuntime.defaultName = state.backend.dxmtRuntimeName
         await dxmtRuntime.refresh()
+        warmGStreamer()
         // Populate the bottle VM's cached installed-flag (settings buttons gate on it).
         await steamBottleVM.refreshInstalled()
         // Library = games installed in the Steam bottle.

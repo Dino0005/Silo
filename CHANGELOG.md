@@ -45,6 +45,10 @@ the commit message says why.
 - **UNCHARTED: The Lost Legacy** (reached from the collection's menu, or when it was the last one played) now runs as
   the game too: its name and icon in the Dock and Stage Manager, and it comes to the front instead of staying behind
   Steam. Before, only Uncharted 4 did; The Lost Legacy showed as "wine" with a blank icon.
+- **No black start for the first video after a Wine install.** GStreamer catalogues its plugins the first time a game
+  plays a video through Wine, and with a newly installed Wine that happened in the middle of the video: FATAL FURY's
+  intro stayed black for several seconds behind its sound, then ran late. Silo now builds that catalogue in the
+  background right after installing Wine (and at startup when it's missing), before any game needs it.
 - **Recently Played now lists every game.** A game you just added (or never started) was missing from it; it now sits
   at the end of the list, marked "Never played".
 - **God of War: no more white specks on the brambles that block chests** (Depth fix). They are drawn like the foliage,
