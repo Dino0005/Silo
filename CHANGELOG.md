@@ -37,6 +37,10 @@ the commit message says why.
   out of the game folder.
 
 ### Fixed
+- **32-bit DirectX 11 games on DXMT are no longer stuck at a few frames per second (DXMT patch 0007).** A 32-bit game
+  can't reach Metal's own memory, so DXMT hands Metal memory of its own, and the first touch of each page after that
+  stalled for tens of milliseconds. Batman: Arkham Origins went from about 4 to about 120 fps in DirectX 11 on an M3
+  Pro. Needs the new DXMT build (reinstall DXMT); then the game's `-d3d9` launch option can go.
 - **DualSense HD haptics in Marvel's Spider-Man 2 with Steam Input off (Wine patch 0043).** Sony's pad library under
   Wine read the container of the wrong device — a Steam virtual pad or an earlier cable connection still in the bottle's
   registry — so the game never found the pad's audio output and didn't vibrate at all. Wine's device list now holds only

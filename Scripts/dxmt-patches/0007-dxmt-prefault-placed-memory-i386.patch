@@ -1,0 +1,71 @@
+Bring the pages of DXMT's own CPU memory in before Metal wraps it.
+
+Why: a 32-bit game can't reach the memory Metal allocates (it lives above 4 GB), so DXMT's i386 build allocates
+the memory itself and has Metal wrap it with newBufferWithBytesNoCopy: dynamic buffers (CpuPlaced), linear
+textures, the occlusion-query result heap and the argument-buffer / staging blocks. Nothing touched those pages
+before the wrap, and the first CPU access to each one afterwards stalled for tens of milliseconds. Measured on
+Batman: Arkham Origins (32-bit D3D11) on an M3 Pro, macOS 27.2, with timers in DXMT's own command list: the
+encoder spent 70-100 ms a frame, all of it on the first write to argument-buffer memory (~40 ms each), and the
+game's own memcpy into mapped dynamic resources was 72% of its render thread. Writing the pages once right after
+allocating them (under 1 ms for a 4 MB block) removes the stall: the encoder drops to 0.3-0.7 ms a frame, query
+stalls to 0, and the game's intro/menu go from ~4 to ~84 fps on average (~120 at the end of the 2-minute run),
+GPU 77% instead of 6-23%. The 64-bit build gets the same memset for the argument-buffer blocks (also allocated
+by DXMT and wrapped), harmless there: once per 4 MB block, and blocks are recycled.
+
+The pages are touched with one volatile store each, not a memset: clang turns malloc + memset(0) into calloc,
+which hands back untouched zero pages, and that silently dropped the fix for the argument-buffer blocks in a first
+version of this patch (measured: ~7 fps instead of ~120).
+
+Not upstream yet. Drop when DXMT_VERSION carries an equivalent fix.
+
+diff -ru a/src/dxmt/dxmt_buffer.cpp b/src/dxmt/dxmt_buffer.cpp
+--- a/src/dxmt/dxmt_buffer.cpp	2026-12-09 19:01:55
++++ b/src/dxmt/dxmt_buffer.cpp	2026-12-09 19:19:03
+@@ -24,6 +24,8 @@
+   }
+   if (flags_.test(BufferAllocationFlag::CpuPlaced)) {
+     placed_buffer = wsi::aligned_malloc(info_.length, DXMT_PAGE_SIZE);
++    for (size_t at = 0; at < info_.length; at += 4096) // bring the pages in before Metal wraps them (see 0007)
++      static_cast<volatile char *>(placed_buffer)[at] = 0;
+     info_.memory.set(placed_buffer);
+   }
+   obj_ = device.newBuffer(info_);
+diff -ru a/src/dxmt/dxmt_occlusion_query.hpp b/src/dxmt/dxmt_occlusion_query.hpp
+--- a/src/dxmt/dxmt_occlusion_query.hpp	2026-12-09 19:01:55
++++ b/src/dxmt/dxmt_occlusion_query.hpp	2026-12-09 19:19:03
+@@ -167,6 +167,8 @@
+         visibility_result_heap_info.memory.set(nullptr);
+ #ifdef __i386__
+         visibility_result_heap_info.memory.set(wsi::aligned_malloc(num_results * sizeof(uint64_t), DXMT_PAGE_SIZE));
++        for (size_t at = 0; at < num_results * sizeof(uint64_t); at += 4096) // see 0007
++          static_cast<volatile char *>(visibility_result_heap_info.memory.get())[at] = 0;
+ #endif
+         visibility_result_heap_info.length = num_results * sizeof(uint64_t);
+         visibility_result_heap = device.newBuffer(visibility_result_heap_info);
+diff -ru a/src/dxmt/dxmt_ring_bump_allocator.hpp b/src/dxmt/dxmt_ring_bump_allocator.hpp
+--- a/src/dxmt/dxmt_ring_bump_allocator.hpp	2026-12-09 19:01:55
++++ b/src/dxmt/dxmt_ring_bump_allocator.hpp	2026-12-09 19:19:03
+@@ -117,6 +117,11 @@
+   allocate(size_t block_size) {
+     Block block{};
+     block.mapped_address = placed_buffer_ ? malloc(block_size) : nullptr;
++    // Bring the pages in before Metal wraps them (see 0007). Volatile stores: a memset right after malloc is
++    // turned into calloc by the compiler, which leaves the pages untouched.
++    if (block.mapped_address)
++      for (size_t at = 0; at < block_size; at += 4096)
++        static_cast<volatile char *>(block.mapped_address)[at] = 0;
+     WMTBufferInfo info;
+     info.options = buffer_info_;
+     info.memory.set(block.mapped_address);
+diff -ru a/src/dxmt/dxmt_texture.cpp b/src/dxmt/dxmt_texture.cpp
+--- a/src/dxmt/dxmt_texture.cpp	2026-12-09 19:01:55
++++ b/src/dxmt/dxmt_texture.cpp	2026-12-09 19:19:03
+@@ -208,6 +208,8 @@
+     buffer_info.memory.set(nullptr);
+ #ifdef __i386__
+     buffer_info.memory.set(wsi::aligned_malloc(bytes_per_image_, DXMT_PAGE_SIZE));
++    for (size_t at = 0; at < bytes_per_image_; at += 4096) // bring the pages in before Metal wraps them (see 0007)
++      static_cast<volatile char *>(buffer_info.memory.get())[at] = 0;
+ #endif
+     auto buffer = device_.newBuffer(buffer_info);
+     return new TextureAllocation(std::move(buffer), buffer_info.memory.get(), info, bytes_per_row_, flags);
