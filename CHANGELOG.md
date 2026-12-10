@@ -37,6 +37,10 @@ the commit message says why.
   out of the game folder.
 
 ### Fixed
+- **A full-screen game no longer stays on top after switching to another app (Wine patch 0044).** Wine kept a
+  game window marked "always on top" above the Dock even when the game wasn't the active app, so after Cmd-Tab the
+  other app was active but hidden behind the game (Batman: Arkham Origins and Arkham Knight). It now drops behind the other app and comes
+  back to full screen when you return to it. Needs the new Wine build (reinstall Wine).
 - **32-bit DirectX 11 games on DXMT are no longer stuck at a few frames per second (DXMT patch 0007).** A 32-bit game
   can't reach Metal's own memory, so DXMT hands Metal memory of its own, and the first touch of each page after that
   stalled for tens of milliseconds. Batman: Arkham Origins went from about 4 to about 120 fps in DirectX 11 on an M3

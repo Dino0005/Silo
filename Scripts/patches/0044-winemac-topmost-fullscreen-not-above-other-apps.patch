@@ -1,0 +1,32 @@
+Silo patch 0044 — winemac.drv: a full-screen topmost window of an inactive app no longer stays above other apps
+
+Origin: Silo (2026-12-10). License: LGPL-2.1-or-later, like Wine.
+
+Why: Batman: Arkham Origins (full screen, WS_EX_TOPMOST) could not be left: after Cmd-Tab or a click on another app,
+that app became active but the game's window stayed on top of everything, so it looked as if the game kept the focus.
+adjustWindowLevels gives every WS_EX_TOPMOST ("floating") window at least kCGDockWindowLevel + 1 (21), "higher than
+the macOS dock", whatever the app's state. minimumLevelForActive already decides when a floating window should float
+(always while the app is active; while inactive only if it isn't full screen, per WindowsFloatWhenInactive's default
+"nonfullscreen") and returns the normal level otherwise, but the Dock minimum then lifted it back to 21. Now the Dock
+minimum applies only to a window that is to float, so an inactive app's full-screen topmost window drops to the
+normal level and the other app comes in front. Active apps and non-full-screen topmost windows behave as before.
+
+Measured 2026-12-10, Arkham Origins started from Silo via macOS Steam (Steam (Silo), focus hand-off working), window
+levels read with CGWindowListCopyWindowInfo: game active 27; after activating Finder 21 before (still covering the
+screen), 0 after (Finder in front; the game shrinks itself as it does on Windows when it loses focus); back to the
+game 27 again, twice in a row. Same on Batman: Arkham Knight (GOG, non-Steam, Silo's game host, DXMT): before
+27 → 21 (covering the screen after Cmd-Tab) → 27; with the patch 27 → 0 → 27. dlls/winemac.drv/cocoa_app.m only.
+
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -732,7 +732,9 @@
+             NSInteger origLevel = [window level];
+             NSInteger newLevel = [window minimumLevelForActive:active];
+ 
+-            if (window.floating)
++            /* Only a window that is to float now (newLevel above normal) goes above the Dock: a full-screen
++               topmost window of an inactive app is at the normal level, so other apps can come in front. */
++            if (window.floating && newLevel > NSNormalWindowLevel)
+             {
+                 if (minFloatingLevel <= maxNonfloatingLevel)
+                     minFloatingLevel = maxNonfloatingLevel + 1;
