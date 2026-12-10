@@ -21,6 +21,9 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #include <dlfcn.h>
+#include <mach-o/dyld.h>
+#include <mach-o/getsect.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,10 +31,26 @@
 static const void *kDescriptor = &kDescriptor, *kTarget = &kTarget, *kVariants = &kVariants;
 static IMP origSetPixelFormat, origPipeline, origPipelineReflect, origEncoder, origSetPipeline;
 
+// The overlay's __TEXT range, recorded once when its image loads. Asking dladdr on every pipeline and render encoder
+// made the game's own rendering pay a symbol lookup each time (Arkham Origins, 2026-12-10: ~18 % of DXMT's encode
+// thread).
+static _Atomic uintptr_t overlayStart, overlayEnd;
+
+static void imageAdded(const struct mach_header *header, intptr_t slide) {
+    Dl_info info;
+    if (atomic_load(&overlayEnd) || !dladdr(header, &info) || !info.dli_fname
+        || !strstr(info.dli_fname, "gameoverlayrenderer")) return;
+    unsigned long size = 0;
+    uint8_t *text = getsegmentdata((const struct mach_header_64 *)header, "__TEXT", &size);
+    if (!text || !size) return;
+    atomic_store(&overlayStart, (uintptr_t)text);
+    atomic_store(&overlayEnd, (uintptr_t)text + size);
+}
+
 // Whether the caller is Steam's overlay.
 static BOOL fromOverlay(void *address) {
-    Dl_info info;
-    return dladdr(address, &info) && info.dli_fname && strstr(info.dli_fname, "gameoverlayrenderer");
+    uintptr_t end = atomic_load(&overlayEnd), a = (uintptr_t)address;
+    return end && a >= atomic_load(&overlayStart) && a < end;
 }
 
 static id remember(id pipeline, MTLRenderPipelineDescriptor *descriptor) {
@@ -235,5 +254,6 @@ static void hSetPixelFormat(CAMetalLayer *self, SEL _cmd, MTLPixelFormat format)
 }
 
 __attribute__((constructor)) static void start(void) {
+    _dyld_register_func_for_add_image(imageAdded);
     swizzle([CAMetalLayer class], @selector(setPixelFormat:), (IMP)hSetPixelFormat, &origSetPixelFormat);
 }

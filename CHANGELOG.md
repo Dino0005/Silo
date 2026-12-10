@@ -37,6 +37,10 @@ the commit message says why.
   out of the game folder.
 
 ### Fixed
+- **Less CPU work per frame in games started from macOS Steam.** Silo's fix for Steam's overlay asked macOS which
+  library was calling at every render pass the game opened, a slow symbol lookup that took about a fifth of DXMT's
+  encoding thread in Batman: Arkham Origins. It now records where the overlay sits once, when it loads; the overlay
+  looks the same (checked on TEKKEN 8 and Arkham Origins).
 - **A full-screen game no longer stays on top after switching to another app (Wine patch 0044).** Wine kept a
   game window marked "always on top" above the Dock even when the game wasn't the active app, so after Cmd-Tab the
   other app was active but hidden behind the game (Batman: Arkham Origins and Arkham Knight). It now drops behind the other app and comes
