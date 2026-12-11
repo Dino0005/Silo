@@ -1,61 +1,64 @@
-# Silo 0.8.2
+# Silo 0.8.3
 
-A console-style **Dashboard** for the library, played with a controller; a **Recently Played** filter; and an option to
-send the library's Steam games to **Steam for macOS**. No Wine, DXMT or GPTK change: nothing to reinstall.
+Copy protection under Rosetta, 32-bit DirectX 11 games at full speed on DXMT, DualSense haptics in Marvel's
+Spider-Man 2, and controller navigation in a game's details.
 
-## Dashboard
+**Reinstall Wine and DXMT** (Settings → Wine and Settings → DXMT: Remove, then Install): most of this release lives
+in the new builds of both.
 
-A fourth layout (Filter menu → Tile Style → **Dashboard**): the library as a console home screen. A row of portrait
-covers across the top; the selected game's Steam artwork fills the window, with its logo, tags, Play, the store
-description beside them and "Last played" under Play. Silo remembers the selected game. The window turns dark while
-the Dashboard is on; the other layouts keep the system's appearance.
+## Copy protection under Rosetta (Wine patches 0038–0041)
 
-## Controller
+Silo's Wine makes Rosetta's CPU look like the one copy protection such as Denuvo checks for — the CPUID bits it
+expects, CLWB/RDPID emulated, execution breakpoints, the Windows report of a non-canonical address, the `cpuid`
+Rosetta skips after self-modifying code — so those games can start. Written by Hrava and Mathias Kowoll (MacGameFix).
+On for every game; a new per-game switch, **Copy protection → Rosetta CPU fixes** (also on Steam's Compatibility
+page), turns them all off for a game that misbehaves with them. Wine patch 0042 adds MacGameFix's fix for a timer set
+to a practically infinite time, which used to fire at once (found on Forza Horizon 6).
 
-In the Dashboard, a controller drives the library:
+## 32-bit DirectX 11 games on DXMT (DXMT patch 0007)
 
-- **D-pad or left stick** to browse (held, it keeps going), **A / ✕** to play, **Y / △** for the game's details,
-  **Menu / Options** for its settings, **B / ◯** to close them.
-- **In a game's settings**, the D-pad moves between switches and pickers, A or left/right change them, Options saves.
-  Text fields, the light bar colour and the buttons that open panels still need the keyboard or the mouse.
-- The controller's **battery** and its own button hints (PlayStation or Xbox) are shown at the foot.
+A 32-bit game can't reach Metal's own memory, so DXMT hands Metal memory of its own, and the first touch of each
+page after that stalled for tens of milliseconds. Batman: Arkham Origins went from about 4 to about 120 fps in
+DirectX 11 on an M3 Pro. If you had set `-d3d9` as a workaround, it can go.
 
-Silo only reads the controller while it's the frontmost app, so a running game never moves the library behind it.
+## DualSense
 
-## Recently Played
-
-A new filter for every layout (Filter menu → **Recently Played**): only the games played at least once, the most
-recent first — from Silo's own record or Steam's, whichever is later. Back in Silo after playing from Steam for macOS,
-the list is already up to date.
-
-## Use Steam for macOS in Silo
-
-Settings → Steam for macOS → **Use Steam for macOS in Silo**, once Steam for macOS is on. Silo's Windows Steam and
-Steam for macOS share one library, so with this on **Play**, the **Steam** button and **Uninstall** in Silo's library
-all go through Steam for macOS — Cloud saves, playtime, the overlay and Steam Input included — and the game's own
-settings in Silo still apply. With Steam closed, Silo opens **Steam (Silo)**, waits until Steam has finished signing
-in (Steam refuses a game sent any earlier), then starts the game.
-
-## Changed
-
-- **The Media Foundation tab shows both bottles** — Steam for Windows's and, once created, Steam for macOS's — as
-  Ready or Needs repair, with **Repair** when one needs it. Rebuilding is gone: it lost the bottle's Steam sign-in and
-  the saves not on Steam Cloud.
-- **A Steam game's Sync setting says where it applies.** With Steam for macOS off it shows "MSync", the only mode
-  Silo's Windows Steam uses; with it on, the picker stays and says it applies when the game starts from Steam for macOS.
+- **HD haptics in Marvel's Spider-Man 2 with Steam Input off (Wine patch 0043).** Sony's pad library read the
+  container of the wrong device — a Steam virtual pad or an earlier cable connection still in the bottle — so the
+  game never found the pad's audio output and didn't vibrate. Wine now lists only present devices, as on Windows;
+  the haptics play over Bluetooth too. Likely helps other games built on Sony's PC SDK.
+- **Controller navigation in a game's details** (Y / △ from the Dashboard): the D-pad or the left stick moves between
+  the buttons, A / ✕ presses the highlighted one, B / ◯ closes. Uninstall and Remove are left out on purpose: they
+  ask for a confirmation a controller can't answer. The details' **Done** button is now **Close**.
+- The **Options** button of a PlayStation controller in the button hints now has its three short lines above the pill,
+  as on the pad.
 
 ## Fixed
 
-- **Media Foundation videos black again after reinstalling Wine** (as 0.8.0 asked): Wine had put its own MP4 reader
-  back. Before a game starts in a Media Foundation bottle, Silo now notices and repairs the bottle first, keeping it.
-  The first start after a Wine change takes about a minute longer.
-- **"OS Error 260" on a game moved from NotProton to Silo** in Steam for macOS: NotProton's settings left in the game's
-  launch options (`NAME=value %command%`) are now removed for the games on Silo's tool; the game's own arguments stay.
+- **A full-screen game no longer stays on top after Cmd-Tab (Wine patch 0044).** The other app was active but hidden
+  behind the game (Batman: Arkham Origins and Arkham Knight); the game now drops behind it and comes back to full
+  screen when you return.
+- **No black start for the first video after a Wine install.** GStreamer catalogued its plugins in the middle of the
+  first video a game played (FATAL FURY's intro stayed black behind its sound, then ran late). Silo now builds that
+  catalogue in the background right after installing Wine, for DXMT games' copy of Wine too.
+- **Less CPU work per frame in games started from Steam for macOS:** Silo's fix for Steam's overlay no longer looks up
+  the caller of every render pass.
+- **UNCHARTED: The Lost Legacy** now runs as the game too: its name and icon in the Dock and Stage Manager, and it
+  comes to the front instead of staying behind Steam.
+- **God of War:** no more white specks on the brambles that block chests (Depth fix).
+- **The UNCHARTED and Spider-Man 2 fixes no longer touch the game's folder:** their `d3d12.dll` now goes in the
+  bottle, so Steam's file checks and updates never meet a file the game didn't ship. The first launch tidies up what
+  an older Silo left there.
+- **A game's details** no longer flicker under the pointer, and show a scroll bar only when there is something to
+  scroll.
+- **Recently Played** lists every game: one never started sits at the end, marked "Never played".
 
 ## Known issues
 
-- **The Windows Steam in the bottle still doesn't vibrate with Steam Input on.** Steam for macOS does (0.8.1). For a
-  game in Silo's Windows Steam, turn Steam Input off and use the DualSense options in its settings — or turn on
+- **Batman: Arkham Origins on DXMT:** with Geometry Detail on "DX11 Enhanced" (tessellation) the snow on the ground
+  is drawn black. Use "High".
+- **The Windows Steam in the bottle still doesn't vibrate with Steam Input on.** Steam for macOS does. For a game in
+  Silo's Windows Steam, turn Steam Input off and use the DualSense options in its settings — or turn on
   **Use Steam for macOS in Silo**.
 - **UNCHARTED with Steam Input on:** while a button hint is on screen, the DualSense touchpad opens the game's
   settings instead of the journal. Press **J** on the keyboard, or press the touchpad again once the hint is gone.
