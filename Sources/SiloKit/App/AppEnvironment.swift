@@ -167,7 +167,10 @@ public final class AppEnvironment {
         // (no module dir) is ignored so the config never adopts a broken runtime.
         dxmtRuntime.onDefaultChanged = { [weak self] install in
             guard let lib = install.artifact else { return }
-            Task { await self?.backendSettings.applyDXMTLibDir(lib, name: install.name) }
+            Task {
+                await self?.backendSettings.applyDXMTLibDir(lib, name: install.name)
+                self?.warmGStreamer()   // the DXMT clone, and so its registry, can be made now
+            }
         }
         // Removing the CURRENT default runtime clears its persisted config path, so the readiness gates
         // (all `!= nil` checks) don't stick true against a deleted runtime — every launch would otherwise
@@ -388,13 +391,16 @@ public final class AppEnvironment {
     /// GStreamer's plugin registry for the default Wine and its DXMT clone, built in the background when missing
     /// (`GStreamerWarmup`), so no game's first video waits for it. In macOS Steam's bottle, where the games that play
     /// videos through Wine run, or the Steam bottle when that one isn't there.
+    /// When DXMT is set up, its clone of the default Wine is made here first, so its registry is ready before the
+    /// first DXMT game instead of after the next Silo start.
     func warmGStreamer() {
         guard let wine = backendSettings.config.wineBinaryPath else { return }
+        let dxmtLibDir = backendSettings.config.libDir(for: .dxmt)
         let prefixes = [paths.nativeSteamBottle, paths.steamBottle]
         let warmup = GStreamerWarmup(runner: runner)
         Task.detached(priority: .utility) {
             guard let prefix = prefixes.first(where: { FileManager.default.fileExists(atPath: $0.path) }) else { return }
-            await warmup.warmAll(baseWine: wine, prefix: prefix)
+            await warmup.warmAll(baseWine: wine, prefix: prefix, dxmtLibDir: dxmtLibDir)
         }
     }
 

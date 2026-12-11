@@ -49,6 +49,43 @@ struct GStreamerWarmupTests {
         #expect(call.environment["GST_PLUGIN_SYSTEM_PATH"]?.hasSuffix("lib64/gstreamer-1.0") == true)
     }
 
+    @Test("With DXMT set up, the missing DXMT clone is made first and warmed too, without waiting for a launch")
+    func makesTheDXMTClone() async throws {
+        let tmp = try TempDir()
+        let wine = try makeRuntime(tmp, "wine-cx")
+        try tmp.makeDir("Runtimes/wine-cx/lib/wine/x86_64-windows")
+        try tmp.makeDir("Runtimes/wine-cx/lib/wine/x86_64-unix")
+        let dxmtLib = try tmp.makeDir("dxmt/lib/wine/x86_64-windows")
+        for module in ["d3d11.dll", "dxgi.dll", "winemetal.dll"] {
+            try tmp.write("dxmt/lib/wine/x86_64-windows/\(module)", "DXMT")
+        }
+        try tmp.makeDir("dxmt/lib/wine/x86_64-unix")
+        try tmp.write("dxmt/lib/wine/x86_64-unix/winemetal.so", "WM")
+        let prefix = try tmp.makeDir("Bottles/SteamNative")
+        let helper = try tmp.write("silo-gst-warmup.exe", "")
+        let runner = FakeProcessRunner()
+
+        await GStreamerWarmup(runner: runner, helper: helper).warmAll(baseWine: wine, prefix: prefix, dxmtLibDir: dxmtLib)
+
+        let clone = tmp.url.appendingPathComponent("Runtimes/wine-cx-dxmt/bin/wine64")
+        #expect(FileManager.default.fileExists(atPath: clone.path))
+        #expect(runner.invocations.map(\.executable.path) == [wine.path, clone.path])
+        #expect(runner.invocations.last?.environment["GST_REGISTRY"] == Silo.gstRegistry(
+            runtimeRoot: WineRuntimeLayout(wineBinary: clone).root, prefix: prefix).path)
+    }
+
+    @Test("Without DXMT set up, no clone is made")
+    func noDXMTNoClone() async throws {
+        let tmp = try TempDir()
+        let wine = try makeRuntime(tmp, "wine-cx")
+        let prefix = try tmp.makeDir("Bottles/SteamNative")
+        let helper = try tmp.write("silo-gst-warmup.exe", "")
+        let runner = FakeProcessRunner()
+        await GStreamerWarmup(runner: runner, helper: helper).warmAll(baseWine: wine, prefix: prefix, dxmtLibDir: nil)
+        #expect(!FileManager.default.fileExists(atPath: tmp.url.appendingPathComponent("Runtimes/wine-cx-dxmt").path))
+        #expect(runner.invocations.map(\.executable.path) == [wine.path])
+    }
+
     @Test("Does nothing with a registry already there, a runtime without GStreamer, or no bottle")
     func skips() async throws {
         let tmp = try TempDir()

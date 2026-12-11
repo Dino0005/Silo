@@ -62,4 +62,16 @@ public struct GStreamerWarmup: Sendable {
             await warm(wine: wine, prefix: prefix)
         }
     }
+
+    /// `warmAll`, after first making the DXMT clone when DXMT is set up (`dxmtLibDir`). A Wine reinstall deletes
+    /// the clone and the first DXMT launch used to recreate it, so its registry waited for the next Silo start —
+    /// or for that game's first video. `prepare` is what every DXMT launch runs anyway (idempotent), so the clone
+    /// is the one the game will get. Best-effort: if it can't be made, the base is still warmed.
+    public func warmAll(baseWine: URL, prefix: URL, dxmtLibDir: URL?,
+                        variants: RuntimeVariants = RuntimeVariants()) async {
+        if let dxmtLibDir {
+            _ = try? variants.prepare(backend: .dxmt, baseWine: baseWine, libDir: dxmtLibDir)
+        }
+        await warmAll(baseWine: baseWine, prefix: prefix)
+    }
 }

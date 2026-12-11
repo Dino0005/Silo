@@ -60,7 +60,8 @@ the commit message says why.
 - **No black start for the first video after a Wine install.** GStreamer catalogues its plugins the first time a game
   plays a video through Wine, and with a newly installed Wine that happened in the middle of the video: FATAL FURY's
   intro stayed black for several seconds behind its sound, then ran late. Silo now builds that catalogue in the
-  background right after installing Wine (and at startup when it's missing), before any game needs it.
+  background right after installing Wine (and at startup when it's missing), before any game needs it — for DXMT
+  games too: the copy of Wine they run on is made right away instead of at the first DXMT launch.
 - **A game's details no longer flicker under the pointer, and show a scroll bar only when there is something to
   scroll.** When the page was right at the height of the sheet (Batman: Arkham Origins), the scroll bar appeared and
   disappeared in a loop (it narrowed the header image, which made the page short enough to drop the bar), and a page
