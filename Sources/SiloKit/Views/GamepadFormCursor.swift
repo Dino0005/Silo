@@ -198,7 +198,7 @@ private struct GamepadSheetHintsModifier: ViewModifier {
 
     private func hint(_ symbol: String, _ label: LocalizedStringKey) -> some View {
         HStack(spacing: 5) {
-            Image(systemName: symbol).imageScale(.large)
+            ControllerButtonGlyph(symbol: symbol)
             Text(label)
         }
     }

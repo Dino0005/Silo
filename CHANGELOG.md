@@ -37,6 +37,8 @@ the commit message says why.
   out of the game folder.
 
 ### Fixed
+- **The Options button of a PlayStation controller looks like the real one in Silo's button hints:** the pill now
+  has its three short lines above it.
 - **Less CPU work per frame in games started from macOS Steam.** Silo's fix for Steam's overlay asked macOS which
   library was calling at every render pass the game opened, a slow symbol lookup that took about a fifth of DXMT's
   encoding thread in Batman: Arkham Origins. It now records where the overlay sits once, when it loads; the overlay

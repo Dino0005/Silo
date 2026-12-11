@@ -247,8 +247,29 @@ struct DashboardGamepadHints: View {
 
     private func hint(_ symbol: String, _ label: LocalizedStringKey) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: symbol).imageScale(.large)
+            ControllerButtonGlyph(symbol: symbol)
             Text(label)
+        }
+    }
+}
+
+/// A controller button's symbol (`GCControllerElement.sfSymbolsName`). macOS draws a PlayStation pad's Options
+/// button as a bare pill, but on the pad the pill has three short lines above it; those are added here, at the
+/// height of the other buttons' symbols.
+struct ControllerButtonGlyph: View {
+    let symbol: String
+
+    /// Whether `symbol` is the pill macOS gives a DualSense's (and DualShock 4's) Options button.
+    static func isPlayStationOptions(_ symbol: String) -> Bool { symbol.hasPrefix("capsule.portrait") }
+
+    var body: some View {
+        if Self.isPlayStationOptions(symbol) {
+            VStack(spacing: 1) {
+                Image(systemName: "line.3.horizontal").font(.system(size: 6, weight: .heavy))
+                Image(systemName: symbol).font(.system(size: 12))
+            }
+        } else {
+            Image(systemName: symbol).imageScale(.large)
         }
     }
 }
