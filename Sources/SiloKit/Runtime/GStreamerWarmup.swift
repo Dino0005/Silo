@@ -25,11 +25,20 @@ public struct GStreamerWarmup: Sendable {
         Bundle.module.url(forResource: "silo-gst-warmup", withExtension: "exe")
     }
 
-    /// The registry a launch with `environment` would use, when it doesn't exist yet. Nil when there is nothing to
-    /// build: the runtime ships no GStreamer plugins (no `GST_REGISTRY` in the environment), or the file is there.
+    /// The registry a launch with `environment` would use, when it has to be built. Nil when there is nothing to
+    /// build: the runtime ships no GStreamer plugins (no `GST_REGISTRY` in the environment), or the file is there
+    /// and lists this runtime's plugins.
+    ///
+    /// A file that names no plugin in this runtime's plugin dir counts as missing: the DXMT clone is a copy of the
+    /// base runtime, registry included, and that copy lists the BASE's plugin paths — GStreamer would scan every
+    /// plugin again at the clone's first video (found 2026-12-11).
     static func missingRegistry(environment: [String: String], fileManager: FileManager = .default) -> URL? {
-        guard let path = environment["GST_REGISTRY"], !fileManager.fileExists(atPath: path) else { return nil }
-        return URL(fileURLWithPath: path)
+        guard let path = environment["GST_REGISTRY"] else { return nil }
+        let registry = URL(fileURLWithPath: path)
+        guard let contents = fileManager.contents(atPath: path) else { return registry }
+        guard let pluginDir = environment["GST_PLUGIN_SYSTEM_PATH"], !pluginDir.isEmpty else { return nil }
+        let marker = Data((pluginDir.hasSuffix("/") ? pluginDir : pluginDir + "/").utf8)
+        return contents.range(of: marker) == nil ? registry : nil
     }
 
     /// The runtimes a Wine install brings, each with a registry of its own: the base and, when it exists, its DXMT

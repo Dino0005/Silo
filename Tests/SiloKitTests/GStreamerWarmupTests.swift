@@ -21,6 +21,17 @@ struct GStreamerWarmupTests {
         #expect(GStreamerWarmup.missingRegistry(environment: [:]) == nil)
     }
 
+    @Test("A registry copied from another runtime (the clone's copy of the base's) counts as missing")
+    func copiedRegistryIsMissing() throws {
+        let tmp = try TempDir()
+        let path = tmp.url.appendingPathComponent("registry.bin").path
+        let env = ["GST_REGISTRY": path, "GST_PLUGIN_SYSTEM_PATH": "/R/wine-dxmt/lib64/gstreamer-1.0"]
+        try tmp.write("registry.bin", "x/R/wine/lib64/gstreamer-1.0/libgstavi.dylib")
+        #expect(GStreamerWarmup.missingRegistry(environment: env)?.path == path)
+        try tmp.write("registry.bin", "x/R/wine-dxmt/lib64/gstreamer-1.0/libgstavi.dylib")
+        #expect(GStreamerWarmup.missingRegistry(environment: env) == nil)
+    }
+
     @Test("The DXMT clone is warmed too, but only when it exists")
     func runtimes() throws {
         let tmp = try TempDir()
@@ -61,6 +72,9 @@ struct GStreamerWarmupTests {
         }
         try tmp.makeDir("dxmt/lib/wine/x86_64-unix")
         try tmp.write("dxmt/lib/wine/x86_64-unix/winemetal.so", "WM")
+        // The base's registry, which the clone copies along with everything else.
+        let basePlugins = tmp.url.appendingPathComponent("Runtimes/wine-cx/lib64/gstreamer-1.0").path
+        try tmp.write("Runtimes/wine-cx/gstreamer-1.0-registry.x86_64.bin", "x\(basePlugins)/libgstavi.dylib")
         let prefix = try tmp.makeDir("Bottles/SteamNative")
         let helper = try tmp.write("silo-gst-warmup.exe", "")
         let runner = FakeProcessRunner()
@@ -69,7 +83,7 @@ struct GStreamerWarmupTests {
 
         let clone = tmp.url.appendingPathComponent("Runtimes/wine-cx-dxmt/bin/wine64")
         #expect(FileManager.default.fileExists(atPath: clone.path))
-        #expect(runner.invocations.map(\.executable.path) == [wine.path, clone.path])
+        #expect(runner.invocations.map(\.executable.path) == [clone.path])   // the base's own registry is fine
         #expect(runner.invocations.last?.environment["GST_REGISTRY"] == Silo.gstRegistry(
             runtimeRoot: WineRuntimeLayout(wineBinary: clone).root, prefix: prefix).path)
     }
@@ -95,7 +109,8 @@ struct GStreamerWarmupTests {
         let warmup = GStreamerWarmup(runner: runner, helper: helper)
 
         let ready = try makeRuntime(tmp, "ready")
-        try tmp.write("Runtimes/ready/gstreamer-1.0-registry.x86_64.bin", "x")
+        let readyPlugins = tmp.url.appendingPathComponent("Runtimes/ready/lib64/gstreamer-1.0").path
+        try tmp.write("Runtimes/ready/gstreamer-1.0-registry.x86_64.bin", "x\(readyPlugins)/libgstavi.dylib")
         #expect(await warmup.warm(wine: ready, prefix: prefix) == false)
 
         let plain = try makeRuntime(tmp, "plain", plugins: false)
