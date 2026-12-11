@@ -3,7 +3,7 @@ is refused), GetMaximumFrameLatency returns the application's value, plus DXVK's
 
 Source: camsteinberg/mavrik-engine `dxmt/patches/0001-set-maximum-frame-latency-follows-dxgi.patch`
 (Cam Steinberg, LGPL-2.1-or-later, at b018805, 2026-11-18), made against DXMT 3b252590cb. The code is unchanged;
-the hunks are regenerated on v0.72 + Silo's 0001-0005 (offsets only).
+the hunks are regenerated on v0.81 + Silo's 0002-0005 (offsets only).
 
 Why: DXMT stores SetMaximumFrameLatency's value as it comes, and CommandQueue's PresentBoundary waits for the GPU
 work of frame N - max_latency_ (v0.72 has the same code). A game that passes 0, which DXGI defines as "back to the
@@ -15,7 +15,7 @@ set per launch with DXMT_CONFIG="dxgi.maxFrameLatency=1".
 Not upstream (Mavrik reports it to DXMT as an issue). Drop when DXMT_VERSION carries an equivalent fix.
 
 diff --git a/dxmt.conf b/dxmt.conf
-index a91331b..2c21919 100644
+index 4d1fe7d..e1a9f44 100644
 --- a/dxmt.conf
 +++ b/dxmt.conf
 @@ -35,6 +35,14 @@
@@ -34,7 +34,7 @@ index a91331b..2c21919 100644
  # It is multiplied by source output width & height to get the
  # final output resolution. 
 diff --git a/src/d3d11/d3d11_device.cpp b/src/d3d11/d3d11_device.cpp
-index 4e84817..bec6995 100644
+index 15118d9..cbee128 100644
 --- a/src/d3d11/d3d11_device.cpp
 +++ b/src/d3d11/d3d11_device.cpp
 @@ -1,4 +1,5 @@
@@ -43,7 +43,7 @@ index 4e84817..bec6995 100644
  #include "d3d11_fence.hpp"
  #include "d3d11_input_layout.hpp"
  #include "d3d11_interfaces.hpp"
-@@ -1120,6 +1121,8 @@ public:
+@@ -1145,6 +1146,8 @@ public:
          cmd_queue_(this->device->queue()),
          d3d11_device_(this, adapter, feature_level, feature_flags,
                        *this->device.get()) {
@@ -52,7 +52,7 @@ index 4e84817..bec6995 100644
      if (adapter_->GetLocalD3DKMT()) {
        D3DKMT_CREATEDEVICE create = {};
        create.hAdapter = adapter_->GetLocalD3DKMT();
-@@ -1225,13 +1228,17 @@ public:
+@@ -1266,13 +1269,17 @@ public:
    }
  
    HRESULT STDMETHODCALLTYPE SetMaximumFrameLatency(UINT MaxLatency) override {
@@ -72,7 +72,7 @@ index 4e84817..bec6995 100644
      }
      return S_OK;
    }
-@@ -1272,10 +1279,21 @@ public:
+@@ -1313,10 +1320,21 @@ public:
    D3DKMT_HANDLE STDMETHODCALLTYPE GetLocalD3DKMT() final { return local_kmt_; }
  
  private:

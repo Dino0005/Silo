@@ -18,11 +18,12 @@ version of this patch (measured: ~7 fps instead of ~120).
 
 Not upstream yet. Drop when DXMT_VERSION carries an equivalent fix.
 
-diff -ru a/src/dxmt/dxmt_buffer.cpp b/src/dxmt/dxmt_buffer.cpp
---- a/src/dxmt/dxmt_buffer.cpp	2026-12-09 19:01:55
-+++ b/src/dxmt/dxmt_buffer.cpp	2026-12-09 19:19:03
-@@ -24,6 +24,8 @@
-   }
+diff --git a/src/dxmt/dxmt_buffer.cpp b/src/dxmt/dxmt_buffer.cpp
+index 9a4139d..c0af7fa 100644
+--- a/src/dxmt/dxmt_buffer.cpp
++++ b/src/dxmt/dxmt_buffer.cpp
+@@ -43,6 +43,8 @@ BufferAllocation::BufferAllocation(WMT::Device device, const WMTBufferInfo &info
+   fenceTrackers.resize(suballocation_count_);
    if (flags_.test(BufferAllocationFlag::CpuPlaced)) {
      placed_buffer = wsi::aligned_malloc(info_.length, DXMT_PAGE_SIZE);
 +    for (size_t at = 0; at < info_.length; at += 4096) // bring the pages in before Metal wraps them (see 0007)
@@ -30,10 +31,11 @@ diff -ru a/src/dxmt/dxmt_buffer.cpp b/src/dxmt/dxmt_buffer.cpp
      info_.memory.set(placed_buffer);
    }
    obj_ = device.newBuffer(info_);
-diff -ru a/src/dxmt/dxmt_occlusion_query.hpp b/src/dxmt/dxmt_occlusion_query.hpp
---- a/src/dxmt/dxmt_occlusion_query.hpp	2026-12-09 19:01:55
-+++ b/src/dxmt/dxmt_occlusion_query.hpp	2026-12-09 19:19:03
-@@ -167,6 +167,8 @@
+diff --git a/src/dxmt/dxmt_occlusion_query.hpp b/src/dxmt/dxmt_occlusion_query.hpp
+index 56e9e76..bd9b7d1 100644
+--- a/src/dxmt/dxmt_occlusion_query.hpp
++++ b/src/dxmt/dxmt_occlusion_query.hpp
+@@ -168,6 +168,8 @@ public:
          visibility_result_heap_info.memory.set(nullptr);
  #ifdef __i386__
          visibility_result_heap_info.memory.set(wsi::aligned_malloc(num_results * sizeof(uint64_t), DXMT_PAGE_SIZE));
@@ -42,10 +44,11 @@ diff -ru a/src/dxmt/dxmt_occlusion_query.hpp b/src/dxmt/dxmt_occlusion_query.hpp
  #endif
          visibility_result_heap_info.length = num_results * sizeof(uint64_t);
          visibility_result_heap = device.newBuffer(visibility_result_heap_info);
-diff -ru a/src/dxmt/dxmt_ring_bump_allocator.hpp b/src/dxmt/dxmt_ring_bump_allocator.hpp
---- a/src/dxmt/dxmt_ring_bump_allocator.hpp	2026-12-09 19:01:55
-+++ b/src/dxmt/dxmt_ring_bump_allocator.hpp	2026-12-09 19:19:03
-@@ -117,6 +117,11 @@
+diff --git a/src/dxmt/dxmt_ring_bump_allocator.hpp b/src/dxmt/dxmt_ring_bump_allocator.hpp
+index 5c92d92..45a3a5e 100644
+--- a/src/dxmt/dxmt_ring_bump_allocator.hpp
++++ b/src/dxmt/dxmt_ring_bump_allocator.hpp
+@@ -117,6 +117,11 @@ public:
    allocate(size_t block_size) {
      Block block{};
      block.mapped_address = placed_buffer_ ? malloc(block_size) : nullptr;
@@ -57,10 +60,11 @@ diff -ru a/src/dxmt/dxmt_ring_bump_allocator.hpp b/src/dxmt/dxmt_ring_bump_alloc
      WMTBufferInfo info;
      info.options = buffer_info_;
      info.memory.set(block.mapped_address);
-diff -ru a/src/dxmt/dxmt_texture.cpp b/src/dxmt/dxmt_texture.cpp
---- a/src/dxmt/dxmt_texture.cpp	2026-12-09 19:01:55
-+++ b/src/dxmt/dxmt_texture.cpp	2026-12-09 19:19:03
-@@ -208,6 +208,8 @@
+diff --git a/src/dxmt/dxmt_texture.cpp b/src/dxmt/dxmt_texture.cpp
+index 0e5b4bd..ec5e346 100644
+--- a/src/dxmt/dxmt_texture.cpp
++++ b/src/dxmt/dxmt_texture.cpp
+@@ -195,6 +195,8 @@ Texture::allocate(Flags<TextureAllocationFlag> flags) {
      buffer_info.memory.set(nullptr);
  #ifdef __i386__
      buffer_info.memory.set(wsi::aligned_malloc(bytes_per_image_, DXMT_PAGE_SIZE));
@@ -68,4 +72,4 @@ diff -ru a/src/dxmt/dxmt_texture.cpp b/src/dxmt/dxmt_texture.cpp
 +      static_cast<volatile char *>(buffer_info.memory.get())[at] = 0;
  #endif
      auto buffer = device_.newBuffer(buffer_info);
-     return new TextureAllocation(std::move(buffer), buffer_info.memory.get(), info, bytes_per_row_, flags);
+     return new TextureAllocation(this, std::move(buffer), buffer_info.memory.get(), info, bytes_per_row_, flags);

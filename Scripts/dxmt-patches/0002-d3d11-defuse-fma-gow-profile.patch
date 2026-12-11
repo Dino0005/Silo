@@ -1,0 +1,28 @@
+Silo-only: a God of War (2018) profile entry for upstream's `d3d11.defuseFma` option.
+
+Upstream DXMT added `d3d11.defuseFma` (854aed0 + 4ab5983 + 59bf42f + 43a16e9, 2026-04, in v0.73 and later), with a
+profile for Shadow of the Tomb Raider only. Silo backported it onto v0.72 for God of War; since DXMT v0.81 the option
+itself is upstream and this patch only adds GoW's profile entry (0003 and 0005 add their options to the same entry).
+
+Why GoW: DXBC `mad` lowers to a FUSED air.fma when the instruction is `precise`, to a separate mul + add otherwise, so
+a depth prepass and the later G-buffer pass can compute SV_Position through different roundings and the G-buffer's
+DepthFunc = EQUAL test fails on scattered pixels ("white dots"). With defuseFma on, every fma() is emitted as mul +
+add, so both passes round identically. Override per launch with DXMT_CONFIG="d3d11.defuseFma=False".
+
+Not upstream. Keep as long as GoW needs it; rebase onto each DXMT_VERSION bump.
+
+diff --git a/src/util/config/config.cpp b/src/util/config/config.cpp
+index 36cc140..8dfa8be 100644
+--- a/src/util/config/config.cpp
++++ b/src/util/config/config.cpp
+@@ -60,6 +60,10 @@ namespace dxmt {
+     { R"(\\SotTR\.exe$)", {{
+       { "d3d11.defuseFma",   "True" },
+     }} },
++    /** God of War (2018) — Silo: white specks from the EQUAL-depth G-buffer pass after the prepass */
++    { R"(\\GoW\.exe$)", {{
++      { "d3d11.defuseFma",   "True" },
++    }} },
+     /** Helldivers 2 */
+     { R"(\\helldivers2\.exe$)", {{
+       { "d3d11.maxFeatureLevel",   "12_1" },

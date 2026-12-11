@@ -13,11 +13,32 @@ DXMT_CONFIG="d3d11.depthEqualAsGreaterEqual=False".
 
 Not upstream. Keep as long as GoW needs it; rebase onto each DXMT_VERSION bump.
 
+diff --git a/dxmt.conf b/dxmt.conf
+index f283aa4..594d10f 100644
+--- a/dxmt.conf
++++ b/dxmt.conf
+@@ -92,6 +92,16 @@
+ 
+ # d3d11.defuseFma = False
+ 
++# (Silo) Run a read-only D3D11_COMPARISON_EQUAL depth test as GREATER_EQUAL. Only valid for reverse-Z
++# games that draw an EQUAL pass after a depth prepass.
++#
++# Supported values: True, False
++#
++# Enabled by default for:
++# - God of War (2018)
++
++# d3d11.depthEqualAsGreaterEqual = False
++
+ # Override the maximum feature level of created d3d11 device.
+ #
+ # Supported values: 9_1, 9_2, 9_3, 10_0, 10_1, 11_0, 11_1, 12_0, 12_1
 diff --git a/src/d3d11/d3d11_state_object.cpp b/src/d3d11/d3d11_state_object.cpp
-index 6a1ad50..6f49120 100644
+index f0a61f7..ba55030 100644
 --- a/src/d3d11/d3d11_state_object.cpp
 +++ b/src/d3d11/d3d11_state_object.cpp
-@@ -4,6 +4,7 @@
+@@ -22,6 +22,7 @@
  #include "d3d11_state_object.hpp"
  #include "dxmt_sampler.hpp"
  #include "log/log.hpp"
@@ -25,7 +46,7 @@ index 6a1ad50..6f49120 100644
  #include "../d3d10/d3d10_state_object.hpp"
  
  namespace dxmt {
-@@ -566,6 +567,12 @@ HRESULT StateObjectCache<D3D11_DEPTH_STENCIL_DESC, IMTLD3D11DepthStencilState>::
+@@ -581,6 +582,12 @@ HRESULT StateObjectCache<D3D11_DEPTH_STENCIL_DESC, IMTLD3D11DepthStencilState>::
    if (pDesc->DepthEnable) {
      info.depth_compare_function = kCompareFunctionMap[pDesc->DepthFunc];
      info.depth_write_enabled = pDesc->DepthWriteMask == D3D11_DEPTH_WRITE_MASK_ALL;
@@ -39,32 +60,14 @@ index 6a1ad50..6f49120 100644
  
    if (pDesc->StencilEnable) {
 diff --git a/src/util/config/config.cpp b/src/util/config/config.cpp
-index 97f6293..cafbdd0 100644
+index 8dfa8be..6040acf 100644
 --- a/src/util/config/config.cpp
 +++ b/src/util/config/config.cpp
-@@ -59,6 +59,7 @@ namespace dxmt {
+@@ -63,6 +63,7 @@ namespace dxmt {
      /** God of War (2018) — Silo: white specks from the EQUAL-depth G-buffer pass after the prepass */
      { R"(\\GoW\.exe$)", {{
        { "d3d11.defuseFma",   "True" },
 +      { "d3d11.depthEqualAsGreaterEqual",   "True" },
      }} },
-   }};
- 
-diff --git a/dxmt.conf b/dxmt.conf
-index db6e8f8..d180b48 100644
---- a/dxmt.conf
-+++ b/dxmt.conf
-@@ -77,3 +77,13 @@
- # - God of War (2018)
- 
- # d3d11.defuseFma = False
-+
-+# (Silo) Run a read-only D3D11_COMPARISON_EQUAL depth test as GREATER_EQUAL. Only valid for reverse-Z
-+# games that draw an EQUAL pass after a depth prepass.
-+#
-+# Supported values: True, False
-+#
-+# Enabled by default for:
-+# - God of War (2018)
-+
-+# d3d11.depthEqualAsGreaterEqual = False
+     /** Helldivers 2 */
+     { R"(\\helldivers2\.exe$)", {{

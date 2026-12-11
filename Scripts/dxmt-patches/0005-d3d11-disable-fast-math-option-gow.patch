@@ -11,17 +11,22 @@ fast math off — correct, with or without fences. The flag rides in SM50_SHADER
 it is part of every variant digest and never mixes cache entries. Override per launch with
 DXMT_CONFIG="d3d11.disableFastMath=False".
 
+Since v0.81: DXMT no longer sets fast math for a whole module; Converter::UseFastMath sets it per instruction
+unless the instruction is precise (no NaN/Inf assumption any more — only contract/reassoc/reciprocal in compute and
+pixel shaders, approx-func and no-signed-zeros everywhere). The option now rides in AIRBuilderOptions next to
+upstream's defuseFma and makes UseFastMath opt out for every instruction, which is what "every instruction precise"
+meant on v0.72. Not yet re-checked on GoW with v0.81 (the dark FSR 2 picture may not come back without it).
+
 Not upstream. Keep as long as GoW needs it; rebase onto each DXMT_VERSION bump.
 
 diff --git a/dxmt.conf b/dxmt.conf
-index d180b48..a91331b 100644
+index 594d10f..4d1fe7d 100644
 --- a/dxmt.conf
 +++ b/dxmt.conf
-@@ -87,3 +87,12 @@
- # - God of War (2018)
+@@ -102,6 +102,15 @@
  
  # d3d11.depthEqualAsGreaterEqual = False
-+
+ 
 +# (Silo) Compile every shader without fast math, even those the game marks as refactoring-allowed.
 +#
 +# Supported values: True, False
@@ -30,91 +35,143 @@ index d180b48..a91331b 100644
 +# - God of War (2018)
 +
 +# d3d11.disableFastMath = False
++
+ # Override the maximum feature level of created d3d11 device.
+ #
+ # Supported values: 9_1, 9_2, 9_3, 10_0, 10_1, 11_0, 11_1, 12_0, 12_1
 diff --git a/src/airconv/airconv_public.h b/src/airconv/airconv_public.h
-index 0111279..0e8368d 100644
+index 9c4b6f3..631c99c 100644
 --- a/src/airconv/airconv_public.h
 +++ b/src/airconv/airconv_public.h
-@@ -224,6 +224,7 @@ enum SM50_SHADER_METAL_VERSION {
- 
+@@ -237,6 +237,7 @@ enum SM50_SHADER_METAL_VERSION {
  enum SM50_SHADER_FLAG {
-   SM50_SHADER_FLAG_DEFUSE_FMA = 1 << 1, // same bit as upstream (bit 0 = SAMPLE_NAN_TO_ZERO there)
+   SM50_SHADER_FLAG_SAMPLE_NAN_TO_ZERO = 1 << 0,
+   SM50_SHADER_FLAG_DEFUSE_FMA = 1 << 1,
 +  SM50_SHADER_FLAG_DISABLE_FAST_MATH = 1 << 16, // Silo-only, kept clear of upstream's low bits
  };
  
  struct SM50_SHADER_COMMON_DATA {
 diff --git a/src/airconv/dxbc_converter.cpp b/src/airconv/dxbc_converter.cpp
-index a82bdfb..e14b80f 100644
+index ce009f9..0501723 100644
 --- a/src/airconv/dxbc_converter.cpp
 +++ b/src/airconv/dxbc_converter.cpp
-@@ -1390,6 +1390,14 @@ AIRCONV_API void SM50Destroy(sm50_shader_t pShader) {
-   delete (dxmt::dxbc::SM50ShaderInternal *)pShader;
- }
+@@ -387,6 +387,7 @@ llvm::Error convert_dxbc_pixel_shader(
+       {
+           .sampleNaNToZero = bool(shader_flags & SM50_SHADER_FLAG_SAMPLE_NAN_TO_ZERO),
+           .defuseFma = bool(shader_flags & SM50_SHADER_FLAG_DEFUSE_FMA),
++          .disableFastMath = bool(shader_flags & SM50_SHADER_FLAG_DISABLE_FAST_MATH),
+       },
+       builder, nulldbg
+   );
+@@ -510,6 +511,7 @@ llvm::Error convert_dxbc_compute_shader(
+       {
+           .sampleNaNToZero = bool(shader_flags & SM50_SHADER_FLAG_SAMPLE_NAN_TO_ZERO),
+           .defuseFma = bool(shader_flags & SM50_SHADER_FLAG_DEFUSE_FMA),
++          .disableFastMath = bool(shader_flags & SM50_SHADER_FLAG_DISABLE_FAST_MATH),
+       },
+       builder, nulldbg
+   );
+@@ -675,6 +677,7 @@ llvm::Error convert_dxbc_vertex_shader(
+       {
+           .sampleNaNToZero = bool(shader_flags & SM50_SHADER_FLAG_SAMPLE_NAN_TO_ZERO),
+           .defuseFma = bool(shader_flags & SM50_SHADER_FLAG_DEFUSE_FMA),
++          .disableFastMath = bool(shader_flags & SM50_SHADER_FLAG_DISABLE_FAST_MATH),
+       },
+       builder, nulldbg
+   );
+diff --git a/src/airconv/dxbc_converter_gs.cpp b/src/airconv/dxbc_converter_gs.cpp
+index d97798d..430821b 100644
+--- a/src/airconv/dxbc_converter_gs.cpp
++++ b/src/airconv/dxbc_converter_gs.cpp
+@@ -180,6 +180,7 @@ convert_dxbc_geometry_shader(
+       {
+           .sampleNaNToZero = bool(shader_flags & SM50_SHADER_FLAG_SAMPLE_NAN_TO_ZERO),
+           .defuseFma = bool(shader_flags & SM50_SHADER_FLAG_DEFUSE_FMA),
++          .disableFastMath = bool(shader_flags & SM50_SHADER_FLAG_DISABLE_FAST_MATH),
+       },
+       builder, nulldbg
+   );
+@@ -616,6 +617,7 @@ convert_dxbc_vertex_for_geometry_shader(
+       {
+           .sampleNaNToZero = bool(shader_flags & SM50_SHADER_FLAG_SAMPLE_NAN_TO_ZERO),
+           .defuseFma = bool(shader_flags & SM50_SHADER_FLAG_DEFUSE_FMA),
++          .disableFastMath = bool(shader_flags & SM50_SHADER_FLAG_DISABLE_FAST_MATH),
+       },
+       builder, nulldbg
+   );
+diff --git a/src/airconv/dxbc_converter_ts.cpp b/src/airconv/dxbc_converter_ts.cpp
+index 0975af3..8ee2a0b 100644
+--- a/src/airconv/dxbc_converter_ts.cpp
++++ b/src/airconv/dxbc_converter_ts.cpp
+@@ -330,6 +330,7 @@ convert_dxbc_vertex_hull_shader(
+       {
+           .sampleNaNToZero = bool(shader_flags & SM50_SHADER_FLAG_SAMPLE_NAN_TO_ZERO),
+           .defuseFma = bool(shader_flags & SM50_SHADER_FLAG_DEFUSE_FMA),
++          .disableFastMath = bool(shader_flags & SM50_SHADER_FLAG_DISABLE_FAST_MATH),
+       },
+       builder, nulldbg
+   );
+@@ -967,6 +968,7 @@ convert_dxbc_tesselator_domain_shader(
+       {
+           .sampleNaNToZero = bool(shader_flags & SM50_SHADER_FLAG_SAMPLE_NAN_TO_ZERO),
+           .defuseFma = bool(shader_flags & SM50_SHADER_FLAG_DEFUSE_FMA),
++          .disableFastMath = bool(shader_flags & SM50_SHADER_FLAG_DISABLE_FAST_MATH),
+       },
+       builder, nulldbg
+   );
+diff --git a/src/airconv/nt/air_builder.hpp b/src/airconv/nt/air_builder.hpp
+index 9942013..77e62df 100644
+--- a/src/airconv/nt/air_builder.hpp
++++ b/src/airconv/nt/air_builder.hpp
+@@ -109,6 +109,7 @@ class AIRBuilderOptions {
+ public:
+   bool sampleNaNToZero = false;
+   bool defuseFma = false;
++  bool disableFastMath = false; // Silo: d3d11.disableFastMath
+ };
  
-+// Silo: `d3d11.disableFastMath` (SM50_SHADER_FLAG_DISABLE_FAST_MATH) compiles every shader without fast math.
-+static bool
-+DisableFastMath(const SM50_SHADER_COMPILATION_ARGUMENT_DATA *pArgs) {
-+  SM50_SHADER_COMMON_DATA *sm50_common = nullptr;
-+  return dxmt::dxbc::args_get_data<SM50_SHADER_COMMON, SM50_SHADER_COMMON_DATA>(pArgs, &sm50_common) &&
-+         (sm50_common->flags & SM50_SHADER_FLAG_DISABLE_FAST_MATH);
-+}
+ class AIRBuilder {
+@@ -120,6 +121,8 @@ public:
+       debug(debug),
+       options(options) {}
+ 
++  bool fastMathDisabled() const { return options.disableFastMath; } // Silo
 +
- AIRCONV_API int SM50Compile(
-   sm50_shader_t pShader, SM50_SHADER_COMPILATION_ARGUMENT_DATA *pArgs,
-   const char *FunctionName, sm50_bitcode_t *ppBitcode, sm50_error_t *ppError
-@@ -1419,7 +1427,7 @@ AIRCONV_API int SM50Compile(
-   auto pModule = std::make_unique<Module>("shader.air", context);
-   initializeModule(
-     *pModule,
--    {.enableFastMath =
-+    {.enableFastMath = !DisableFastMath(pArgs) &&
-        (!shader_info.skipOptimization && shader_info.refactoringAllowed &&
-         // this is by design: vertex functions are usually not the
-         // bottle-neck of pipeline, and precise calculation on pixel can reduce
-@@ -1489,7 +1497,7 @@ AIRCONV_API int SM50CompileTessellationPipelineHull(
-   auto pModule = std::make_unique<Module>("shader.air", context);
-   initializeModule(
-     *pModule,
--    {.enableFastMath =
-+    {.enableFastMath = !DisableFastMath(pHullShaderArgs) &&
-        (!shader_info.skipOptimization && shader_info.refactoringAllowed)}
-   );
+   /* Texture Operations */
  
-@@ -1559,7 +1567,7 @@ AIRCONV_API int SM50CompileTessellationPipelineDomain(
-   auto pModule = std::make_unique<Module>("shader.air", context);
-   initializeModule(
-     *pModule,
--    {.enableFastMath =
-+    {.enableFastMath = !DisableFastMath(pDomainShaderArgs) &&
-        (!shader_info.skipOptimization && shader_info.refactoringAllowed &&
-         // this is by design: vertex functions are usually not the
-         // bottle-neck of pipeline, and precise calculation on pixel can reduce
-@@ -1695,7 +1703,7 @@ AIRCONV_API int SM50CompileGeometryPipelineGeometry(
-   auto pModule = std::make_unique<Module>("shader.air", context);
-   initializeModule(
-     *pModule,
--    {.enableFastMath =
-+    {.enableFastMath = !DisableFastMath(pGeometryShaderArgs) &&
-        (!shader_info.skipOptimization && shader_info.refactoringAllowed)}
-   );
+   std::pair<Value *, Value *>
+diff --git a/src/airconv/nt/dxbc_converter_base.cpp b/src/airconv/nt/dxbc_converter_base.cpp
+index cfb803d..e3ff7a9 100644
+--- a/src/airconv/nt/dxbc_converter_base.cpp
++++ b/src/airconv/nt/dxbc_converter_base.cpp
+@@ -2983,7 +2983,8 @@ Converter::CreateGEPInt32WithBoundCheck(AtomicBufferResourceHandle &Buffer, llvm
  
+ std::unique_ptr<llvm::IRBuilder<>::FastMathFlagGuard>
+ Converter::UseFastMath(bool OptOut) {
+-  if (OptOut)
++  // Silo: d3d11.disableFastMath treats every instruction as precise.
++  if (OptOut || air.fastMathDisabled())
+     return nullptr;
+   auto Guard = std::make_unique<llvm::IRBuilder<>::FastMathFlagGuard>(ir);
+   llvm::FastMathFlags FMF;
 diff --git a/src/d3d11/d3d11_shader.cpp b/src/d3d11/d3d11_shader.cpp
-index 08e49c3..03b27b0 100644
+index e11d16c..6a4ab8b 100644
 --- a/src/d3d11/d3d11_shader.cpp
 +++ b/src/d3d11/d3d11_shader.cpp
-@@ -17,6 +17,8 @@ getGlobalShaderFlag() {
-     shader_flag = {};
+@@ -18,6 +18,8 @@ getGlobalShaderFlag() {
+       shader_flag |= SM50_SHADER_FLAG_SAMPLE_NAN_TO_ZERO;
      if (Config::getInstance().getOption<bool>("d3d11.defuseFma", false))
-       shader_flag = SM50_SHADER_FLAG(shader_flag | SM50_SHADER_FLAG_DEFUSE_FMA);
+       shader_flag |= SM50_SHADER_FLAG_DEFUSE_FMA;
 +    if (Config::getInstance().getOption<bool>("d3d11.disableFastMath", false))
-+      shader_flag = SM50_SHADER_FLAG(shader_flag | SM50_SHADER_FLAG_DISABLE_FAST_MATH);
++      shader_flag |= SM50_SHADER_FLAG_DISABLE_FAST_MATH;
    });
    return shader_flag;
  };
 diff --git a/src/util/config/config.cpp b/src/util/config/config.cpp
-index cafbdd0..be6da09 100644
+index 6040acf..0a48fb1 100644
 --- a/src/util/config/config.cpp
 +++ b/src/util/config/config.cpp
-@@ -56,10 +56,12 @@ namespace dxmt {
+@@ -60,10 +60,12 @@ namespace dxmt {
      { R"(\\SotTR\.exe$)", {{
        { "d3d11.defuseFma",   "True" },
      }} },
@@ -126,5 +183,5 @@ index cafbdd0..be6da09 100644
        { "d3d11.depthEqualAsGreaterEqual",   "True" },
 +      { "d3d11.disableFastMath",   "True" },
      }} },
-   }};
- 
+     /** Helldivers 2 */
+     { R"(\\helldivers2\.exe$)", {{
