@@ -323,6 +323,8 @@
 "Import Wine from CrossOver %@" = "Importa Wine da CrossOver %@";
 "Import DXMT from CrossOver %@" = "Importa DXMT da CrossOver %@";
 "Importing from CrossOver…" = "Importazione da CrossOver…";
+"Imported %@." = "Importato %@.";
+"Imported %@ — ⚠️ %@" = "Importato %@ — ⚠️ %@";
 "Imported %@ from CrossOver." = "Importato %@ da CrossOver.";
 "Couldn't import from CrossOver: %@" = "Impossibile importare da CrossOver: %@";
 "Imported %@ from CrossOver. Adding the libav video decoders…" = "Importato %@ da CrossOver. Aggiunta dei decoder video libav…";

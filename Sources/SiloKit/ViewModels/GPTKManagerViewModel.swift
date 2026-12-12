@@ -53,8 +53,8 @@ public final class GPTKManagerViewModel {
             if defaultName == nil, let new = installs.first(where: { $0.name == result.name }) {
                 setDefault(new)
             }
-            statusMessage = warning.value.map { "Imported \(result.name) — ⚠️ \($0)" }
-                ?? "Imported \(result.name)."
+            statusMessage = warning.value.map { String(localized: "Imported \(result.name) — ⚠️ \($0)") }
+                ?? String(localized: "Imported \(result.name).")
         } catch {
             statusMessage = String(localized: "Couldn't import: \((error as NSError).localizedDescription)")
         }
