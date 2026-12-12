@@ -23,10 +23,12 @@ done
 # (captured first: with pipefail, `grep -q` closing the pipe early would make the test fail spuriously)
 rpaths="$(otool -l "$SO" | grep -A2 LC_RPATH || true)"
 case "$rpaths" in *"path @loader_path/ "*) ;; *) args+=(-add_rpath "@loader_path/") ;; esac
-if [ ${#args[@]} -gt 0 ]; then
-  install_name_tool "${args[@]}" "$SO" 2>/dev/null
-  codesign --force --sign "${SILO_SIGN_IDENTITY:--}" "$SO" 2>/dev/null
-fi
+[ ${#args[@]} -eq 0 ] || install_name_tool "${args[@]}" "$SO" 2>/dev/null
+# ALWAYS sign, not only after a rewrite: the linker does not sign x86_64 output, so a build whose paths
+# were already right shipped unsigned (dxmt-v0.81-cx26.3.0, while v0.72 — rewritten — was ad-hoc signed).
+# Rosetta runs unsigned x86_64, but arm64 code must be signed, so keep every release signed.
+codesign --force --sign "${SILO_SIGN_IDENTITY:--}" "$SO"
+codesign --verify "$SO" || { echo "ERROR: $(basename "$SO") failed signature verification"; exit 1; }
 bad="$(otool -L "$SO" | awk 'NR>1 {print $1}' | grep -vE '^(@rpath/(winemac|ntdll|winemetal)\.so|/usr/lib/|/System/)' || true)"
 [ -z "$bad" ] || { echo "ERROR: $(basename "$SO") references outside the system and Wine: $bad"; exit 1; }
 echo "    winemetal.so: id @rpath/winemetal.so, @rpath/winemac.so + @rpath/ntdll.so, rpath @loader_path/ (as CrossOver's)"
