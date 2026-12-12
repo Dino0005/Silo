@@ -265,7 +265,7 @@ public struct AltLoaderSession: Sendable {
         else { return .failure(.bundleNotWritten) }
         _ = hostInBundle   // the bundle is what we launch; the path is only useful for diagnostics
 
-        let imported = await applyRegistry(AltLoaderWhitelist.enableReg(exeNames: exeNames),
+        let imported = await applyRegistry(AltLoaderWhitelist.enableReg(exeNames: exeNames) + ModesetEmulation.regLines,
                                            named: "silo-altloader.reg", prefix: prefix, wine: wine,
                                            syncMode: syncMode, extraEnvironment: serverEnvironment,
                                            fileManager: fileManager)

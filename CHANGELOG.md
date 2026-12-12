@@ -8,6 +8,19 @@ Upstream commits are integrated selectively — each one judged on its own, seve
 (DXVK is irrelevant to a library with no DirectX 9 titles). Where a port diverges from upstream's version,
 the commit message says why.
 
+## Unreleased
+
+### Changed
+- **DXMT v0.81** (was v0.72): Silo's DXMT patches rebased; 0001 and the defuseFma option are upstream now.
+
+### Fixed
+- **Mission Control and Cmd-Tab with a full-screen game at another resolution.** Wine switched the Mac's display mode
+  and captured the screen for it, which turned Mission Control off and made Cmd-Tab hide the game (it vanished from
+  Stage Manager). Silo now has Wine emulate the game's resolution instead (Wine's `EmulateModeset`): the screen keeps
+  its mode and the game's picture is scaled to it. Found on Batman: Arkham Knight.
+- Choosing a file from Settings (e.g. a GPTK `.dmg`) no longer leaves the Settings window behind the library.
+- "Imported GPTK-…" is now translated.
+
 ## 0.8.3
 
 ### Added

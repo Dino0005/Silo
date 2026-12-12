@@ -169,6 +169,26 @@ struct AltLoaderSessionTests {
         #expect(!written.value.contains("notepad.exe"))
     }
 
+    /// The same import turns on Wine's display-mode emulation, so a full-screen game at another resolution never
+    /// captures the displays (which switched off Mission Control and made Cmd-Tab hide the game).
+    @Test func theImportAlsoEmulatesModeChanges() async throws {
+        let root = try tempDir(); defer { try? FileManager.default.removeItem(at: root) }
+        let host = try fakeHost(in: root)
+        let prefix = try makePrefix(in: root)
+        let written = LockedBox("")
+        let runner = FakeProcessRunner()
+        let regFile = prefix.appendingPathComponent("drive_c/silo-altloader.reg")
+        runner.onRun = { inv in
+            guard inv.arguments.first == "regedit" else { return }
+            written.set((try? String(contentsOf: regFile, encoding: .utf8)) ?? "")
+        }
+        _ = await prepare(runner: runner, root: root, prefix: prefix, host: host)
+        let reg = written.value
+        #expect(reg.hasPrefix("REGEDIT4"))
+        #expect(reg.contains("[HKEY_CURRENT_USER\\Software\\Wine\\X11 Driver]\r\n\"EmulateModeset\"=\"y\""))
+        #expect(reg.components(separatedBy: "REGEDIT4").count == 2)   // one header only
+    }
+
     // MARK: - The Steam client
 
     /// The Steam client's hand-over: a bundle named "Steam" (no games category), the webhelper name it
