@@ -264,10 +264,30 @@ struct ControllerButtonGlyph: View {
 
     var body: some View {
         if Self.isPlayStationOptions(symbol) {
-            VStack(spacing: 1) {
-                Image(systemName: "line.3.horizontal").font(.system(size: 6, weight: .heavy))
-                Image(systemName: symbol).font(.system(size: 12))
+            // Lines AND pill drawn in ONE Canvas (the pill sized like the 12 pt `capsule.portrait` symbol), so a
+            // single origin is pixel-rounded and they can't drift apart. Separate views didn't hold: SwiftUI rounds
+            // each view's frame to the pixel on its own, so where the hint bar sits on a half-pixel (the Dashboard)
+            // lines and pill rounded opposite ways — measured 1 px off. (The `line.3.horizontal` symbol was worse:
+            // 13 px wide at 2x over a 22 px pill, odd on even.)
+            // A Canvas clips to its bounds, and a bounds exactly the drawing's (19.75 pt tall) lost the pill's
+            // bottom edge to pixel rounding — so it draws with a 1 pt margin that the negative padding takes back
+            // out of the layout.
+            let filled = symbol.hasSuffix(".fill")
+            Canvas { context, _ in
+                context.translateBy(x: 1, y: 1)
+                for row in 0..<3 {
+                    let line = CGRect(x: 2.5, y: CGFloat(row) * 1.5, width: 6, height: 0.75)
+                    context.fill(Capsule().path(in: line), with: .foreground)
+                }
+                let pill = CGRect(x: 0, y: 5.75, width: 11, height: 14)
+                if filled {
+                    context.fill(Capsule().path(in: pill), with: .foreground)
+                } else {
+                    context.stroke(Capsule().path(in: pill.insetBy(dx: 0.5, dy: 0.5)), with: .foreground, lineWidth: 1)
+                }
             }
+            .frame(width: 13, height: 21.75)
+            .padding(-1)
         } else {
             Image(systemName: symbol).imageScale(.large)
         }
