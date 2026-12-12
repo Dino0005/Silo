@@ -65,7 +65,7 @@ struct ManualGameSettingsSheet: View {
         panel.allowedContentTypes = [.image]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        return panel.runModal() == .OK ? panel.url : nil
+        return runOpenPanel(panel)
     }
 
     var body: some View {

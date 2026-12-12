@@ -2,6 +2,17 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
+/// Run an open panel app-modally and give the window that opened it back its place. Without this, choosing a
+/// file from the Settings window (e.g. a GPTK `.dmg`) left Settings BEHIND the library window once the panel
+/// closed: the end of the modal session brought the app's main window to the front, and Settings isn't one.
+@MainActor
+func runOpenPanel(_ panel: NSOpenPanel) -> URL? {
+    let opener = NSApp.keyWindow
+    let url = panel.runModal() == .OK ? panel.url : nil
+    opener?.makeKeyAndOrderFront(nil)
+    return url
+}
+
 /// Present an open panel for choosing a `.dmg` (GPTK). Returns nil if cancelled.
 @MainActor
 func chooseDiskImage() -> URL? {
@@ -10,7 +21,7 @@ func chooseDiskImage() -> URL? {
     panel.canChooseDirectories = false
     panel.allowsMultipleSelection = false
     panel.allowedContentTypes = [.diskImage]
-    return panel.runModal() == .OK ? panel.url : nil
+    return runOpenPanel(panel)
 }
 
 /// Present an open panel for choosing a FOLDER. Used for the Media Foundation package, which is a
@@ -27,7 +38,7 @@ func chooseFolder(message: String,
     panel.allowsMultipleSelection = false
     panel.message = message
     panel.prompt = prompt
-    return panel.runModal() == .OK ? panel.url : nil
+    return runOpenPanel(panel)
 }
 
 /// Present an open panel for choosing a Windows executable. `directory` sets the initial location (e.g. the
@@ -48,7 +59,7 @@ func chooseExecutable(message: String, directory: URL? = nil, installer: Bool = 
     if let directory, FileManager.default.fileExists(atPath: directory.path) {
         panel.directoryURL = directory
     }
-    return panel.runModal() == .OK ? panel.url : nil
+    return runOpenPanel(panel)
 }
 
 /// Present an open panel for choosing a directory (e.g. where to keep bottles). Returns nil if cancelled.
@@ -61,7 +72,7 @@ func chooseDirectory(message: String) -> URL? {
     panel.allowsMultipleSelection = false
     panel.message = message
     panel.prompt = String(localized: "Choose")
-    return panel.runModal() == .OK ? panel.url : nil
+    return runOpenPanel(panel)
 }
 
 /// Gradient fallback shown while a game's cover art loads or is unavailable (tile + detail hero).
