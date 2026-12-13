@@ -14,6 +14,8 @@ struct ManualGameSettingsSheet: View {
     /// Whether the chosen executable needs D3D12 (drives the DXMT warning). Recomputed whenever the user
     /// picks a different exe, since that changes the answer.
     @ViewState private var needsD3D12 = false
+    /// Whether the game's exe is 32-bit — offers `NoExecFromExeSection`.
+    @ViewState private var is32Bit = false
     /// What's typed in the Steam app ID field, before it's been checked against the store.
     @ViewState private var appIDField = ""
     @ViewState private var checkingCard = false
@@ -181,6 +183,9 @@ struct ManualGameSettingsSheet: View {
 
                 PerformanceFlagsSection(flags: $game.envFlags, graphics: game.graphics)
                 CopyProtectionSection(flags: $game.envFlags)
+                if is32Bit {
+                    NoExecFromExeSection(flags: $game.envFlags, steamAppID: game.steamAppID)
+                }
                 if DepthFix.offered(steamAppID: game.steamAppID, exe: game.executablePath) {
                     DepthFixSection(flags: $game.envFlags)
                 }
@@ -209,7 +214,9 @@ struct ManualGameSettingsSheet: View {
         // external drive.
         .task(id: game.executablePath) {
             let exe = game.executablePath
-            needsD3D12 = await Task.detached { BackendChooser.needsD3D12(exe: exe) }.value
+            (needsD3D12, is32Bit) = await Task.detached {
+                (BackendChooser.needsD3D12(exe: exe), WindowsExecutable.is32Bit(exe))
+            }.value
         }
     }
 }

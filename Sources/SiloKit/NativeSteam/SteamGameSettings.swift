@@ -18,6 +18,8 @@ public enum SteamGameSettings {
         /// The light bar's colour as `rrggbb`, or "" for the default blue.
         case dualSenseLightbar
         case rosettaCPUFixes
+        /// Shown as on/off with Silo's default for the game resolved (`NoExecFromExe.isOn`); a change makes it explicit.
+        case noExecFromExeOnly
     }
 
     /// The page's value of `field` for `config`.
@@ -43,6 +45,7 @@ public enum SteamGameSettings {
         case .dualSenseAsDualShock4: return bit(flags.dualSenseAsDualShock4)
         case .dualSenseLightbar: return DualSenseOptions.lightbarHex(flags.dualSenseLightbar) ?? ""
         case .rosettaCPUFixes: return bit(flags.rosettaCPUFixes)
+        case .noExecFromExeOnly: return bit(NoExecFromExe.isOn(flags, steamAppID: config.appID))
         }
     }
 
@@ -65,7 +68,7 @@ public enum SteamGameSettings {
             config.envFlags.dualSenseLightbar = hex
         case .advertiseAVX, .metalHUD, .metalFX, .dxr, .depthFix, .disableHidraw, .mediaFoundationNative, .spiderMan2Fix,
              .unchartedFix, .dualSenseBluetoothAsWired, .dualSenseRumbleOnActuators, .dualSenseAsXInput,
-             .dualSenseAsDualShock4, .rosettaCPUFixes:
+             .dualSenseAsDualShock4, .rosettaCPUFixes, .noExecFromExeOnly:
             guard let on = bit() else { return false }
             switch field {
             case .advertiseAVX: config.envFlags.advertiseAVX = on
@@ -81,6 +84,7 @@ public enum SteamGameSettings {
             case .dualSenseAsXInput: config.envFlags.dualSenseAsXInput = on
             case .dualSenseAsDualShock4: config.envFlags.dualSenseAsDualShock4 = on
             case .rosettaCPUFixes: config.envFlags.rosettaCPUFixes = on
+            case .noExecFromExeOnly: config.envFlags.noExecFromExeOnly = on
             default: config.envFlags.mediaFoundationNative = on
             }
         }
@@ -95,7 +99,9 @@ public enum SteamGameSettings {
 
     /// JavaScript that hands the page every saved game's values, and the defaults a game without a saved config gets
     /// (`GameConfig`'s own). `learned` is the backend Automatic switched to (shown under the choice), when it still
-    /// applies — the same rule as Play's (`learnedUnderRuntime` = the GPTK runtime in use). `mediaFoundation`: whether
+    /// applies — the same rule as Play's (`learnedUnderRuntime` = the GPTK runtime in use). `is32` ("1" / "0"): whether
+    /// the game's exe was 32-bit at its last launch, or for a game not launched yet whether Silo turns
+    /// `NoExecFromExe` on for it by default — the page offers that option only then. `mediaFoundation`: whether
     /// the Media Foundation bottle exists — the page offers its switch only then, like Silo's sheet.
     public static func snapshotScript(state: AppState, mediaFoundation: Bool) -> String {
         var games: [String: [String: String]] = [:]
@@ -103,10 +109,13 @@ public enum SteamGameSettings {
             var values = values(of: config)
             let learned = config.learnedUnderRuntime == state.backend.gptkRuntimeName ? config.learnedBackend : nil
             values["learned"] = learned?.displayName ?? ""
+            let is32 = config.executableIs32Bit ?? NoExecFromExe.defaultOnAppIDs.contains(config.appID)
+            values["is32"] = is32 ? "1" : "0"
             games[String(config.appID)] = values
         }
         var defaults = values(of: AppState().config(for: 0))
         defaults["learned"] = ""
+        defaults["is32"] = "0"
         let payload: [String: Any] = ["games": games, "defaults": defaults, "mediaFoundation": mediaFoundation]
         let data = (try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])) ?? Data("{}".utf8)
         let json = String(data: data, encoding: .utf8) ?? "{}"

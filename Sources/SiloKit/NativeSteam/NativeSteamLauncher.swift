@@ -212,7 +212,10 @@ public struct NativeSteamLauncher: Sendable {
             // The game's own Sync setting (the helpers above ran under the same one, so they share its wineserver).
             sharedBottle: false)
         log("started \(app.name) (pid \(pid))")
-        _ = try? await ConfigStore(paths: paths).updateGame(appID: app.appID) { $0.lastPlayed = Date() }
+        _ = try? await ConfigStore(paths: paths).updateGame(appID: app.appID) {
+            $0.lastPlayed = Date()
+            $0.executableIs32Bit = is32
+        }
 
         // The wine launcher lives as long as the stand-in client, which waits for the game. Meanwhile the guard
         // keeps away from Steam's UI.

@@ -26,6 +26,10 @@ public struct GameConfig: Codable, Sendable, Hashable, Identifiable {
     /// folder picker populates it). See `SharedSaveLinker`.
     public var sharedSaveFolders: [SharedSaveFolder]
     public var lastPlayed: Date?
+    /// Whether the game's executable was 32-bit when it was last launched (Silo's Play or Steam for macOS); nil =
+    /// not known yet. Only for Steam's Compatibility page, which can't read the exe itself and offers 32-bit-only
+    /// options (`NoExecFromExe`) from this; Silo's own settings sheet reads the exe.
+    public var executableIs32Bit: Bool?
 
     public init(
         appID: Int,
@@ -37,7 +41,8 @@ public struct GameConfig: Codable, Sendable, Hashable, Identifiable {
         executableRelativePath: String? = nil,
         customArgs: [String] = [],
         sharedSaveFolders: [SharedSaveFolder] = [],
-        lastPlayed: Date? = nil
+        lastPlayed: Date? = nil,
+        executableIs32Bit: Bool? = nil
     ) {
         self.appID = appID
         self.envFlags = envFlags
@@ -49,11 +54,12 @@ public struct GameConfig: Codable, Sendable, Hashable, Identifiable {
         self.customArgs = customArgs
         self.sharedSaveFolders = sharedSaveFolders
         self.lastPlayed = lastPlayed
+        self.executableIs32Bit = executableIs32Bit
     }
 
     private enum CodingKeys: String, CodingKey {
         case appID, envFlags, presence, graphics, learnedBackend, learnedUnderRuntime
-        case executableRelativePath, customArgs, sharedSaveFolders, lastPlayed
+        case executableRelativePath, customArgs, sharedSaveFolders, lastPlayed, executableIs32Bit
     }
 
     /// Tolerant decode: every field defaults if absent (the legacy dual-bottle `backend` key is simply
@@ -85,6 +91,7 @@ public struct GameConfig: Codable, Sendable, Hashable, Identifiable {
             [FailableCodable<SharedSaveFolder>].self, forKey: .sharedSaveFolders))?
             .compactMap(\.value) ?? []
         lastPlayed = try c.decodeIfPresent(Date.self, forKey: .lastPlayed)
+        executableIs32Bit = try c.decodeIfPresent(Bool.self, forKey: .executableIs32Bit)
     }
 
     /// Decodes an element, or swallows the failure and yields nil — so ONE bad entry in an array doesn't

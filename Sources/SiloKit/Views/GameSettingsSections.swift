@@ -94,6 +94,27 @@ struct CopyProtectionSection: View {
     }
 }
 
+/// "DEP from the game's executable" (`EnvFlags.noExecFromExeOnly`, `NoExecFromExe`), shared by both settings sheets
+/// and offered for 32-bit games only. Shows Silo's default for the game until the user picks a side.
+struct NoExecFromExeSection: View {
+    @Binding var flags: EnvFlags
+    let steamAppID: Int?
+
+    var body: some View {
+        let isOn = Binding(get: { NoExecFromExe.isOn(flags, steamAppID: steamAppID) },
+                           set: { flags.noExecFromExeOnly = $0 })
+        Section {
+            Toggle("DEP from the game's executable", isOn: isOn)
+                .gamepadOption("DEP from the game's executable", isOn: isOn)
+        } header: {
+            Text("32-bit game")
+        } footer: {
+            Text("Some old games ship DLLs marked as not compatible with DEP, and Wine then makes all of the game's memory executable — under Rosetta that makes it stutter and freeze. On, only the game's .exe decides, as on Windows. Turn it off if the game crashes. On by default for Batman: Arkham Origins. Silo's Wine only. Takes effect next launch.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
 /// The depth-fix toggle (`EnvFlags.depthFix`), shared by both settings sheets and offered for God of War only
 /// (`DepthFix.offered`). Its own section, because it is a per-game workaround rather than a performance flag.
 struct DepthFixSection: View {

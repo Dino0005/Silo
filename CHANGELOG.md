@@ -10,6 +10,14 @@ the commit message says why.
 
 ## Unreleased
 
+### Added
+- **DEP from the game's executable** (32-bit games, Wine patch 0045). Wine made all of a game's memory executable as
+  soon as it loaded one DLL marked as not DEP-compatible; under Rosetta every write to that memory traps, so such
+  games stutter. With the option on, only the game's `.exe` decides, as on Windows. Off by default, on by default for
+  Batman: Arkham Origins (its six such DLLs caused 50–80 ms hitches and freezes of several seconds). Shown only in the
+  settings of 32-bit games, also on Steam's Compatibility page once the game has been launched. Needs the new Wine
+  build (reinstall Wine).
+
 ### Changed
 - **DXMT v0.81** (was v0.72): Silo's DXMT patches rebased; 0001 and the defuseFma option are upstream now.
 

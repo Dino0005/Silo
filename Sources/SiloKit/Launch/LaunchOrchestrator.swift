@@ -343,6 +343,9 @@ public struct LaunchOrchestrator: Sendable {
         steamBridge: NativeSteamBridge? = nil, sharedBottle: Bool = true
     ) async throws -> Int32 {
         guard let launchWine = wine ?? backend.wineBinaryPath else { throw LaunchError.wineNotConfigured }
+        // The game's default for "DEP from the game's executable" resolved here, so the plan and the host both get it.
+        var config = config
+        config.envFlags = NoExecFromExe.resolved(config.envFlags, steamAppID: app.appID)
         // Reuse the exe the caller already resolved (the VM resolves it once to pick the backend), else
         // resolve it here — avoids a second full install-dir walk AND guarantees the launched binary is the
         // one the backend decision was made against.
@@ -393,12 +396,14 @@ public struct LaunchOrchestrator: Sendable {
     /// What the game's host process must have from its own start, not later from the socket: Rosetta reads
     /// `ROSETTA_ADVERTISE_AVX` at exec (see `AltLoaderSession.prepare`); lsteamclient's unix half reads
     /// `EnvFlags.steamInputDualSenseKey` from that process's own environment, and ntdll's Rosetta CPU fixes
-    /// `EnvFlags.rosettaCPUFixesKey` when the process starts.
+    /// `EnvFlags.rosettaCPUFixesKey` when the process starts. `EnvFlags.noExecFromExeOnlyKey` is read by the PE ntdll
+    /// from the Windows environment, so the plan's alone would do; it is here too so the host and the plan can't differ.
     static func hostEnvironment(for flags: EnvFlags) -> [String: String] {
         var env: [String: String] = [:]
         if flags.advertiseAVX { env["ROSETTA_ADVERTISE_AVX"] = "1" }
         if flags.dualSenseAsXInput { env[EnvFlags.steamInputDualSenseKey] = "1" }
         if !flags.rosettaCPUFixes { env[EnvFlags.rosettaCPUFixesKey] = "0" }
+        if flags.noExecFromExeOnly == true { env[EnvFlags.noExecFromExeOnlyKey] = "1" }
         return env
     }
 
@@ -540,6 +545,7 @@ public struct LaunchOrchestrator: Sendable {
         // The game's Steam app id, when set, names its DualSense settings (`DualSenseOptions`) for the bottle's
         // Wine: `winebus.sys` reads it from the environment of the services the first import below starts.
         var game = manualGame
+        game.envFlags = NoExecFromExe.resolved(game.envFlags, steamAppID: game.steamAppID)
         let padEnvironment = game.steamAppID.map { [DualSenseOptions.gameIDKey: String($0)] } ?? [:]
         for (key, value) in padEnvironment { game.envFlags.extra[key] = value }
         let dualSense = game.steamAppID.flatMap { id in

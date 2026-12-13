@@ -429,6 +429,10 @@
 "Copy protection" = "Copy protection";
 "Rosetta CPU fixes" = "Rosetta CPU fixes";
 "Make Rosetta's CPU look like the one copy protection such as Denuvo checks for, so those games can start. On for every game: turn them off for a game that misbehaves with them. Silo's Wine only, not a Wine imported from CrossOver. Takes effect next launch." = "Make Rosetta's CPU look like the one copy protection such as Denuvo checks for, so those games can start. On for every game: turn them off for a game that misbehaves with them. Silo's Wine only, not a Wine imported from CrossOver. Takes effect next launch.";
+/* DEP from the game's executable (per-game, 32-bit only, GameSettingsSections.NoExecFromExeSection) */
+"DEP from the game's executable" = "DEP from the game's executable";
+"32-bit game" = "32-bit game";
+"Some old games ship DLLs marked as not compatible with DEP, and Wine then makes all of the game's memory executable — under Rosetta that makes it stutter and freeze. On, only the game's .exe decides, as on Windows. Turn it off if the game crashes. On by default for Batman: Arkham Origins. Silo's Wine only. Takes effect next launch." = "Some old games ship DLLs marked as not compatible with DEP, and Wine then makes all of the game's memory executable — under Rosetta that makes it stutter and freeze. On, only the game's .exe decides, as on Windows. Turn it off if the game crashes. On by default for Batman: Arkham Origins. Silo's Wine only. Takes effect next launch.";
 "All" = "All";
 "Filter" = "Filter";
 "Filter games" = "Filter games";

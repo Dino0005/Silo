@@ -569,7 +569,10 @@ public final class GameLibraryViewModel {
             // virtual-desktop approach is a dead end regardless of geometry.
             do {
                 let now = Date()
-                _ = try await configStore.updateGame(appID: game.appID) { $0.lastPlayed = now }
+                _ = try await configStore.updateGame(appID: game.appID) {
+                    $0.lastPlayed = now
+                    $0.executableIs32Bit = is32
+                }
                 steamLastPlayed[game.appID] = now
                 setStatus(String(localized: "Launched \(game.name)."))
             } catch {

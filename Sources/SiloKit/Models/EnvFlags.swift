@@ -131,6 +131,12 @@ public struct EnvFlags: Codable, Sendable, Hashable {
     /// every game; off emits `WINE_ROSETTA_CPUID7_OR=0`, which with patch 0041 turns all of them off for this game.
     /// Silo's own Wine only: a Wine imported from CrossOver has none of them, so the switch does nothing there.
     public var rosettaCPUFixes: Bool
+    /// "DEP dall'eseguibile del gioco": with Silo Wine patch 0045 (`WINE_NX_EXE_ONLY=1`), a DLL marked as not
+    /// DEP-compatible no longer makes the whole process's memory executable — only the game's .exe decides, as on
+    /// Windows. Under Rosetta every write to executable memory traps, so old 32-bit games with such DLLs stutter
+    /// (Batman: Arkham Origins: 50-80 ms hitches and multi-second freezes, all gone). nil = Silo's default for the game
+    /// (`NoExecFromExe.isOn`: on only for the games in `NoExecFromExe.defaultOnAppIDs`); offered for 32-bit games only.
+    public var noExecFromExeOnly: Bool?
     /// Free-form extra environment variables — a config.json-only escape hatch (no UI). Merged last in
     /// `environment()`, so it overrides the flags above — EXCEPT the sync keys (`WINEMSYNC`/`WINEESYNC`),
     /// which `LaunchOrchestrator.makePlan` force-overrides afterward for shared-bottle co-residency.
@@ -155,6 +161,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         dualSenseAsDualShock4: Bool = false,
         dualSenseLightbar: String = "",
         rosettaCPUFixes: Bool = true,
+        noExecFromExeOnly: Bool? = nil,
         extra: [String: String] = [:]
     ) {
         self.syncMode = syncMode
@@ -175,6 +182,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         self.dualSenseAsDualShock4 = dualSenseAsDualShock4
         self.dualSenseLightbar = dualSenseLightbar
         self.rosettaCPUFixes = rosettaCPUFixes
+        self.noExecFromExeOnly = noExecFromExeOnly
         self.extra = extra
     }
 
@@ -185,6 +193,8 @@ public struct EnvFlags: Codable, Sendable, Hashable {
     public static let steamQuietOverlayKey = "SILO_STEAM_QUIET_OVERLAY"
     /// Read by Silo's Wine (patches 0038-0041) in each process's `ntdll.so` at start: "0" = no Rosetta CPU fix.
     public static let rosettaCPUFixesKey = "WINE_ROSETTA_CPUID7_OR"
+    /// Read by Silo's Wine (patch 0045) in each process's PE ntdll: "1" = only the main EXE's NX_COMPAT decides no-exec.
+    public static let noExecFromExeOnlyKey = "WINE_NX_EXE_ONLY"
 
     /// Environment variables contributed by these flags, for the game's graphics backend (the MetalFX /
     /// DXR vars differ between GPTK's D3DMetal and DXMT). `extra` is merged last so it can override anything.
@@ -201,6 +211,8 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         // as a PS5 controller, so a game that takes the controller type from Steam shows PlayStation prompts.
         if dualSenseAsXInput { env[Self.steamInputDualSenseKey] = "1" }
         if !rosettaCPUFixes { env[Self.rosettaCPUFixesKey] = "0" }
+        // Only an explicit on: nil is resolved per game before a launch (`NoExecFromExe.resolved`).
+        if noExecFromExeOnly == true { env[Self.noExecFromExeOnlyKey] = "1" }
         // DXMT's half of `metalFX` depends on the game and the installed DXMT, so `makePlan` emits it.
         if metalFX, graphics == .gptk { env["D3DM_ENABLE_METALFX"] = "1" }
         if dxr, graphics == .gptk { env["D3DM_SUPPORT_DXR"] = "1" }   // DX12 raytracing — GPTK only
@@ -231,7 +243,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         case syncMode, advertiseAVX, metalHUD, metalFX, dxr, metalBackend, mediaFoundationNative, depthFix
         case disableHidraw, spiderMan2Fix, unchartedFix, pipelineCache, extra
         case dualSenseBluetoothAsWired, dualSenseRumbleOnActuators, dualSenseAsXInput, dualSenseAsDualShock4, dualSenseLightbar
-        case rosettaCPUFixes
+        case rosettaCPUFixes, noExecFromExeOnly
         case esync, msync   // legacy fields from configs written before the SyncMode enum
     }
 
@@ -267,6 +279,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         dualSenseAsDualShock4 = try c.decodeIfPresent(Bool.self, forKey: .dualSenseAsDualShock4) ?? false
         dualSenseLightbar = try c.decodeIfPresent(String.self, forKey: .dualSenseLightbar) ?? ""
         rosettaCPUFixes = try c.decodeIfPresent(Bool.self, forKey: .rosettaCPUFixes) ?? true
+        noExecFromExeOnly = try c.decodeIfPresent(Bool.self, forKey: .noExecFromExeOnly)
         extra = try c.decodeIfPresent([String: String].self, forKey: .extra) ?? [:]
     }
 
@@ -290,6 +303,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         try c.encode(dualSenseAsDualShock4, forKey: .dualSenseAsDualShock4)
         try c.encode(dualSenseLightbar, forKey: .dualSenseLightbar)
         try c.encode(rosettaCPUFixes, forKey: .rosettaCPUFixes)
+        try c.encodeIfPresent(noExecFromExeOnly, forKey: .noExecFromExeOnly)
         try c.encode(extra, forKey: .extra)
     }
 }

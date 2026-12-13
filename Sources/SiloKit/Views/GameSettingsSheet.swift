@@ -12,6 +12,8 @@ struct GameSettingsSheet: View {
     /// the note as a plain value. Computing it inside the note (keyed on an executable that arrived a render
     /// later) never produced a visible warning.
     @ViewState private var needsD3D12 = false
+    /// Whether the game's exe is 32-bit — offers `NoExecFromExeSection`.
+    @ViewState private var is32Bit = false
     /// Non-nil while the shared-save picker is up. Populated when the Media Foundation toggle is turned ON:
     /// that bottle is a clone, so from the first launch on that side the game keeps a SECOND set of saves.
     @ViewState private var saveCandidates: [SharedSaveCandidate]?
@@ -52,7 +54,9 @@ struct GameSettingsSheet: View {
                let exe = env.orchestrator.resolvedExecutable(app: game, config: config) {
                 // Reading a PE's imports and walking the install tree is disk work, and the game may be on
                 // an external drive.
-                needsD3D12 = await Task.detached { BackendChooser.needsD3D12(exe: exe) }.value
+                (needsD3D12, is32Bit) = await Task.detached {
+                    (BackendChooser.needsD3D12(exe: exe), WindowsExecutable.is32Bit(exe))
+                }.value
             }
         }
     }
@@ -106,6 +110,9 @@ struct GameSettingsSheet: View {
             PerformanceFlagsSection(flags: $vm.config.envFlags, graphics: vm.config.graphics,
                                     sync: NativeSteamSetup(paths: env.paths).isEnabled ? .macSteamOnly : .fixedMSync)
             CopyProtectionSection(flags: $vm.config.envFlags)
+            if is32Bit {
+                NoExecFromExeSection(flags: $vm.config.envFlags, steamAppID: game.appID)
+            }
             if game.appID == DepthFix.steamAppID {
                 DepthFixSection(flags: $vm.config.envFlags)
             }

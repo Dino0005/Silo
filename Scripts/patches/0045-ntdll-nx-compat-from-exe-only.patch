@@ -1,0 +1,45 @@
+Silo patch 0045 — ntdll: WINE_NX_EXE_ONLY=1 lets only the main EXE's NX_COMPAT decide no-exec, as on Windows
+
+Origin: Silo (2026-12-13). License: LGPL-2.1-or-later, like Wine.
+
+Why: alloc_module turns no-exec off for the WHOLE process (ProcessExecuteFlags = MEM_EXECUTE_OPTION_ENABLE, i.e.
+force_exec_prot in unix/virtual.c: every readable mapping also gets PROT_EXEC) as soon as any module without
+IMAGE_DLLCHARACTERISTICS_NX_COMPAT loads. On Windows a 32-bit process's DEP comes from the EXE's flag (and the system
+policy); a DLL lacking it does not switch DEP off. Under Rosetta, data pages that are also executable are watched for
+self-modifying code, so every write to them traps: Batman: Arkham Origins loads six such DLLs (libcurl, libeay32,
+ssleay32, PhysXExtensions, cudart32_41_22, libresample) and had 50-80 ms hitches and multi-second freezes, all gone
+with the flag set by hand in those DLLs (measured 2026-12-12). With WINE_NX_EXE_ONLY=1 a DLL's missing flag is
+ignored; the EXE's own flag still applies. Off by default — Silo sets it per game (a 32-bit game's option).
+The Rosetta trap was found by tholtman1-del/batman-arkham-origins-mac (MIT), which flips the DLLs' flag instead.
+
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -1542,6 +1542,19 @@
+ }
+ 
+ 
++/* Silo: with WINE_NX_EXE_ONLY=1 a DLL without IMAGE_DLLCHARACTERISTICS_NX_COMPAT no longer turns no-exec off for
++ * the whole process: only the main EXE's own flag decides, as on Windows. */
++static BOOL nx_from_exe_only( const IMAGE_NT_HEADERS *nt )
++{
++    static int exe_only = -1;
++    WCHAR env[4] = { 0 };
++
++    if (!(nt->FileHeader.Characteristics & IMAGE_FILE_DLL)) return FALSE;
++    if (exe_only == -1) exe_only = get_env( L"WINE_NX_EXE_ONLY", env, sizeof(env) ) && env[0] == '1' && !env[1];
++    return exe_only;
++}
++
++
+ /*************************************************************************
+  *		alloc_module
+  *
+@@ -1613,7 +1626,7 @@
+         ERR( "rtl_rb_tree_put failed.\n" );
+     /* wait until init is called for inserting into InInitializationOrderModuleList */
+ 
+-    if (!(nt->OptionalHeader.DllCharacteristics & IMAGE_DLLCHARACTERISTICS_NX_COMPAT))
++    if (!(nt->OptionalHeader.DllCharacteristics & IMAGE_DLLCHARACTERISTICS_NX_COMPAT) && !nx_from_exe_only( nt ))
+     {
+         ULONG flags = MEM_EXECUTE_OPTION_ENABLE;
+         WARN( "disabling no-exec because of %s\n", debugstr_w(wm->ldr.BaseDllName.Buffer) );

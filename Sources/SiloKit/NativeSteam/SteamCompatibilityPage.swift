@@ -18,7 +18,7 @@ import Foundation
 /// gets the page with the menu disabled. A Windows-only game set to Default is mapped back to Silo by the guard.
 public enum SteamCompatibilityPage {
     /// Bumped whenever the script changes, so a running Steam gets the new one.
-    public static let version = 14
+    public static let version = 15
 
     /// JavaScript that answers whether this version of the page is live in Steam.
     public static let probe = "String(window.__siloCompat && window.__siloCompat.version === \(version) && window.__siloCompat.installed === true)"
@@ -117,6 +117,8 @@ public enum SteamCompatibilityPage {
         hidrawNote: 'Quando Steam Input gestisce un controller, Silo lo nasconde al gioco, così i due non lo usano insieme, e il gioco riceve invece il controller virtuale di Steam, come controller Xbox (i giochi che chiedono a Steam il tipo di controller mostrano comunque i simboli PlayStation). «Disattiva hidraw» fa leggere ogni controller tramite SDL (simboli Xbox), per un pad che non funziona bene: usalo con Steam Input disattivato.',
         protection: 'Protezioni anticopia', rosettaFixes: 'Correzioni CPU di Rosetta',
         rosettaNote: "Fanno sembrare la CPU di Rosetta quella che si aspettano le protezioni anticopia come Denuvo, così quei giochi riescono ad avviarsi. Attive per ogni gioco: disattivale per un gioco che con esse non funziona bene. Solo con il Wine di Silo, non con un Wine importato da CrossOver. Ha effetto al prossimo avvio.",
+        bits32: 'Gioco a 32 bit', noExec: "DEP dall'eseguibile del gioco",
+        noExecNote: "Alcuni giochi vecchi includono DLL segnate come non compatibili con la DEP, e Wine allora rende eseguibile tutta la memoria del gioco: con Rosetta il gioco scatta e si blocca. Attiva, decide solo il file .exe del gioco, come su Windows. Disattivala se il gioco va in crash. Attiva in automatico per Batman: Arkham Origins. Solo con il Wine di Silo. Ha effetto al prossimo avvio.",
         mf: 'Media Foundation', mfToggle: 'Esegui nella bottiglia Media Foundation',
         mfNote: 'Per i giochi i cui video interni restano neri. Ha effetto al prossimo avvio. Le cartelle di salvataggio da condividere con quella bottiglia si scelgono in Silo.'
       } : {
@@ -146,6 +148,8 @@ public enum SteamCompatibilityPage {
         hidrawNote: "While Steam Input handles a controller, Silo hides it from the game so the two don't drive it together, and the game gets Steam's virtual controller instead, as an Xbox controller (games that ask Steam for the controller type still show PlayStation glyphs). \"Disable hidraw\" reads every controller through SDL (Xbox glyphs), for a pad that misbehaves — use it with Steam Input off.",
         protection: 'Copy protection', rosettaFixes: 'Rosetta CPU fixes',
         rosettaNote: "Make Rosetta's CPU look like the one copy protection such as Denuvo checks for, so those games can start. On for every game: turn them off for a game that misbehaves with them. Silo's Wine only, not a Wine imported from CrossOver. Takes effect next launch.",
+        bits32: '32-bit game', noExec: "DEP from the game's executable",
+        noExecNote: "Some old games ship DLLs marked as not compatible with DEP, and Wine then makes all of the game's memory executable — under Rosetta that makes it stutter and freeze. On, only the game's .exe decides, as on Windows. Turn it off if the game crashes. On by default for Batman: Arkham Origins. Silo's Wine only. Takes effect next launch.",
         mf: 'Media Foundation', mfToggle: 'Run in the Media Foundation bottle',
         mfNote: 'For games whose in-game videos come up black. Takes effect next launch. The save folders to share with that bottle are chosen in Silo.'
       };
@@ -328,6 +332,7 @@ public enum SteamCompatibilityPage {
           const h = el('div', null, text);
           h.style.cssText = 'font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#8b929a;margin:28px 0 6px';
           box.append(h);
+          return h;
         };
         const noteEl = () => {
           const n = el('div');
@@ -398,6 +403,14 @@ public enum SteamCompatibilityPage {
         header(T.protection);
         toggle('rosettaCPUFixes', T.rosettaFixes);
         noteEl().textContent = T.rosettaNote;
+
+        // 32-bit games only (NoExecFromExe), known from the game's last launch (GameConfig.executableIs32Bit).
+        const bitsParts = [header(T.bits32), toggle('noExecFromExeOnly', T.noExec), noteEl()];
+        bitsParts[2].textContent = T.noExecNote;
+        refreshers.push(() => {
+          const shown = valueOf(appid, 'is32') === '1';
+          bitsParts.forEach(p => { p.style.display = shown ? '' : 'none'; });
+        });
 
         // Each fix is offered for its own game only; the section only when the game has one.
         if (appid === 1593500 || appid === 2651280 || appid === 1659420) header(T.rendering);
