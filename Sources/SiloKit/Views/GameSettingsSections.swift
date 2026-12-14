@@ -109,7 +109,7 @@ struct NoExecFromExeSection: View {
         } header: {
             Text("32-bit game")
         } footer: {
-            Text("Some old games ship DLLs marked as not compatible with DEP, and Wine then makes all of the game's memory executable — under Rosetta that makes it stutter and freeze. On, only the game's .exe decides, as on Windows. Turn it off if the game crashes. On by default for Batman: Arkham Origins. Silo's Wine only. Takes effect next launch.")
+            Text("DEP (Data Execution Prevention) is Windows' protection that keeps a program's data from being run as code. Some old games ship DLLs marked as not compatible with it, and Wine then makes all of the game's memory executable — under Rosetta that makes it stutter and freeze. On, only the game's .exe decides, as on Windows. Turn it off if the game crashes. On by default for Batman: Arkham Origins. Silo's Wine only. Takes effect next launch.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
