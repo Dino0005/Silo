@@ -39,7 +39,12 @@ jobs:
         run: |
           set -eo pipefail
           set -a; . ./versions.env; set +a
-          sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app"
+          # GitHub first ships a new Xcode under a "_Release_Candidate" name (27.3 did: same build 27C47 as the
+          # final), so take that one when the plain name isn't there yet.
+          xcode="/Applications/Xcode_${XCODE_VERSION}.app"
+          [ -d "$xcode" ] || xcode="/Applications/Xcode_${XCODE_VERSION}_Release_Candidate.app"
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
           . ./Scripts/sdk-env.sh
           echo "SDKROOT=$SDKROOT" >> "$GITHUB_ENV"
           echo "SDK version: $(xcrun --show-sdk-version)"
