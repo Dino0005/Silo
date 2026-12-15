@@ -27,6 +27,11 @@ the commit message says why.
   Stage Manager). Silo now has Wine emulate the game's resolution instead (Wine's `EmulateModeset`): the screen keeps
   its mode and the game's picture is scaled to it, for games started from Silo and from Steam for macOS alike. Found
   on Batman: Arkham Knight.
+- **Mission Control frees the mouse from the game** (Wine patch 0046). A game that keeps the mouse inside its window
+  (both Batmans) kept it there in Mission Control too, so no other window could be picked; and any game still reacted
+  to the mouse passing over its window there (a menu selection could change). Now, while Mission Control is open, the
+  mouse is free and the game ignores it; back in the game it works as before. Needs the new Wine build (reinstall
+  Wine).
 - Choosing a file from Settings (e.g. a GPTK `.dmg`) no longer leaves the Settings window behind the library.
 - "Imported GPTK-…" is now translated.
 

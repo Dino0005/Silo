@@ -1,0 +1,277 @@
+Silo patch 0046 — winemac.drv: Mission Control frees the mouse from the game, so another window can be picked
+
+Origin: Silo (2026-12-15). License: LGPL-2.1-or-later, like Wine.
+
+Why: Mission Control gives an app no notification (it stays active, its window stays key and unoccluded), so a
+full-screen game kept its hold on the mouse while it was up:
+- a game that clips the cursor (ClipCursor) to its window kept the mouse inside it, so no other window could be
+  picked. The default clipping handler, WineConfinementClipCursorHandler, confines the mouse with -[NSWindow
+  setMouseConfinementRect:], which holds while the app is active. The only workaround was per exe,
+  AppDefaults\<exe>\Mac Driver "UseConfinementCursorClipping"="n" (the event-tap handler instead);
+- any game still got the mouse moves while the cursor passed over the spot where its window is, and could warp the
+  cursor: Arkham Knight's save menu changed its selection when pointing at the game's thumbnail.
+
+What does change while Mission Control is up is the window list: WindowManager shows windows at layers 14 and 19
+(Stage Manager's own strip is at layer 0, and the Dock's full-screen layer-20 window is always there, so neither
+is a signal); one CGWindowListCopyWindowInfo call, ~0.56 ms measured. While it is up:
+- the confinement handler drops its rect and puts the same rect back when it goes (checked by a 0.25 s timer that
+  runs only while the cursor is clipped; a new clip arriving meanwhile doesn't lock the mouse back in);
+- the game gets no mouse moves and no warps, and GetCursorPos keeps reporting where the cursor was; the first move
+  back in the game is sent as absolute. Without clipping this is checked lazily, only while the app is active and a
+  mouse move or GetCursorPos asks, at most every 0.25 s.
+
+Measured 2026-12-15 on macOS 27.3: first with a small AppKit probe confining the mouse the same way (mouse stuck
+in Mission Control without the release, free with it), then on Batman: Arkham Origins (32-bit, DXMT, started from
+Steam for macOS) and Batman: Arkham Knight (GOG, non-Steam, Silo's game host, DXMT), both without their
+UseConfinementCursorClipping keys: F3 → mouse free, another window picked, back to the game → mouse confined again
+and the game controls normally; Arkham Knight's save menu no longer changes selection under Mission Control.
+dlls/winemac.drv/cocoa_app.m and cocoa_cursorclipping.[hm] only.
+
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -126,6 +126,9 @@
+ 
+ @end
+ 
++
++/* Silo: where the cursor was when Mission Control came up, for a game that doesn't clip it. */
++static NSPoint mouseLocationForMissionControl;
+ 
+ @implementation WineApplicationController
+ 
+@@ -1261,11 +1264,48 @@
+         }
+     }
+ 
++    /* Silo: while Mission Control is up the game keeps no hold on the mouse: no moves, no warps, and GetCursorPos
++       keeps reporting where the cursor was, so pointing at the game's window there doesn't move its selection or
++       camera. Mission Control sends no notification: with the cursor clipped by the confinement handler its timer
++       tracks it (cocoa_cursorclipping.m); otherwise it is checked here, only while the app is active and something
++       asks (a mouse move, GetCursorPos), at most 4 times a second. */
++    - (BOOL) mouseSuspendedForMissionControl
++    {
++        static BOOL showing;
++        static NSTimeInterval lastCheck;
++        NSTimeInterval now;
++
++        if (self.clippingCursor && [clipCursorHandler respondsToSelector:@selector(suspendedForMissionControl)])
++            return clipCursorHandler.suspendedForMissionControl;
++        if (![NSApp isActive])
++            return showing = FALSE;
++
++        now = [[NSProcessInfo processInfo] systemUptime];
++        if (now - lastCheck >= 0.25)
++        {
++            BOOL nowShowing = macdrv_mission_control_is_showing();
++            if (nowShowing && !showing)
++                mouseLocationForMissionControl = [NSEvent mouseLocation];
++            showing = nowShowing;
++            lastCheck = now;
++        }
++        return showing;
++    }
++
++    - (NSPoint) mouseLocationForMissionControl
++    {
++        if (self.clippingCursor && [clipCursorHandler respondsToSelector:@selector(mouseLocationForMissionControl)])
++            return clipCursorHandler.mouseLocationForMissionControl;
++        return mouseLocationForMissionControl;
++    }
++
+     - (BOOL) setCursorPosition:(CGPoint)pos
+     {
+         BOOL ret;
+ 
+-        if ([windowsBeingDragged count])
++        if ([self mouseSuspendedForMissionControl])
++            ret = TRUE;
++        else if ([windowsBeingDragged count])
+             ret = FALSE;
+         else if (self.clippingCursor && [clipCursorHandler respondsToSelector:@selector(setCursorPosition:)])
+             ret = [clipCursorHandler setCursorPosition:pos];
+@@ -1448,6 +1488,13 @@
+         WineWindow* targetWindow;
+         BOOL drag = [anEvent type] != NSEventTypeMouseMoved;
+ 
++        if ([self mouseSuspendedForMissionControl])
++        {
++            /* Back in the game, the first move puts the cursor where it really is. */
++            forceNextMouseMoveAbsolute = TRUE;
++            return;
++        }
++
+         if ([windowsBeingDragged count])
+             targetWindow = nil;
+         else if (mouseCaptureWindow)
+@@ -2804,8 +2851,10 @@
+ int macdrv_get_cursor_position(CGPoint *pos)
+ {
+     OnMainThread(^{
+-        NSPoint location = [NSEvent mouseLocation];
+-        location = [[WineApplicationController sharedController] flippedMouseLocation:location];
++        WineApplicationController* controller = [WineApplicationController sharedController];
++        NSPoint location = [controller mouseSuspendedForMissionControl] ?
++                           [controller mouseLocationForMissionControl] : [NSEvent mouseLocation];
++        location = [controller flippedMouseLocation:location];
+         *pos = cgpoint_win_from_mac(NSPointToCGPoint(location));
+     });
+ 
+--- a/dlls/winemac.drv/cocoa_cursorclipping.h
++++ b/dlls/winemac.drv/cocoa_cursorclipping.h
+@@ -22,6 +22,10 @@
+ #import <AppKit/AppKit.h>
+ 
+ 
++/* Silo: whether Mission Control is on screen (one window-list query, about half a millisecond). */
++extern BOOL macdrv_mission_control_is_showing(void);
++
++
+ @protocol WineClipCursorHandler <NSObject>
+ 
+ @property (readonly, nonatomic) BOOL clippingCursor;
+@@ -41,6 +45,11 @@
+      */
+     - (BOOL) setCursorPosition:(CGPoint)pos;
+ 
++    /* Silo: if provided and true, Mission Control is up: the game gets no mouse moves and no warps, and the cursor
++     * position it reads stays at mouseLocationForMissionControl (Cocoa coordinates) until it goes. */
++    @property (readonly, nonatomic) BOOL suspendedForMissionControl;
++    @property (readonly, nonatomic) NSPoint mouseLocationForMissionControl;
++
+ @end
+ 
+ 
+@@ -65,6 +74,12 @@
+      * mouseConfinementRect set). Using this rather than a WineWindow* to avoid
+      * tricky retain situations. */
+     NSInteger clippingWindowNumber;
++    /* The confinement rect set on that window, and whether it is lifted for now because Mission Control is up
++     * (Silo). */
++    NSRect confinementRectInWindow;
++    BOOL suspendedForMissionControl;
++    NSPoint mouseLocationForMissionControl;
++    NSTimer* missionControlTimer;
+ }
+ 
+     /* Returns true if the API in use by this handler is available. */
+--- a/dlls/winemac.drv/cocoa_cursorclipping.m
++++ b/dlls/winemac.drv/cocoa_cursorclipping.m
+@@ -422,10 +422,86 @@
+ @end
+ 
+ 
+-@implementation WineConfinementClipCursorHandler
++/* Silo: whether Mission Control is on screen. It gives the app no notification (it stays active, its window stays
++ * key and unoccluded), so the confinement rect would keep the mouse inside the game's window and no other window
++ * could be picked. While it is up, WindowManager shows windows at layers 14 and 19 (measured on macOS 27.3; Stage
++ * Manager's own windows are at layer 0). */
++BOOL macdrv_mission_control_is_showing(void)
++{
++    BOOL showing = FALSE;
++    CFArrayRef windows = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
++    CFIndex i, count;
+ 
+-@synthesize clippingCursor, cursorClipRect;
++    if (!windows)
++        return FALSE;
++    count = CFArrayGetCount(windows);
++    for (i = 0; i < count && !showing; i++)
++    {
++        CFDictionaryRef window = CFArrayGetValueAtIndex(windows, i);
++        CFStringRef owner = CFDictionaryGetValue(window, kCGWindowOwnerName);
++        CFNumberRef layerNumber = CFDictionaryGetValue(window, kCGWindowLayer);
++        int layer;
+ 
++        if (!owner || !layerNumber || CFStringCompare(owner, CFSTR("WindowManager"), 0) != kCFCompareEqualTo)
++            continue;
++        if (CFNumberGetValue(layerNumber, kCFNumberIntType, &layer) && (layer == 14 || layer == 19))
++            showing = TRUE;
++    }
++    CFRelease(windows);
++    return showing;
++}
++
++
++@implementation WineConfinementClipCursorHandler
++
++@synthesize clippingCursor, cursorClipRect, suspendedForMissionControl, mouseLocationForMissionControl;
++
++    /* Silo: lifts the confinement while Mission Control is up and puts it back when it goes, checked 4 times a
++     * second only while the cursor is clipped (one window-list query, about half a millisecond). */
++    - (void) checkMissionControl:(NSTimer*)timer
++    {
++        BOOL showing = macdrv_mission_control_is_showing();
++        NSWindow *ownerWindow = [NSApp windowWithWindowNumber:clippingWindowNumber];
++
++        if (showing && !suspendedForMissionControl)
++        {
++            mouseLocationForMissionControl = [NSEvent mouseLocation];
++            [ownerWindow setMouseConfinementRect:NSZeroRect];
++            suspendedForMissionControl = TRUE;
++        }
++        else if (!showing && suspendedForMissionControl)
++        {
++            [ownerWindow setMouseConfinementRect:confinementRectInWindow];
++            suspendedForMissionControl = FALSE;
++        }
++    }
++
++    - (void) startMissionControlWatch
++    {
++        if (missionControlTimer)
++            return;
++        missionControlTimer = [[NSTimer timerWithTimeInterval:0.25
++                                                       target:self
++                                                     selector:@selector(checkMissionControl:)
++                                                     userInfo:nil
++                                                      repeats:YES] retain];
++        [[NSRunLoop currentRunLoop] addTimer:missionControlTimer forMode:NSRunLoopCommonModes];
++    }
++
++    - (void) stopMissionControlWatch
++    {
++        [missionControlTimer invalidate];
++        [missionControlTimer release];
++        missionControlTimer = nil;
++        suspendedForMissionControl = FALSE;
++    }
++
++    - (void) dealloc
++    {
++        [self stopMissionControlWatch];
++        [super dealloc];
++    }
++
+     + (BOOL) isAvailable
+     {
+         NSOperatingSystemVersion requiredVersion = { 10, 13, 0 };
+@@ -475,11 +551,19 @@
+             return FALSE;
+         }
+ 
+-        [ownerWindow setMouseConfinementRect:clipRectInWindowCoords];
+-
+         clippingWindowNumber = ownerWindow.windowNumber;
++        confinementRectInWindow = clipRectInWindowCoords;
+         cursorClipRect = rect;
+         clippingCursor = TRUE;
++        /* Silo: a game that clips again (a new rect) while Mission Control is up doesn't lock the mouse back in. */
++        if (macdrv_mission_control_is_showing())
++        {
++            mouseLocationForMissionControl = [NSEvent mouseLocation];
++            suspendedForMissionControl = TRUE;
++        }
++        else
++            [ownerWindow setMouseConfinementRect:clipRectInWindowCoords];
++        [self startMissionControlWatch];
+ 
+         return TRUE;
+     }
+@@ -487,6 +571,7 @@
+     - (BOOL) stopClippingCursor
+     {
+         NSWindow *ownerWindow = [NSApp windowWithWindowNumber:clippingWindowNumber];
++        [self stopMissionControlWatch];
+         [ownerWindow setMouseConfinementRect:NSZeroRect];
+ 
+         clippingCursor = FALSE;
