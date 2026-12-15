@@ -25,7 +25,8 @@ the commit message says why.
 - **Mission Control and Cmd-Tab with a full-screen game at another resolution.** Wine switched the Mac's display mode
   and captured the screen for it, which turned Mission Control off and made Cmd-Tab hide the game (it vanished from
   Stage Manager). Silo now has Wine emulate the game's resolution instead (Wine's `EmulateModeset`): the screen keeps
-  its mode and the game's picture is scaled to it. Found on Batman: Arkham Knight.
+  its mode and the game's picture is scaled to it, for games started from Silo and from Steam for macOS alike. Found
+  on Batman: Arkham Knight.
 - Choosing a file from Settings (e.g. a GPTK `.dmg`) no longer leaves the Settings window behind the library.
 - "Imported GPTK-…" is now translated.
 

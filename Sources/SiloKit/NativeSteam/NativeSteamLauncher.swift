@@ -189,6 +189,14 @@ public struct NativeSteamLauncher: Sendable {
             log(line)
         }
 
+        // Display-mode changes emulated (`ModesetEmulation`): the host sets it in its own registry import, but a game
+        // started through its own app (`gameApp`) has no host, so Mission Control and Cmd-Tab would stop working when
+        // it switches resolution in full screen.
+        if gameApp != nil {
+            log(await ModesetEmulation.ensure(prefix: bottle.prefix, wine: context.wineBinary,
+                                              syncMode: config.envFlags.syncMode, runner: runner))
+        }
+
         // What Windows Steam would do on first launch and macOS Steam never does: the game's install script.
         for outcome in await SteamInstallScriptRunner(runner: runner).run(
             appID: app.appID, installDir: app.installURL, prefix: bottle.prefix, wine: context.wineBinary,
