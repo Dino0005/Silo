@@ -20,6 +20,9 @@ the commit message says why.
 
 ### Changed
 - **DXMT v0.81** (was v0.72): Silo's DXMT patches rebased; 0001 and the defuseFma option are upstream now.
+- **Silo's pipeline cache cleans up after a macOS update.** It keeps one folder per macOS version and never reads the
+  old one again, which stayed on disk (2 GB for TEKKEN 8). The game's first launch on the new version now removes the
+  folders of earlier versions; the option's description says so.
 
 ### Fixed
 - **Mission Control and Cmd-Tab with a full-screen game at another resolution.** Wine switched the Mac's display mode

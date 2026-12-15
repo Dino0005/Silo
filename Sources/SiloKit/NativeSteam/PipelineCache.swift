@@ -40,4 +40,34 @@ public enum PipelineCache {
             .appendingPathComponent(id, isDirectory: true)
     }
 
+    /// Pure: the end of the folder names the library makes on this macOS build — `-` and
+    /// `NSProcessInfo.operatingSystemVersionString` with every non-alphanumeric character turned into `_`, as
+    /// `sanitized` in `pipeline_cache.mm` does (`Version 27.3 (Build 26C62)` → `-Version_27_3__Build_26C62_`).
+    static func buildSuffix(osVersion: String) -> String {
+        "-" + String(String.UnicodeScalarView(osVersion.unicodeScalars.map {
+            CharacterSet.alphanumerics.contains($0) ? $0 : "_"
+        }))
+    }
+
+    /// Removes the archives the game `id` keeps for other macOS builds. The library files them per GPU and macOS
+    /// build and only ever opens the current build's folder, so after a macOS update the old one is never used
+    /// again (TEKKEN 8: 2.0 GB left behind on 27.3, 2026-12-15). Called as the game starts, before the library
+    /// runs, so nothing holds those folders. Returns the names of the folders removed.
+    @discardableResult
+    public static func removeOtherBuilds(forID id: String, osVersion: String = ProcessInfo.processInfo.operatingSystemVersionString,
+                                         cacheRoot: URL = LegacyIdentifiers.userCacheDirectory,
+                                         fileManager: FileManager = .default) -> [String] {
+        let folder = folder(forID: id, cacheRoot: cacheRoot)
+        let suffix = buildSuffix(osVersion: osVersion)
+        guard let names = try? fileManager.contentsOfDirectory(atPath: folder.path) else { return [] }
+        var removed: [String] = []
+        for name in names.sorted() where !name.hasSuffix(suffix) {
+            var isDirectory: ObjCBool = false
+            let url = folder.appendingPathComponent(name, isDirectory: true)
+            guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue,
+                  name.contains("-Version_") else { continue }
+            if (try? fileManager.removeItem(at: url)) != nil { removed.append(name) }
+        }
+        return removed
+    }
 }

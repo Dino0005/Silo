@@ -538,7 +538,7 @@
 "Clear…" = "Svuota…";
 "Clear All…" = "Svuota tutto…";
 "Silo's pipeline cache" = "Cache delle pipeline di Silo";
-"Keeps the pipelines Metal had to compile — the ones its own cache didn't have, or no longer has room for — in a cache of Silo's own, and uses them at the next launch. Launches from Steam for macOS only, GPTK only. Being tested." = "Conserva in una cache di Silo le pipeline che Metal ha dovuto compilare (quelle che la sua cache non aveva, o per cui non ha più spazio) e le riusa all'avvio successivo. Solo per gli avvii da Steam per macOS, solo GPTK. In prova.";
+"Keeps the pipelines Metal had to compile — the ones its own cache didn't have, or no longer has room for — in a cache of Silo's own, and uses them at the next launch. After a macOS update it starts again, and the old one is removed by itself at the game's next launch. Launches from Steam for macOS only, GPTK only. Being tested." = "Conserva in una cache di Silo le pipeline che Metal ha dovuto compilare (quelle che la sua cache non aveva, o per cui non ha più spazio) e le riusa all'avvio successivo. Dopo un aggiornamento di macOS riparte da zero, e quella vecchia si cancella da sola al successivo avvio del gioco. Solo per gli avvii da Steam per macOS, solo GPTK. In prova.";
 "D3DMetal (translated shaders)" = "D3DMetal (shader tradotti)";
 "No game has a cache." = "Nessun gioco ha una cache.";
 "Looking for the games' caches…" = "Ricerca delle cache dei giochi…";

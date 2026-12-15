@@ -123,6 +123,10 @@ public struct NativeSteamLauncher: Sendable {
             overlay.append(cache)
             extraEnvironment.merge(PipelineCache.environment(appID: app.appID)) { _, cache in cache }
             log("pipeline cache: on, \(PipelineCache.folder(forID: String(app.appID)).path)")
+            // Archives kept for an earlier macOS build are never read again: gone at the first launch after an update.
+            for name in PipelineCache.removeOtherBuilds(forID: String(app.appID)) {
+                log("pipeline cache: removed \(name) (another macOS build)")
+            }
         }
         let runner: ProcessRunning = overlay.isEmpty ? self.runner
             : SteamLibrariesRunner(base: self.runner, libraries: overlay.map(\.path).joined(separator: ":"),

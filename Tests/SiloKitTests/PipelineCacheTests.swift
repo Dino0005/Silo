@@ -37,6 +37,44 @@ struct PipelineCacheTests {
         #expect(ShaderCache.status(forID: "1778820", cacheRoot: tmp.url).pipelines.bytes == 0)
     }
 
+    @Test("The build suffix is the library's sanitized macOS version")
+    func buildSuffix() {
+        #expect(PipelineCache.buildSuffix(osVersion: "Version 27.3 (Build 26C62)") == "-Version_27_3__Build_26C62_")
+        // The folder measured on this Mac before the update.
+        #expect("Apple_M3_Pro-Version_27_2_1__Build_26B131_"
+            .hasSuffix(PipelineCache.buildSuffix(osVersion: "Version 27.2.1 (Build 26B131)")))
+    }
+
+    @Test("After a macOS update the archives of earlier builds go; the current build's and the other games' stay")
+    func removeOtherBuilds() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let folder = PipelineCache.folder(forID: "1778820", cacheRoot: tmp.url)
+        let other = PipelineCache.folder(forID: "1659420", cacheRoot: tmp.url)
+        for sub in ["Apple_M3_Pro-Version_27_2_1__Build_26B131_/archive-1-0.bin",
+                    "Apple_M3_Pro-Version_27_3__Build_26C62_/archive-2-0.bin",
+                    "Apple_M3_Pro-Version_27_1__Build_26A1_/classic/ab/ab-1-0.bin"] {
+            for base in [folder, other] {
+                let file = base.appendingPathComponent(sub)
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(count: 10).write(to: file)
+            }
+        }
+        // Something that isn't a build folder is not touched.
+        try Data(count: 1).write(to: folder.appendingPathComponent("notes.txt"))
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("misc"), withIntermediateDirectories: true)
+
+        let removed = PipelineCache.removeOtherBuilds(forID: "1778820", osVersion: "Version 27.3 (Build 26C62)",
+                                                      cacheRoot: tmp.url)
+        #expect(removed == ["Apple_M3_Pro-Version_27_1__Build_26A1_", "Apple_M3_Pro-Version_27_2_1__Build_26B131_"])
+        let left = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+        #expect(left == ["Apple_M3_Pro-Version_27_3__Build_26C62_", "misc", "notes.txt"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: other.path).count == 3)
+        // Nothing to do the next time, and a game with no cache folder is fine.
+        #expect(PipelineCache.removeOtherBuilds(forID: "1778820", osVersion: "Version 27.3 (Build 26C62)",
+                                                cacheRoot: tmp.url).isEmpty)
+        #expect(PipelineCache.removeOtherBuilds(forID: "42", cacheRoot: tmp.url).isEmpty)
+    }
+
     @Test("A config written before the switch existed reads it as off, and it round-trips")
     func decoding() throws {
         let old = try JSONDecoder().decode(EnvFlags.self, from: Data(#"{"syncMode":"msync"}"#.utf8))

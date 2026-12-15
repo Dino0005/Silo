@@ -535,7 +535,7 @@
 "Clear…" = "Clear…";
 "Clear All…" = "Clear All…";
 "Silo's pipeline cache" = "Silo's pipeline cache";
-"Keeps the pipelines Metal had to compile — the ones its own cache didn't have, or no longer has room for — in a cache of Silo's own, and uses them at the next launch. Launches from Steam for macOS only, GPTK only. Being tested." = "Keeps the pipelines Metal had to compile — the ones its own cache didn't have, or no longer has room for — in a cache of Silo's own, and uses them at the next launch. Launches from Steam for macOS only, GPTK only. Being tested.";
+"Keeps the pipelines Metal had to compile — the ones its own cache didn't have, or no longer has room for — in a cache of Silo's own, and uses them at the next launch. After a macOS update it starts again, and the old one is removed by itself at the game's next launch. Launches from Steam for macOS only, GPTK only. Being tested." = "Keeps the pipelines Metal had to compile — the ones its own cache didn't have, or no longer has room for — in a cache of Silo's own, and uses them at the next launch. After a macOS update it starts again, and the old one is removed by itself at the game's next launch. Launches from Steam for macOS only, GPTK only. Being tested.";
 "D3DMetal (translated shaders)" = "D3DMetal (translated shaders)";
 "No game has a cache." = "No game has a cache.";
 "Looking for the games' caches…" = "Looking for the games' caches…";

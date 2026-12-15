@@ -318,7 +318,7 @@ struct ShaderCacheSection: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Toggle("Silo's pipeline cache", isOn: pipelineCache)
                         .gamepadOption("Silo's pipeline cache", isOn: pipelineCache)
-                    Text("Keeps the pipelines Metal had to compile — the ones its own cache didn't have, or no longer has room for — in a cache of Silo's own, and uses them at the next launch. Launches from Steam for macOS only, GPTK only. Being tested.")
+                    Text("Keeps the pipelines Metal had to compile — the ones its own cache didn't have, or no longer has room for — in a cache of Silo's own, and uses them at the next launch. After a macOS update it starts again, and the old one is removed by itself at the game's next launch. Launches from Steam for macOS only, GPTK only. Being tested.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
