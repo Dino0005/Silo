@@ -23,6 +23,8 @@ the commit message says why.
 - **Silo's pipeline cache cleans up after a macOS update.** It keeps one folder per macOS version and never reads the
   old one again, which stayed on disk (2 GB for TEKKEN 8). The game's first launch on the new version now removes the
   folders of earlier versions; the option's description says so.
+- **The release is built with Xcode 27.3 and the macOS 27.3 SDK** (was 27.2), the same SDK as local builds. GitHub's
+  `xcode-27` image now carries only 27.3.
 
 ### Fixed
 - **Mission Control and Cmd-Tab with a full-screen game at another resolution.** Wine switched the Mac's display mode
