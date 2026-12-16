@@ -1,57 +1,40 @@
-# Silo 0.8.3
+# Silo 0.8.4
 
-Copy protection under Rosetta, 32-bit DirectX 11 games at full speed on DXMT, DualSense haptics in Marvel's
-Spider-Man 2, and controller navigation in a game's details.
+Mission Control and Cmd-Tab with full-screen games, smoother 32-bit games under Rosetta, and DXMT v0.81.
 
-**Reinstall Wine and DXMT** (Settings → Wine and Settings → DXMT: Remove, then Install): most of this release lives
-in the new builds of both.
+**Reinstall Wine and DXMT** (Settings → Wine and Settings → DXMT: Remove, then Install): the Mission Control mouse
+fix and the new DEP option live in the new Wine build, and DXMT moves to v0.81.
 
-## Copy protection under Rosetta (Wine patches 0038–0041)
+## Mission Control and Cmd-Tab with full-screen games
 
-Silo's Wine makes Rosetta's CPU look like the one copy protection such as Denuvo checks for — the CPUID bits it
-expects, CLWB/RDPID emulated, execution breakpoints, the Windows report of a non-canonical address, the `cpuid`
-Rosetta skips after self-modifying code — so those games can start. Written by Hrava and Mathias Kowoll (MacGameFix).
-On for every game; a new per-game switch, **Copy protection → Rosetta CPU fixes** (also on Steam's Compatibility
-page), turns them all off for a game that misbehaves with them. Wine patch 0042 adds MacGameFix's fix for a timer set
-to a practically infinite time, which used to fire at once (found on Forza Horizon 6).
+- **A full-screen game at another resolution no longer turns Mission Control off.** Wine switched the Mac's display
+  mode and captured the screen for it, so Mission Control didn't open and Cmd-Tab hid the game (it vanished from
+  Stage Manager). Silo now has Wine emulate the game's resolution instead: the screen keeps its mode and the game's
+  picture is scaled to it, for games started from Silo and from Steam for macOS alike. Found on Batman: Arkham Knight.
+- **Mission Control frees the mouse from the game (Wine patch 0046).** A game that keeps the mouse inside its window
+  (both Batmans) kept it there in Mission Control too, so no other window could be picked; and any game still reacted
+  to the mouse passing over its window there (a menu selection could change). Now, while Mission Control is open,
+  the mouse is free and the game ignores it; back in the game it works as before.
 
-## 32-bit DirectX 11 games on DXMT (DXMT patch 0007)
+## DEP from the game's executable (32-bit games, Wine patch 0045)
 
-A 32-bit game can't reach Metal's own memory, so DXMT hands Metal memory of its own, and the first touch of each
-page after that stalled for tens of milliseconds. Batman: Arkham Origins went from about 4 to about 120 fps in
-DirectX 11 on an M3 Pro. If you had set `-d3d9` as a workaround, it can go.
+Wine made all of a game's memory executable as soon as it loaded one DLL marked as not DEP-compatible; under Rosetta
+every write to that memory traps, so such games stutter. With the new option on, only the game's `.exe` decides, as
+on Windows. Off by default, on by default for Batman: Arkham Origins (its six such DLLs caused 50–80 ms hitches and
+freezes of several seconds). Shown only in the settings of 32-bit games, also on Steam's Compatibility page once the
+game has been launched.
 
-## DualSense
+## Changed
 
-- **HD haptics in Marvel's Spider-Man 2 with Steam Input off (Wine patch 0043).** Sony's pad library read the
-  container of the wrong device — a Steam virtual pad or an earlier cable connection still in the bottle — so the
-  game never found the pad's audio output and didn't vibrate. Wine now lists only present devices, as on Windows;
-  the haptics play over Bluetooth too. Likely helps other games built on Sony's PC SDK.
-- **Controller navigation in a game's details** (Y / △ from the Dashboard): the D-pad or the left stick moves between
-  the buttons, A / ✕ presses the highlighted one, B / ◯ closes. Uninstall and Remove are left out on purpose: they
-  ask for a confirmation a controller can't answer. The details' **Done** button is now **Close**.
-- The **Options** button of a PlayStation controller in the button hints now has its three short lines above the pill,
-  as on the pad.
+- **DXMT v0.81** (was v0.72), the version the latest CrossOver Preview bundles, with Silo's own DXMT patches on top.
+- **Silo's pipeline cache cleans up after a macOS update.** It keeps one folder per macOS version and never reads the
+  old one again, which stayed on disk (2 GB for TEKKEN 8). The game's first launch on the new version now removes the
+  folders of earlier versions.
 
 ## Fixed
 
-- **A full-screen game no longer stays on top after Cmd-Tab (Wine patch 0044).** The other app was active but hidden
-  behind the game (Batman: Arkham Origins and Arkham Knight); the game now drops behind it and comes back to full
-  screen when you return.
-- **No black start for the first video after a Wine install.** GStreamer catalogued its plugins in the middle of the
-  first video a game played (FATAL FURY's intro stayed black behind its sound, then ran late). Silo now builds that
-  catalogue in the background right after installing Wine, for DXMT games' copy of Wine too.
-- **Less CPU work per frame in games started from Steam for macOS:** Silo's fix for Steam's overlay no longer looks up
-  the caller of every render pass.
-- **UNCHARTED: The Lost Legacy** now runs as the game too: its name and icon in the Dock and Stage Manager, and it
-  comes to the front instead of staying behind Steam.
-- **God of War:** no more white specks on the brambles that block chests (Depth fix).
-- **The UNCHARTED and Spider-Man 2 fixes no longer touch the game's folder:** their `d3d12.dll` now goes in the
-  bottle, so Steam's file checks and updates never meet a file the game didn't ship. The first launch tidies up what
-  an older Silo left there.
-- **A game's details** no longer flicker under the pointer, and show a scroll bar only when there is something to
-  scroll.
-- **Recently Played** lists every game: one never started sits at the end, marked "Never played".
+- Choosing a file from Settings (e.g. a GPTK `.dmg`) no longer leaves the Settings window behind the library.
+- "Imported GPTK-…" is now translated.
 
 ## Known issues
 

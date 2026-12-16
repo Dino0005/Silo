@@ -8,7 +8,7 @@ Upstream commits are integrated selectively — each one judged on its own, seve
 (DXVK is irrelevant to a library with no DirectX 9 titles). Where a port diverges from upstream's version,
 the commit message says why.
 
-## Unreleased
+## 0.8.4
 
 ### Added
 - **DEP from the game's executable** (32-bit games, Wine patch 0045). Wine made all of a game's memory executable as
