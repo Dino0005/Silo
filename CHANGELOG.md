@@ -8,7 +8,7 @@ Upstream commits are integrated selectively — each one judged on its own, seve
 (DXVK is irrelevant to a library with no DirectX 9 titles). Where a port diverges from upstream's version,
 the commit message says why.
 
-## Unreleased
+## 0.8.5
 
 ### Fixed
 - **Steam for macOS's update of 2026-12-14 broke Silo's integration.** The client now keeps its app cache in 256 files
