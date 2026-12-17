@@ -3,6 +3,7 @@ import AppKit
 
 /// The **Steam for macOS** settings tab (`NativeSteamSettingsModel`): play Windows games from macOS Steam through Silo.
 struct NativeSteamSettingsView: View {
+    @Environment(AppEnvironment.self) private var env
     @ViewState private var model = NativeSteamSettingsModel()
     @ViewState private var confirmingBottleRemoval = false
     /// "Use Steam for macOS in Silo" (`MacSteamHandoff`): the library's Steam actions go to macOS Steam.
@@ -12,7 +13,12 @@ struct NativeSteamSettingsView: View {
         Form {
             Section {
                 Toggle(isOn: Binding(get: { model.status.enabled },
-                                     set: { on in Task { await model.setEnabled(on) } })) {
+                                     set: { on in Task {
+                                         await model.setEnabled(on)
+                                         // Just switched on: "Steam (Silo)" has no grant yet — the library's guide
+                                         // shows how to give it (macOS 27.3 no longer asks by itself).
+                                         if on, model.status.enabled { await env.checkSteamLauncherAccess() }
+                                     } })) {
                     Text("Use Steam for macOS")
                     SettingsDescription("Play your Windows games from Steam for macOS: Silo installs “Steam (Silo)” in your Applications folder — open Steam from there — and becomes Steam’s compatibility tool for every Windows game.")
                 }
@@ -46,7 +52,7 @@ struct NativeSteamSettingsView: View {
             } header: {
                 Text("Steam for macOS")
             } footer: {
-                Text("When you turn this on, macOS asks: «“Steam (Silo).app” would like to control this Mac and access your data». Choose Open System Settings and switch on “Steam (Silo)”, already listed under Privacy & Security → Device Control and Data Access — without it the DualSense doesn’t work through Steam Input. After a Silo update that changes the app, macOS asks again. Turning this off needs Steam closed; Windows games stay protected until you remove their library from Steam.")
+                Text("When you turn this on, Silo shows how to allow “Steam (Silo)” under Privacy & Security → System & App Protection Override — without it the DualSense doesn’t work through Steam Input. After a Silo update that changes the app, Silo asks again. Turning this off needs Steam closed; Windows games stay protected until you remove their library from Steam.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 

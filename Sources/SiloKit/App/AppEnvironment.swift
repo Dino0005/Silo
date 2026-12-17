@@ -64,6 +64,44 @@ public final class AppEnvironment {
         }
     }
     private var isBootstrapping = false
+
+    // MARK: Steam (Silo)'s privacy grant (Steam inherits it; without it Steam Input has no virtual pad)
+
+    /// "Steam (Silo)" lacks its grant: drives the guide window in the library. macOS 27.3 no longer prompts for it
+    /// nor lists the app, so Silo's own window is the only guide the user gets.
+    public var steamLauncherNeedsAccess = false
+    /// The guide sent the user to System Settings and is waiting for the grant.
+    public private(set) var steamLauncherAccessWaiting = false
+
+    /// Asks "Steam (Silo)" whether it has its grant and shows the guide when it hasn't (nothing when Steam for macOS
+    /// is off or the launcher gave no answer).
+    public func checkSteamLauncherAccess() async {
+        if await NativeSteamSetup(paths: paths, runner: runner).launcherHasAccess() == false {
+            steamLauncherNeedsAccess = true
+        }
+    }
+
+    /// The guide's button: System Settings at the grant's list (where "+" offers "Steam (Silo)" under Recently
+    /// Requested, since the check that opened the guide asked for the grant), then a check every few seconds, for as long as the
+    /// guide is open (macOS's own sheets can take the user minutes), that closes it once macOS counts the app as allowed.
+    public func openSteamLauncherAccessSettings() {
+        let setup = NativeSteamSetup(paths: paths, runner: runner)
+        NSWorkspace.shared.open(SteamLauncherApp.privacySettingsURL)
+        guard !steamLauncherAccessWaiting else { return }
+        steamLauncherAccessWaiting = true
+        Task {
+            defer { steamLauncherAccessWaiting = false }
+            while steamLauncherNeedsAccess {                     // until allowed, or closed with "Later"
+                try? await Task.sleep(for: .seconds(3))
+                guard steamLauncherNeedsAccess else { return }
+                if await setup.launcherHasAccess() == true {
+                    steamLauncherNeedsAccess = false
+                    gameLibrary.setStatus(String(localized: "“Steam (Silo)” is allowed: Steam Input works with your controller."))
+                    return
+                }
+            }
+        }
+    }
     /// A deep link (from a Desktop shortcut) that arrived before the app finished bootstrapping — the library
     /// isn't loaded yet, so we hold it and route it the moment `bootstrap()` completes. At most one is kept
     /// (the newest click wins); a link that arrives once bootstrapped routes immediately, never queued.
@@ -447,14 +485,14 @@ public final class AppEnvironment {
         // An earlier Silo's guard, under upstream's label: gone, so the repoint below installs it under ours.
         await LegacyIdentifiers.retireGuard(home: FileManager.default.homeDirectoryForCurrentUser, runner: runner)
         if let done = try? await NativeSteamSetup(paths: paths).repointIfMoved(), !done.isEmpty {
-            if NativeSteamSetup.launcherRewritten(done) {
-                gameLibrary.setStatus(String(localized:
-                    "“Steam (Silo)” was updated: allow it again when macOS asks (Privacy & Security → Device Control and Data Access)."),
-                    actionable: true)   // not sticky: macOS's own prompt is what guides the user; Silo can't see the grant
-            } else {
+            // A rewritten "Steam (Silo)" lost its grant: the check below brings up the guide.
+            if !NativeSteamSetup.launcherRewritten(done) {
                 gameLibrary.setStatus(String(localized: "Silo was moved: Steam for macOS now uses this copy."))
             }
         }
+        // Steam (Silo) without its grant (rewritten just now, or never allowed): guide the user. In the background —
+        // the answer takes up to ~5 s when the grant is missing.
+        Task { await checkSteamLauncherAccess() }
         await updates.checkForUpdate()   // best-effort; nil updateCheck on offline
         // Say so in the library rather than only in Settings, which nobody opens by chance. The line
         // clears itself after a few seconds like every other status; the dot on the Settings button is

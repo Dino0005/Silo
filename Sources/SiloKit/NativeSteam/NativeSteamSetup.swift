@@ -161,6 +161,33 @@ public struct NativeSteamSetup: Sendable {
         return try await enable(fileManager: fileManager)
     }
 
+    // MARK: - Steam (Silo)'s privacy grant
+
+    /// Where "Steam (Silo)" writes whether it has its grant (`SteamLauncherApp.requestAccessFlag`).
+    var launcherAccessReport: URL { paths.supportDir.appendingPathComponent("steam-launcher-access") }
+
+    /// The launcher's answer: "granted" → true, "missing" → false, anything else (an older launcher wrote nothing) → nil.
+    static func parseLauncherAccess(_ text: String?) -> Bool? {
+        switch text?.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "granted": true
+        case "missing": false
+        default: nil
+        }
+    }
+
+    /// Whether macOS counts "Steam (Silo)" as allowed: only the app itself can ask, so it is started through
+    /// LaunchServices (its own request, not Silo's) and waited for — up to about 5 s when the grant is missing.
+    /// nil when Steam for macOS is off, the app isn't there, or it gave no answer.
+    public func launcherHasAccess(fileManager: FileManager = .default) async -> Bool? {
+        guard isEnabled, fileManager.fileExists(atPath: launcherAppURL.path) else { return nil }
+        try? fileManager.removeItem(at: launcherAccessReport)
+        _ = try? await runner.run(executable: URL(fileURLWithPath: "/usr/bin/open"),
+                                  arguments: ["-n", "-W", launcherAppURL.path, "--args", SteamLauncherApp.requestAccessFlag,
+                                              launcherAccessReport.path],
+                                  environment: [:], currentDirectory: nil)
+        return Self.parseLauncherAccess(try? String(contentsOf: launcherAccessReport, encoding: .utf8))
+    }
+
     /// Whether `enable()`'s report says "Steam (Silo)" was rewritten — its privacy grant must then be given again.
     public static func launcherRewritten(_ done: [String]) -> Bool { done.contains { $0.hasPrefix("Steam (Silo) written") } }
 

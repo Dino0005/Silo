@@ -2,6 +2,18 @@ import Foundation
 import Testing
 @testable import SiloKit
 
+/// The launcher's next answer, changed by the test while the fake runner reads it. `@unchecked` is safe: every access
+/// goes through the lock (a test double, as CLAUDE.md allows).
+private final class Answer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var text: String
+    init(_ text: String) { self.text = text }
+    var value: String {
+        get { lock.withLock { text } }
+        set { lock.withLock { text = newValue } }
+    }
+}
+
 struct NativeSteamSetupTests {
     /// A home with a Silo.app that carries the launcher and the Steam library, and a Steam folder.
     static func fixture(_ tmp: TempDir) throws -> (setup: NativeSteamSetup, fake: FakeProcessRunner) {
@@ -59,6 +71,34 @@ struct NativeSteamSetupTests {
         #expect(moved.partsFromAnotherSilo().isEmpty)
         #expect(old.partsFromAnotherSilo() == ["compatibility tool", "guard", "Steam (Silo)"])
         #expect(fake.invocations.contains { $0.arguments.first == "bootstrap" })
+    }
+
+    @Test("Steam (Silo)'s grant: asked of the app itself, answer read from its report; nil when off or unanswered")
+    func launcherAccess() async throws {
+        #expect(NativeSteamSetup.parseLauncherAccess("granted\n") == true)
+        #expect(NativeSteamSetup.parseLauncherAccess("missing\n") == false)
+        #expect(NativeSteamSetup.parseLauncherAccess("") == nil)
+        #expect(NativeSteamSetup.parseLauncherAccess(nil) == nil)
+
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (setup, fake) = try Self.fixture(tmp)
+        #expect(await setup.launcherHasAccess() == nil)                  // Steam for macOS off: not asked
+        try await setup.enable()
+        let report = setup.launcherAccessReport
+        // The launcher's answer, as "Steam (Silo)" writes it when started with the report's path.
+        let answer = Answer("missing\n")
+        fake.onRun = { invocation in
+            guard invocation.executable.lastPathComponent == "open", invocation.arguments.contains("-W") else { return }
+            try? answer.value.write(to: report, atomically: true, encoding: .utf8)
+        }
+        #expect(await setup.launcherHasAccess() == false)
+        #expect(fake.invocations.contains {
+            $0.arguments == ["-n", "-W", setup.launcherAppURL.path, "--args", SteamLauncherApp.requestAccessFlag, report.path]
+        })
+        answer.value = "granted\n"
+        #expect(await setup.launcherHasAccess() == true)
+        fake.onRun = nil                                                 // an older launcher: writes nothing
+        #expect(await setup.launcherHasAccess() == nil)                  // a stale answer isn't reused
     }
 
     @Test("Without macOS Steam the switch can't be turned on; Steam.app in either Applications or its client counts")

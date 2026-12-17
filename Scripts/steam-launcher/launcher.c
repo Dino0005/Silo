@@ -1,16 +1,16 @@
 // "Steam (Silo)" — the launcher the user keeps in the Dock (SteamLauncherApp). Starts macOS Steam's real client with
 // Silo's library inside (silo-steam-hook.dylib) and exits. A compiled, signed executable rather than a script so
 // macOS can list it in Privacy & Security: Steam started by it inherits its privacy grants (measured 2026-11-13: with
-// "Controllo del dispositivo e accesso ai dati" off for the starter, Steam Input's virtual gamepad was never created),
+// that grant off for the starter, Steam Input's virtual gamepad was never created),
 // so the user turns it on once for "Steam (Silo)" — and Silo itself never opens.
 //
 // Contents/Resources/silo-steam-hook holds the library's path, written by Silo. Already running → just bring Steam
 // forward. No client or no library → open /Applications/Steam.app the usual way.
 //
-// The grant is Accessibility — what macOS 27 lists under "Controllo del dispositivo e accesso ai dati" (measured
-// 2026-11-15: resetting PostEvent left the entry on; resetting Accessibility removed it). Asking with
-// AXIsProcessTrustedWithOptions(prompt) shows macOS's prompt and lists the app switched off, so the user only has to
-// turn it on (as NotProton does for Steam). CGRequestPostEventAccess from here never prompted (tccd: preflight only).
+// The grant is Accessibility — what macOS 27 listed under "Controllo del dispositivo e accesso ai dati" and 27.3 under
+// "Ignora protezioni di sistema e app" (measured 2026-11-15: resetting PostEvent left the entry on; resetting
+// Accessibility removed it). Up to 27.2 asking with AXIsProcessTrustedWithOptions(prompt) showed macOS's prompt and
+// listed the app switched off; 27.3 does neither, so the user adds the app with "+" (Silo guides it). CGRequestPostEventAccess from here never prompted (tccd: preflight only).
 // Silo runs `--request-access` (ask and exit, Steam not started) when "Steam per macOS" is switched on; a normal
 // start asks too when the grant is missing (macOS shows the prompt only once per app).
 #include <ApplicationServices/ApplicationServices.h>
@@ -61,20 +61,29 @@ static void open_normally(void) {
 }
 
 // Asks macOS for the grant Steam inherits; a no-op once it is given. The prompt is shown only while the process lives
-// on, so the run loop turns for a few seconds after asking.
-static void request_access(void) {
+// on, so the run loop turns for a few seconds after asking. With `report`, writes there whether the grant is there
+// ("granted" / "missing"): only this app can ask macOS that about itself, and macOS 27.3 neither prompts nor lists the
+// app any more (measured 2026-12-17), so Silo reads the answer and guides the user with its own window.
+static void request_access(const char *report) {
     const void *keys[] = { kAXTrustedCheckOptionPrompt };
     const void *values[] = { kCFBooleanTrue };
     CFDictionaryRef options = CFDictionaryCreate(NULL, keys, values, 1, &kCFTypeDictionaryKeyCallBacks,
                                                  &kCFTypeDictionaryValueCallBacks);
     Boolean trusted = AXIsProcessTrustedWithOptions(options);
     CFRelease(options);
+    if (report) {
+        FILE *f = fopen(report, "w");
+        if (f) {
+            fputs(trusted ? "granted\n" : "missing\n", f);
+            fclose(f);
+        }
+    }
     if (!trusted) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 5, false);
 }
 
 int main(int argc, char *args[]) {
     if (argc > 1 && strcmp(args[1], "--request-access") == 0) {
-        request_access();
+        request_access(argc > 2 ? args[2] : NULL);
         return 0;
     }
     const char *home = getenv("HOME");
@@ -133,6 +142,6 @@ int main(int argc, char *args[]) {
     char *argv[] = { client, NULL };
     int status = run(client, argv, envp, dir);
     if (status != 0) open_normally();
-    request_access();
+    request_access(NULL);
     return 0;
 }

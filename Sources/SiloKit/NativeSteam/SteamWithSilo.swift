@@ -84,17 +84,23 @@ public struct SteamWithSilo: Sendable {
 /// The launcher app the user keeps in the Dock instead of Steam's own: `~/Applications/Steam (Silo).app`, Steam's icon,
 /// and a compiled launcher (`Scripts/steam-launcher`, `Contents/Helpers/SiloSteamLauncher` in Silo.app) that starts
 /// Steam's client with Silo's library itself — Silo never opens. A real signed executable, not a script, so macOS can
-/// list it in Privacy & Security: Steam inherits its grants, and without "Controllo del dispositivo e accesso ai dati"
-/// Steam Input's virtual gamepad isn't created (measured 2026-11-13). A background agent (`LSUIElement`).
+/// list it in Privacy & Security: Steam inherits its grants, and without Accessibility (macOS 27.3: "Ignora protezioni di
+/// sistema e app") Steam Input's virtual gamepad isn't created (measured 2026-11-13). A background agent (`LSUIElement`).
 public struct SteamLauncherApp: Sendable {
     public static let fileName = "Steam (Silo).app"
     static let bundleIdentifier = Silo.bundleID + ".steam-launcher"
     static let launcherRelativePath = "Contents/Helpers/SiloSteamLauncher"
     /// The privacy grant Steam inherits from the launcher: Accessibility, listed by macOS 27 as "Controllo del
-    /// dispositivo e accesso ai dati" (measured 2026-11-15 — resetting PostEvent left the entry on).
+    /// dispositivo e accesso ai dati" (measured 2026-11-15 — resetting PostEvent left the entry on) and by 27.3 as
+    /// "Ignora protezioni di sistema e app" (2026-12-17).
     static let privacyService = "Accessibility"
-    /// Ask macOS for that grant and exit, without starting Steam (`Scripts/steam-launcher`).
+    /// Ask macOS for that grant and exit, without starting Steam (`Scripts/steam-launcher`). A path after it gets the
+    /// answer: "granted" or "missing" (`LauncherAccess`).
     static let requestAccessFlag = "--request-access"
+    /// Privacy & Security at that grant's list — on macOS 27.3 "Ignora protezioni di sistema e app" (measured: the
+    /// anchor opens it), where the user adds "Steam (Silo)" with "+" since macOS no longer prompts for it.
+    public static let privacySettingsURL =
+        URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
     static let hookFileName = "silo-steam-hook"
 
     /// The compiled launcher and the library, both from Silo.app.

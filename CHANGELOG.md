@@ -17,6 +17,12 @@ the commit message says why.
   no longer protect Windows games installed or refreshed from then on against deletion. Silo now reads and edits the
   new cache (each file is checked the way Steam checks it) as well as the old one, and the Windows Steam in the bottle
   is read in either layout too. Games protected before the update stayed protected: Steam carried Silo's edits over.
+- **macOS 27.3 moved “Steam (Silo)”'s permission and no longer asks for it.** It now lives in Privacy & Security →
+  System & App Protection Override, and macOS shows no request, so the DualSense stopped working through Steam Input
+  without any sign why. Silo now checks the permission at start (and when Steam for macOS is turned on) and, if it is
+  missing, opens a short guide: System Settings at the right list, “Steam (Silo)” offered under + → Recently Requested,
+  and the full grant (Override System Protections, 5 confirmations — Choose App isn't enough for the controller). The guide closes by
+  itself once the permission is on.
 
 ## 0.8.4
 

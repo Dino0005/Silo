@@ -157,6 +157,10 @@ struct LibraryGridView: View {
             guard showLibrary else { return }
             Task { await lib.refreshPlayDates() }
         }
+        // "Steam (Silo)" without its privacy grant: macOS 27.3 doesn't ask for it, so Silo guides the user.
+        .sheet(isPresented: Binding(
+            get: { env.didBootstrap && env.steamLauncherNeedsAccess },
+            set: { if !$0 { env.steamLauncherNeedsAccess = false } })) { SteamLauncherAccessSheet() }
         .sheet(isPresented: $showAddGame) { AddGameSheet() }
         .sheet(item: $settingsTarget, onDismiss: { formCursor.reset() }) { GameSettingsSheet(game: $0) }
         .sheet(item: $manualSettingsTarget, onDismiss: { formCursor.reset() }) { ManualGameSettingsSheet(game: $0) }

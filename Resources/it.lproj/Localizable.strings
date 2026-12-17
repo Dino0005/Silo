@@ -482,7 +482,7 @@
 /* Steam for macOS settings tab (NativeSteamSettingsView) */
 "Use Steam for macOS" = "Usa Steam per macOS";
 "Play your Windows games from Steam for macOS: Silo installs “Steam (Silo)” in your Applications folder — open Steam from there — and becomes Steam’s compatibility tool for every Windows game." = "Gioca ai tuoi giochi Windows da Steam per macOS: Silo installa “Steam (Silo)” nella cartella Applicazioni (apri Steam da lì) e diventa lo strumento di compatibilità di Steam per ogni gioco Windows.";
-"When you turn this on, macOS asks: «“Steam (Silo).app” would like to control this Mac and access your data». Choose Open System Settings and switch on “Steam (Silo)”, already listed under Privacy & Security → Device Control and Data Access — without it the DualSense doesn’t work through Steam Input. After a Silo update that changes the app, macOS asks again. Turning this off needs Steam closed; Windows games stay protected until you remove their library from Steam." = "Quando lo attivi, macOS chiede: «“Steam (Silo).app” vorrebbe controllare questo Mac e accedere ai tuoi dati». Scegli Apri Impostazioni di Sistema e accendi “Steam (Silo)”, già presente in Privacy e sicurezza → Controllo del dispositivo e accesso ai dati: senza, il DualSense non funziona con Steam Input. Dopo un aggiornamento di Silo che cambia l’app, macOS lo chiede di nuovo. Per disattivare serve Steam chiuso; i giochi Windows restano protetti finché non togli la loro libreria da Steam.";
+"When you turn this on, Silo shows how to allow “Steam (Silo)” under Privacy & Security → System & App Protection Override — without it the DualSense doesn’t work through Steam Input. After a Silo update that changes the app, Silo asks again. Turning this off needs Steam closed; Windows games stay protected until you remove their library from Steam." = "Quando lo attivi, Silo ti mostra come autorizzare «Steam (Silo)» in Privacy e sicurezza → Ignora protezioni di sistema e app: senza, il DualSense non funziona con Steam Input. Dopo un aggiornamento di Silo che cambia l’app, Silo lo richiede. Per disattivare serve Steam chiuso; i giochi Windows restano protetti finché non togli la loro libreria da Steam.";
 "Status" = "Stato";
 "Steam (Silo)" = "Steam (Silo)";
 "Compatibility tool “Silo”" = "Strumento di compatibilità “Silo”";
@@ -502,7 +502,6 @@
 "Only available when Silo runs as an app." = "Disponibile solo quando Silo è avviato come app.";
 "The Steam for macOS bottles were deleted." = "Le bottiglie di Steam per macOS sono state eliminate.";
 "Turn Steam for macOS off and quit Steam and its games first." = "Prima disattiva Steam per macOS e chiudi Steam e i suoi giochi.";
-"“Steam (Silo)” was updated: allow it again when macOS asks (Privacy & Security → Device Control and Data Access)." = "«Steam (Silo)» è stato aggiornato: autorizzalo di nuovo quando macOS lo chiede (Privacy e sicurezza → Controllo del dispositivo e accesso ai dati).";
 "Silo was moved: Steam for macOS now uses this copy." = "Silo è stato spostato: Steam per macOS ora usa questa copia.";
 
 /* Release notes (Settings → Updates → What's New…) */
@@ -586,3 +585,13 @@
 "Updating the bottle for this Wine…" = "Aggiornamento della bottiglia per questo Wine…";
 "Repairing the Media Foundation bottle for this Wine — about a minute…" = "Riparazione della bottiglia Media Foundation per questo Wine: circa un minuto…";
 "%@ started in the normal bottle: the Media Foundation bottle couldn't be repaired. Try Repair in Settings → Media Foundation." = "%@ è partito nella bottiglia normale: non è stato possibile riparare la bottiglia Media Foundation. Prova Ripara in Impostazioni → Media Foundation.";
+"“Steam (Silo)” needs a permission" = "«Steam (Silo)» ha bisogno di un permesso";
+"Without it, Steam Input doesn’t create the controller your games use. macOS doesn’t ask for it by itself, so add it once:" = "Senza, Steam Input non crea il controller che usano i giochi. macOS non lo chiede da solo, quindi aggiungilo una volta:";
+"3. Choose “Override System Protections” (“Choose App” isn’t enough for the controller), confirm the 5 requests, then, to continue, “Allow System & App Protection Override”." = "3. Scegli “Ignora protezioni di sistema” (“Scegli app” per il controller non basta), conferma le 5 richieste, poi per continuare “Consenti di ignorare le protezioni di sistema e app”.";
+"Waiting for the permission…" = "In attesa del permesso…";
+"Later" = "Più tardi";
+"Open System Settings" = "Apri Impostazioni di Sistema";
+"“Steam (Silo)” is allowed: Steam Input works with your controller." = "«Steam (Silo)» è autorizzato: Steam Input funziona con il tuo controller.";
+"1. Click Open System Settings: it opens “System & App Protection Override”." = "1. Fai clic su Apri Impostazioni di Sistema: si apre «Ignora protezioni di sistema e app».";
+"2. Click + under the list and choose “Steam (Silo)” under “Recently Requested”." = "2. Fai clic su + sotto la lista e scegli «Steam (Silo)» in “Richieste recenti”.";
+"When Silo detects the permission, it closes this window." = "Quando Silo rileva il permesso chiude questa finestra.";
