@@ -132,8 +132,8 @@ struct CacheManagerView: View {
             }
             games += manual.map { CacheInventory.Game(id: $0.0, name: $0.1, executables: [$0.2]) }
             // A left-behind game Silo made no app for is named from Steam for macOS's app cache, read once.
-            let appInfo = try? AppInfoCache(contentsOf: FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Application Support/Steam/appcache/appinfo.vdf"))
+            let appInfo = try? AppInfoStore(steamRoot: FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/Steam"))
             return CacheInventory.scan(games: games, hostAppsDir: paths.hostAppsDir, gameAppsDir: paths.gameAppsDir) { id in
                 UInt32(id).flatMap { (try? appInfo?.app($0))??.info.map("common")?.string("name") }
             }

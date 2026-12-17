@@ -13,12 +13,23 @@ import Foundation
 ///   KeyValues blob`) followed by the binary KeyValues of the app.
 /// - v29 only: `u32 count` + `count` NUL-terminated key names; keys inside the blobs are `u32` indexes into it.
 ///
+/// Version 30 (`0x0756442A`, macOS Steam client of 2026-12-14, measured 2026-12-17) splits the cache into 256
+/// files, `appcache/appinfo/appinfo_00.vdf` … `appinfo_ff.vdf` (see `AppInfoStore`). Each one is a complete cache:
+/// - a 44-byte header: `u32 magic`, `u32 universe`, `u32 shard index`, `u32 shard count` (256), `u32 app count`,
+///   `u32 records size` (80 × apps), `u32 key count`, `u32 key table size`, `u32 data size`,
+///   `u32 CRC-32 of records + key table`, `u32 CRC-32 of the header's first 40 bytes`;
+/// - one 80-byte record per app: `u32 appid`, `u32 offset` and `u32 size` of its blob in the data section, then
+///   68 bytes Silo keeps as they are (state, timestamps, token, the content hash Steam compares);
+/// - the key table (NUL-terminated names, as in v29), then the data: per app, the SHA-1 of its KeyValues followed
+///   by the KeyValues themselves, the apps back to back in record order.
+///
 /// Edits are surgical: only the replaced app is re-encoded, every other entry is copied byte for byte, and
 /// the v29 string table is only ever appended to, so existing indexes stay valid.
 /// (Format as documented by SteamDB; the same approach as mont127/Neutron's `appinfo_write.py`, Apache-2.0.)
 public struct AppInfoCache: Sendable {
     public static let magicV28: UInt32 = 0x0756_4428
     public static let magicV29: UInt32 = 0x0756_4429
+    public static let magicV30: UInt32 = 0x0756_442A
     static let headerSize = 60
     /// Byte offsets inside an app's 60-byte header.
     static let changeNumberOffset = 36
@@ -30,9 +41,11 @@ public struct AppInfoCache: Sendable {
         case badTag(UInt8, at: Int)
         case badKeyIndex(UInt32)
         case appNotFound(UInt32)
+        case badShard
     }
 
-    /// One app's entry: its raw 60-byte header and its KeyValues tree (the `appinfo` map and anything beside it).
+    /// One app's entry: its raw header (v28/v29: the 60 bytes before the KeyValues; v30: the record's 68 bytes after
+    /// id, offset and size) and its KeyValues tree (the `appinfo` map and anything beside it).
     public struct App: Sendable, Equatable {
         public var appID: UInt32
         public var header: Data
@@ -52,6 +65,7 @@ public struct AppInfoCache: Sendable {
             }
         }
 
+        /// v28/v29 headers only.
         public var changeNumber: UInt32 {
             get { header.readUInt32(at: AppInfoCache.changeNumberOffset) }
             set { header.writeUInt32(newValue, at: AppInfoCache.changeNumberOffset) }
@@ -62,17 +76,64 @@ public struct AppInfoCache: Sendable {
     public let universe: UInt32
     private(set) var strings: [String]
     private let data: Data
-    /// (app id, byte range of the whole entry including the id and size words).
+    /// (app id, byte range of the whole entry including the id and size words; v30: of the app's blob).
     private let slots: [(appID: UInt32, range: Range<Int>)]
+    /// v30 only: each app's 80-byte record, in slot order, and the file's shard index and count.
+    private let records: [Data]
+    private let shardIndex: UInt32
+    private let shardCount: UInt32
 
     public var appIDs: [UInt32] { slots.map(\.appID) }
+
+    /// Keys inside the blobs are indexes into a key table (v29, v30), not inline strings (v28).
+    private var keysByIndex: Bool { magic != Self.magicV28 }
+
+    static let v30HeaderSize = 44
+    static let v30RecordSize = 80
 
     public init(data: Data) throws {
         self.data = data
         var r = Reader(data: data, pos: 0)
         magic = try r.u32()
         universe = try r.u32()
-        guard magic == Self.magicV28 || magic == Self.magicV29 else { throw Failure.unsupportedMagic(magic) }
+        guard magic == Self.magicV28 || magic == Self.magicV29 || magic == Self.magicV30 else {
+            throw Failure.unsupportedMagic(magic)
+        }
+        if magic == Self.magicV30 {
+            shardIndex = try r.u32()
+            shardCount = try r.u32()
+            let count = Int(try r.u32())
+            let recordsSize = Int(try r.u32())
+            let keyCount = Int(try r.u32())
+            let keysSize = Int(try r.u32())
+            let dataSize = Int(try r.u32())
+            let keysStart = Self.v30HeaderSize + recordsSize
+            let dataStart = keysStart + keysSize
+            guard recordsSize == count * Self.v30RecordSize, dataStart + dataSize == data.count else {
+                throw Failure.badShard
+            }
+            var t = Reader(data: data, pos: keysStart)
+            var strings: [String] = []
+            strings.reserveCapacity(keyCount)
+            for _ in 0..<keyCount { strings.append(try t.cString()) }
+            guard t.pos == dataStart else { throw Failure.badShard }
+            self.strings = strings
+            var slots: [(UInt32, Range<Int>)] = [], records: [Data] = []
+            for i in 0..<count {
+                let at = Self.v30HeaderSize + i * Self.v30RecordSize
+                let record = data.subdata(in: (data.startIndex + at)..<(data.startIndex + at + Self.v30RecordSize))
+                let offset = Int(record.readUInt32(at: 4)), size = Int(record.readUInt32(at: 8))
+                guard size >= 21, offset + size <= dataSize else { throw Failure.truncated(at: at) }
+                slots.append((record.readUInt32(at: 0), (dataStart + offset)..<(dataStart + offset + size)))
+                records.append(record)
+            }
+            self.slots = slots
+            self.records = records
+            return
+        }
+        shardIndex = 0
+        shardCount = 0
+        records = []
         var endOfApps = data.count
         var strings: [String] = []
         if magic == Self.magicV29 {
@@ -104,7 +165,12 @@ public struct AppInfoCache: Sendable {
 
     /// The parsed entry for `appID`, or nil when the cache has no such app.
     public func app(_ appID: UInt32) throws -> App? {
-        guard let slot = slots.first(where: { $0.appID == appID }) else { return nil }
+        guard let i = slots.firstIndex(where: { $0.appID == appID }) else { return nil }
+        let slot = slots[i]
+        if magic == Self.magicV30 {
+            var r = Reader(data: data, pos: slot.range.lowerBound + 20)
+            return App(appID: appID, header: records[i].subdata(in: 12..<Self.v30RecordSize), root: try readMap(&r))
+        }
         let headerStart = slot.range.lowerBound + 8
         let header = data.subdata(in: headerStart..<(headerStart + Self.headerSize))
         var r = Reader(data: data, pos: headerStart + Self.headerSize)
@@ -120,6 +186,15 @@ public struct AppInfoCache: Sendable {
         }
         var copy = self
         let blob = copy.encodeMap(app.root)
+        if magic == Self.magicV30 {
+            var record = records[index]
+            if app.header.count == Self.v30RecordSize - 12 { record.replaceSubrange(12..<Self.v30RecordSize, with: app.header) }
+            var blobs = slots.map { data.subdata(in: $0.range) }
+            blobs[index] = Data(Insecure.SHA1.hash(data: blob)) + blob
+            var all = records
+            all[index] = record
+            return copy.assembleV30(records: all, blobs: blobs)
+        }
         var header = app.header
         header.replaceSubrange(Self.blobSHA1Offset..<(Self.blobSHA1Offset + 20),
                                with: Data(Insecure.SHA1.hash(data: blob)))
@@ -138,8 +213,21 @@ public struct AppInfoCache: Sendable {
     }
 
     /// A brand-new cache file holding `apps` — used by tests to build fixtures, never against Steam's own file.
+    /// v30: one shard (index 0 of 256); each app's header is its record's 68 bytes after id, offset and size.
     public static func encode(magic: UInt32 = magicV29, universe: UInt32 = 1, apps: [App]) -> Data {
         var cache = AppInfoCache(magic: magic, universe: universe)
+        if magic == magicV30 {
+            var records: [Data] = [], blobs: [Data] = []
+            for app in apps {
+                let blob = cache.encodeMap(app.root)
+                var record = Data(count: v30RecordSize)
+                record.writeUInt32(app.appID, at: 0)
+                if app.header.count == v30RecordSize - 12 { record.replaceSubrange(12..<v30RecordSize, with: app.header) }
+                records.append(record)
+                blobs.append(Data(Insecure.SHA1.hash(data: blob)) + blob)
+            }
+            return cache.assembleV30(records: records, blobs: blobs)
+        }
         var body = Data()
         for app in apps {
             let blob = cache.encodeMap(app.root)
@@ -160,6 +248,38 @@ public struct AppInfoCache: Sendable {
         strings = []
         data = Data()
         slots = []
+        records = []
+        shardIndex = 0
+        shardCount = magic == Self.magicV30 ? 256 : 0
+    }
+
+    /// A v30 shard from its records (offsets and sizes rewritten here) and blobs (SHA-1 + KeyValues), in order.
+    private func assembleV30(records: [Data], blobs: [Data]) -> Data {
+        var recordBytes = Data(), offset: UInt32 = 0
+        for (record, blob) in zip(records, blobs) {
+            var r = record
+            r.writeUInt32(offset, at: 4)
+            r.writeUInt32(UInt32(blob.count), at: 8)
+            recordBytes.append(r)
+            offset += UInt32(blob.count)
+        }
+        var keys = Data()
+        for s in strings {
+            keys.append(Data(s.utf8))
+            keys.append(0)
+        }
+        var header = Data()
+        for value in [magic, universe, shardIndex, shardCount, UInt32(records.count), UInt32(recordBytes.count),
+                      UInt32(strings.count), UInt32(keys.count), offset] {
+            header.appendUInt32(value)
+        }
+        header.appendUInt32(CRC32.checksum(recordBytes + keys))
+        header.appendUInt32(CRC32.checksum(header))
+        var out = header
+        out.append(recordBytes)
+        out.append(keys)
+        for blob in blobs { out.append(blob) }
+        return out
     }
 
     private func assemble(body: Data) -> Data {
@@ -183,7 +303,7 @@ public struct AppInfoCache: Sendable {
     // MARK: - KeyValues
 
     private func readKey(_ r: inout Reader) throws -> String {
-        guard magic == Self.magicV29 else { return try r.cString() }
+        guard keysByIndex else { return try r.cString() }
         let index = try r.u32()
         guard Int(index) < strings.count else { throw Failure.badKeyIndex(index) }
         return strings[Int(index)]
@@ -229,7 +349,7 @@ public struct AppInfoCache: Sendable {
     private mutating func encode(_ entries: [BinaryKVEntry], into out: inout Data) {
         for entry in entries {
             out.append(entry.value.tag)
-            if magic == Self.magicV29 {
+            if keysByIndex {
                 out.appendUInt32(keyIndex(entry.key))
             } else {
                 out.append(Data(entry.key.utf8))
@@ -252,6 +372,21 @@ public struct AppInfoCache: Sendable {
                 out.appendInt64(v)
             }
         }
+    }
+}
+
+/// The CRC-32 (IEEE, zlib's) that guards a v30 shard's header and tables.
+enum CRC32 {
+    private static let table: [UInt32] = (0..<256).map { n in
+        var c = UInt32(n)
+        for _ in 0..<8 { c = c & 1 != 0 ? 0xEDB8_8320 ^ (c >> 1) : c >> 1 }
+        return c
+    }
+
+    static func checksum(_ data: Data) -> UInt32 {
+        var c: UInt32 = 0xFFFF_FFFF
+        for byte in data { c = table[Int((c ^ UInt32(byte)) & 0xFF)] ^ (c >> 8) }
+        return c ^ 0xFFFF_FFFF
     }
 }
 

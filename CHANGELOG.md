@@ -8,6 +8,16 @@ Upstream commits are integrated selectively — each one judged on its own, seve
 (DXVK is irrelevant to a library with no DirectX 9 titles). Where a port diverges from upstream's version,
 the commit message says why.
 
+## Unreleased
+
+### Fixed
+- **Steam for macOS's update of 2026-12-14 broke Silo's integration.** The client now keeps its app cache in 256 files
+  (`appcache/appinfo/appinfo_00.vdf` … `appinfo_ff.vdf`, a new format) instead of the single `appinfo.vdf`. Silo
+  couldn't read it, so the Compatibility page and the Apple / Windows library filters disappeared, and the guard could
+  no longer protect Windows games installed or refreshed from then on against deletion. Silo now reads and edits the
+  new cache (each file is checked the way Steam checks it) as well as the old one, and the Windows Steam in the bottle
+  is read in either layout too. Games protected before the update stayed protected: Steam carried Silo's edits over.
+
 ## 0.8.4
 
 ### Added

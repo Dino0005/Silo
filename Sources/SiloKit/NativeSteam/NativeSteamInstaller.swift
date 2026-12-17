@@ -39,8 +39,19 @@ public struct NativeSteamInstaller: Sendable {
         self.isSteamRunning = isSteamRunning
     }
 
-    public var appInfoURL: URL { steamRoot.appendingPathComponent("appcache/appinfo.vdf") }
+    /// Steam's app cache as it is now: `appcache/appinfo.vdf`, or the shard folder `appcache/appinfo` of the client
+    /// of 2026-12-14 on (`AppInfoStore`).
+    public func appInfo() throws -> AppInfoStore {
+        do { return try AppInfoStore(steamRoot: steamRoot) } catch AppInfoStore.Failure.noCache { throw Failure.noAppInfoCache }
+    }
+
+    /// Where Silo keeps its untouched copy of Steam's cache: `appinfo.orig.vdf`, or the folder `appinfo.orig` for
+    /// a sharded cache (a new copy is made the first time Silo edits the new layout).
     public var originalBackupURL: URL { backupDir.appendingPathComponent("appinfo.orig.vdf") }
+    public var originalShardsBackupURL: URL { backupDir.appendingPathComponent("appinfo.orig", isDirectory: true) }
+    func originalBackupURL(for store: AppInfoStore) -> URL {
+        store.isSharded ? originalShardsBackupURL : originalBackupURL
+    }
 
     /// The launcher script: hands Steam's arguments (and its working directory, the game's install dir) to
     /// the Silo binary. Rewritten on every install, so it follows Silo if the app is moved.
@@ -101,22 +112,26 @@ public struct NativeSteamInstaller: Sendable {
         }
     }
 
-    /// Puts back Steam's own entry for each app, taken from an untouched `appinfo.vdf` (e.g. `originalBackupURL`):
+    /// Puts back Steam's own entry for each app, taken from an untouched cache — an `appinfo.vdf` or a shard folder
+    /// (e.g. `originalBackupURL`):
     /// undoes every Silo edit for those games. Only with Steam closed. Returns the ids restored; ids missing from
     /// either cache are skipped.
     /// ⚠️ An installed Windows game restored this way is unprotected until the guard's next pass.
     @discardableResult
     public func restoreOriginal(_ appIDs: [UInt32], from pristine: URL) throws -> [UInt32] {
         guard !isSteamRunning() else { throw Failure.steamRunning }
-        guard var data = try? Data(contentsOf: appInfoURL) else { throw Failure.noAppInfoCache }
-        let source = try AppInfoCache(contentsOf: pristine)
+        var store = try appInfo()
+        let source = try AppInfoStore(at: pristine)
         var restored: [UInt32] = []
         for id in appIDs {
-            guard let original = try source.app(id), try AppInfoCache(data: data).app(id) != nil else { continue }
-            data = try AppInfoCache(data: data).replacing(original)
+            guard let original = try source.app(id), var current = try store.app(id) else { continue }
+            // The whole entry when both caches have the same layout; across layouts (a v29 backup, a v30 cache)
+            // only its content — the header stays the current file's own.
+            if original.header.count == current.header.count { current = original } else { current.root = original.root }
+            try store.replace(current)
             restored.append(id)
         }
-        if !restored.isEmpty { try data.write(to: appInfoURL, options: .atomic) }
+        if !restored.isEmpty { try store.write() }
         return restored
     }
 
@@ -138,7 +153,7 @@ public struct NativeSteamInstaller: Sendable {
     /// (`common.oslist` has `windows` — Silo only ever adds `macos`, so this is the original platform list).
     /// Readable while Steam runs (it rewrites the file as it goes).
     public func windowsGameIDsInCache() throws -> (windowsOnly: [UInt32], windowsBuild: [UInt32], all: [UInt32]) {
-        let cache = try AppInfoCache(contentsOf: appInfoURL)
+        let cache = try appInfo()
         var only: [UInt32] = [], build: [UInt32] = []
         for id in cache.appIDs {
             guard let info = try cache.app(id)?.info else { continue }
@@ -152,7 +167,7 @@ public struct NativeSteamInstaller: Sendable {
     /// so stock macOS Steam refuses to install them ("Invalid platform"). Their Install goes through Silo
     /// (`SteamInstallWithSilo`). Readable while Steam runs.
     public func windowsGamesNeedingSilo() throws -> [UInt32] {
-        let cache = try AppInfoCache(contentsOf: appInfoURL)
+        let cache = try appInfo()
         return try cache.appIDs.filter { id in
             guard let info = try cache.app(id)?.info, AppInfoPatcher.isWindowsGame(info) else { return false }
             return !(info.map("common")?.string("oslist") ?? "").osList.contains("macos")
@@ -161,7 +176,7 @@ public struct NativeSteamInstaller: Sendable {
 
     /// The installed apps that are Windows games (`AppInfoPatcher.isWindowsGame`), read from Steam's cache.
     public func installedWindowsGameIDs(fileManager: FileManager = .default) throws -> Set<UInt32> {
-        let cache = try AppInfoCache(contentsOf: appInfoURL)
+        let cache = try appInfo()
         var ids: Set<UInt32> = []
         for id in installedAppIDs(fileManager: fileManager) {
             if let app = try cache.app(id), AppInfoPatcher.isWindowsGame(app.info) { ids.insert(id) }
@@ -180,11 +195,10 @@ public struct NativeSteamInstaller: Sendable {
     public func protectInstalledWindowsGames(cloudUserFolderFromHome: String? = nil,
                                              fileManager: FileManager = .default) throws -> [UInt32: AppInfoPatcher.Result] {
         guard !isSteamRunning() else { throw Failure.steamRunning }
-        guard var data = try? Data(contentsOf: appInfoURL) else { throw Failure.noAppInfoCache }
+        var store = try appInfo()
         var results: [UInt32: AppInfoPatcher.Result] = [:]
         for id in installedAppIDs(fileManager: fileManager) {
-            let cache = try AppInfoCache(data: data)
-            guard var app = try cache.app(id) else { continue }
+            guard var app = try store.app(id) else { continue }
             // Protection, then Silo's launch entry: a protected game without it makes Steam exec the Windows exe
             // on Play ("OS Error 0", FATAL FURY 2026-11-10). Cloud rules only with `cloudUserFolderFromHome`.
             var result = AppInfoPatcher.protectWindowsInstall(&app)
@@ -196,16 +210,13 @@ public struct NativeSteamInstaller: Sendable {
             }
             guard result.changed else { continue }
             results[id] = result
-            data = try cache.replacing(app)
+            try store.replace(app)
         }
         guard !results.isEmpty else { return results }
-        try fileManager.createDirectory(at: backupDir, withIntermediateDirectories: true)
-        if !fileManager.fileExists(atPath: originalBackupURL.path) {
-            try Data(contentsOf: appInfoURL).write(to: originalBackupURL, options: .atomic)
-        }
+        try store.backUp(to: originalBackupURL(for: store), fileManager: fileManager)
         // Steam must not have started meanwhile: it would overwrite the file on exit anyway, and a half-read is worse.
         guard !isSteamRunning() else { throw Failure.steamRunning }
-        try data.write(to: appInfoURL, options: .atomic)
+        try store.write()
         return results
     }
 
@@ -239,8 +250,7 @@ public struct NativeSteamInstaller: Sendable {
             return .alreadyInLibrary(existing)
         }
         guard fileManager.fileExists(atPath: library.path) else { throw Failure.libraryUnreachable(library) }
-        guard let data = try? Data(contentsOf: appInfoURL) else { throw Failure.noAppInfoCache }
-        guard let app = try AppInfoCache(data: data).app(appID) else { throw Failure.notInCache(appID) }
+        guard let app = try appInfo().app(appID) else { throw Failure.notInCache(appID) }
         guard AppInfoPatcher.isWindowsGame(app.info) else { throw Failure.notAWindowsGame(appID) }
         let title = app.info.map("common")?.string("name") ?? "App \(appID)"
         let installDir = app.info.map("config")?.string("installdir") ?? title
@@ -284,15 +294,11 @@ public struct NativeSteamInstaller: Sendable {
     public func patch(_ games: [GameRequest], fileManager: FileManager = .default) throws
         -> [UInt32: AppInfoPatcher.Result] {
         guard !isSteamRunning() else { throw Failure.steamRunning }
-        guard var data = try? Data(contentsOf: appInfoURL) else { throw Failure.noAppInfoCache }
-        try fileManager.createDirectory(at: backupDir, withIntermediateDirectories: true)
-        if !fileManager.fileExists(atPath: originalBackupURL.path) {
-            try data.write(to: originalBackupURL, options: .atomic)
-        }
+        var store = try appInfo()
+        try store.backUp(to: originalBackupURL(for: store), fileManager: fileManager)
         var results: [UInt32: AppInfoPatcher.Result] = [:]
         for game in games {
-            let cache = try AppInfoCache(data: data)
-            guard var app = try cache.app(game.appID) else { continue }
+            guard var app = try store.app(game.appID) else { continue }
             var result = AppInfoPatcher.enableSiloLaunch(&app, shim: Self.launcherRelativePath,
                                                          preferWindows: game.preferWindows)
             if result.changed || app.info.map("config")?.map("launch")?.map(AppInfoPatcher.entryKey) != nil {
@@ -301,9 +307,9 @@ public struct NativeSteamInstaller: Sendable {
                 }
             }
             results[game.appID] = result
-            if result.changed { data = try cache.replacing(app) }
+            if result.changed { try store.replace(app) }
         }
-        try data.write(to: appInfoURL, options: .atomic)
+        try store.write()
         return results
     }
 }

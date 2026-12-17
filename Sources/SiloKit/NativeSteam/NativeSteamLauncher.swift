@@ -155,9 +155,9 @@ public struct NativeSteamLauncher: Sendable {
 
         // Steam Cloud: this game's save folders (named by its Steam Cloud rules) are the classic SteamBottle's — backed
         // up once before the first such launch, and a copy this bottle held on its own is kept in the backup.
-        let appInfo = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Steam/appcache/appinfo.vdf")
-        let folders = SteamCloudSaves.folders(savefiles: (try? AppInfoCache(contentsOf: appInfo).app(UInt32(app.appID)))??
+        let macSteam = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Steam")
+        let folders = SteamCloudSaves.folders(savefiles: (try? AppInfoStore(steamRoot: macSteam).app(UInt32(app.appID)))??
             .info.map("ufs")?.map("savefiles"))
         // Steam resolves the cloud roots of a compat-tool launch in the game's compatdata: linked to the classic bottle
         // (the guard does it after each Steam session; this covers a game installed meanwhile).

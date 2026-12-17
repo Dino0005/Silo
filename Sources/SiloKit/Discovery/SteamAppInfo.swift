@@ -31,9 +31,7 @@ public enum SteamAppInfo: Sendable {
     /// Double Action tags `bin/hammer.exe`).
     public static func windowsLaunch(steamRoot: URL, appID: Int,
                                      fileManager: FileManager = .default) -> LaunchEntry? {
-        let url = steamRoot.appendingPathComponent("appcache/appinfo.vdf")
-        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
-        return windowsLaunch(appInfo: data, appID: appID)
+        windowsLaunches(steamRoot: steamRoot, appID: appID).first
     }
 
     /// Testable core: same selection, over bytes already in hand.
@@ -43,9 +41,25 @@ public enum SteamAppInfo: Sendable {
 
     /// Every entry `windowsLaunch` could choose, in Steam's order — a launcher's siblings among them.
     public static func windowsLaunches(steamRoot: URL, appID: Int) -> [LaunchEntry] {
-        let url = steamRoot.appendingPathComponent("appcache/appinfo.vdf")
-        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return [] }
-        return windowsLaunches(appInfo: data, appID: appID)
+        // The single `appinfo.vdf`, or each shard of the newer layout (`AppInfoStore`) until one holds the app.
+        guard let location = AppInfoStore.location(appCache: steamRoot.appendingPathComponent("appcache")) else {
+            return []
+        }
+        let files = location.pathExtension == "vdf" ? [location] : AppInfoStore.shardURLs(in: location)
+        for url in files {
+            guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), contains(appInfo: data, appID: appID)
+            else { continue }
+            return windowsLaunches(appInfo: data, appID: appID)
+        }
+        return []
+    }
+
+    /// Whether a v30 shard lists `appID` (any other layout: assumed yes — it is the whole cache).
+    static func contains(appInfo data: Data, appID: Int) -> Bool {
+        guard data.count >= 44, data.u32(0) == 0x0756442A else { return true }
+        let count = Int(data.u32(16))
+        guard 44 + count * 80 <= data.count else { return false }
+        return (0..<count).contains { Int(data.u32(44 + $0 * 80)) == appID }
     }
 
     static func windowsLaunches(appInfo data: Data, appID: Int) -> [LaunchEntry] {
@@ -65,6 +79,28 @@ public enum SteamAppInfo: Sendable {
         var cursor: Int
 
         switch magic {
+        case 0x0756442A:                                  // a shard of the sharded cache (see `AppInfoCache`)
+            let count = Int(data.u32(16)), recordsSize = Int(data.u32(20))
+            let keyCount = Int(data.u32(24)), keysSize = Int(data.u32(28))
+            let keysStart = 44 + recordsSize, dataStart = keysStart + keysSize
+            guard recordsSize == count * 80, dataStart <= data.count else { return [] }
+            var p = keysStart
+            for _ in 0..<keyCount {
+                guard let end = data.indexOfZero(from: p) else { return [] }
+                stringTable.append(String(decoding: data[p..<end], as: UTF8.self))
+                p = end + 1
+            }
+            for i in 0..<count where Int(data.u32(44 + i * 80)) == appID {
+                let start = dataStart + Int(data.u32(44 + i * 80 + 4)), size = Int(data.u32(44 + i * 80 + 8))
+                guard size > 20, start + size <= data.count else { return [] }
+                // The blob is the SHA-1 of the KeyValues, then the KeyValues.
+                var q = start + 20
+                if let root = parseMap(data[start..<(start + size)], &q, stringTable), !root.isEmpty {
+                    return launchEntries(from: root)
+                }
+                return []
+            }
+            return []
         case 0x07564429:                                  // v41 — keys live in a table at `stringTableOffset`
             let offset = Int(data.u64(8))
             guard offset > 0, offset + 4 <= data.count else { return [] }

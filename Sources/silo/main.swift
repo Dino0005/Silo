@@ -245,7 +245,7 @@ if CommandLine.arguments.contains("--smoke")
     }
     func installWithSilo(_ appID: UInt32) async {
         let library = installer.defaultGameLibrary()
-        let name = (try? AppInfoCache(contentsOf: installer.appInfoURL).app(appID))??.info.map("common")?.string("name")
+        let name = (try? installer.appInfo().app(appID))??.info.map("common")?.string("name")
             ?? "App \(appID)"
         let italian = Locale.preferredLanguages.first?.hasPrefix("it") ?? false
         let prompt = SteamInstallWithSilo.restartPrompt(
