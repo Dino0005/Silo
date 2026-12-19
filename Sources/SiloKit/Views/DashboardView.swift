@@ -525,8 +525,8 @@ private struct DashboardLogo: View {
 
     var body: some View {
         if let appID = entry.artAppID {
+            // The shadow is the logo's own (`SteamAssetArt`): dark for a light logo, a light halo for a dark one.
             SteamAssetArt(appID: appID, asset: .logo, contentMode: .fit) { title }
-                .shadow(color: .black.opacity(0.6), radius: 12)
         } else {
             title
         }
@@ -554,6 +554,9 @@ struct SteamAssetArt<Fallback: View>: View {
     var backdrop = false
     @ViewBuilder let fallback: () -> Fallback
     @ViewState private var image: NSImage?
+    /// A logo drawn mostly in dark ink (Forza Horizon 6's black "FORZA" and emblem): it gets a light halo instead
+    /// of the dark shadow, or it vanishes into the Dashboard's dark foot.
+    @ViewState private var darkLogo = false
 
     var body: some View {
         Group {
@@ -578,6 +581,10 @@ struct SteamAssetArt<Fallback: View>: View {
                         }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let image, asset == .logo {
+                Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: contentMode)
+                    .shadow(color: darkLogo ? .white.opacity(0.85) : .black.opacity(0.6), radius: darkLogo ? 3 : 12)
+                    .shadow(color: darkLogo ? .white.opacity(0.5) : .clear, radius: darkLogo ? 14 : 0)
             } else if let image {
                 Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: contentMode)
             } else {
@@ -587,12 +594,17 @@ struct SteamAssetArt<Fallback: View>: View {
         .task(id: appID) { await load() }
     }
 
+    private func show(_ loaded: NSImage) {
+        darkLogo = asset == .logo && LogoTone.isDark(loaded)
+        image = loaded
+    }
+
     private func load() async {
         image = nil
         let store = SteamArtworkStore(dir: env.paths.artworkDir)
         let appID = appID, asset = asset
         if let stored = store.cached(asset, appID: appID), let loaded = NSImage(contentsOf: stored) {
-            image = loaded
+            show(loaded)
             return
         }
         let dirs = env.paths.artworkClientDirs
@@ -604,14 +616,14 @@ struct SteamAssetArt<Fallback: View>: View {
             }
         }.value
         if let local, let loaded = NSImage(contentsOf: local) {
-            image = loaded
+            show(loaded)
             return
         }
         let key = "\(appID)-\(asset)"
         guard !AssetFetchMemo.tried.contains(key) else { return }
         AssetFetchMemo.tried.insert(key)
         let fetched = await Task.detached { await store.refresh(asset, appID: appID) }.value
-        if let fetched, let loaded = NSImage(contentsOf: fetched) { image = loaded }
+        if let fetched, let loaded = NSImage(contentsOf: fetched) { show(loaded) }
     }
 }
 
