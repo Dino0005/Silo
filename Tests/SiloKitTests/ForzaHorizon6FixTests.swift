@@ -127,4 +127,31 @@ struct ForzaHorizon6FixTests {
         let dxmt = try plan(active: true, graphics: .dxmt).environment
         #expect(dxmt["SILO_REAL_D3D12"] == nil)
     }
+
+    @Test("The Rosetta pacer (Wine 0053) is asked for on both backends with the fix on; never for another game or with it off")
+    func rosettaPacer() throws {
+        for graphics in [GraphicsBackend.gptk, .dxmt] {
+            let env = try plan(active: false, graphics: graphics).environment
+            #expect(env["BW_PACER"] == "auto")
+            #expect(env["BW_TRAP_BOOST"] == "1")
+        }
+        var b = BackendConfig()
+        b.wineBinaryPath = URL(fileURLWithPath: "/w/bin/wine64")
+        var off = GameConfig(appID: ForzaHorizon6Fix.appID)
+        off.envFlags.forzaHorizon6Fix = false
+        let offEnv = try LaunchOrchestrator.makePlan(
+            config: off, backend: b, gameExe: URL(fileURLWithPath: "/lib/game/forzahorizon6.exe"),
+            prefix: URL(fileURLWithPath: "/p"), logURL: URL(fileURLWithPath: "/p.log")).environment
+        #expect(offEnv["BW_PACER"] == nil)
+        let other = try LaunchOrchestrator.makePlan(
+            config: GameConfig(appID: 1), backend: b, gameExe: URL(fileURLWithPath: "/lib/game/other.exe"),
+            prefix: URL(fileURLWithPath: "/p"), logURL: URL(fileURLWithPath: "/p.log")).environment
+        #expect(other["BW_PACER"] == nil && other["BW_TRAP_BOOST"] == nil)
+        var mine = GameConfig(appID: ForzaHorizon6Fix.appID)
+        mine.envFlags.extra["BW_PACER"] = "30"
+        let user = try LaunchOrchestrator.makePlan(
+            config: mine, backend: b, gameExe: URL(fileURLWithPath: "/lib/game/forzahorizon6.exe"),
+            prefix: URL(fileURLWithPath: "/p"), logURL: URL(fileURLWithPath: "/p.log")).environment
+        #expect(user["BW_PACER"] == "30")
+    }
 }

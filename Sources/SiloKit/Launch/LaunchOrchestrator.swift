@@ -162,6 +162,16 @@ public struct LaunchOrchestrator: Sendable {
         // the Sync picker in Settings actually shows it — instead of being silently overridden like the
         // shared Steam bottle case above.
 
+        // Forza Horizon 6 under Rosetta (Wine patch 0053, MetalHorizon's Blackwell Pacer + Trap Boost): its
+        // protection keeps rewriting code, Rosetta's translation store fills and is emptied in one go — a hitch at
+        // a regular beat of under 10 s. On either backend, with the game's fix on; a value in the game's own extra
+        // environment wins. A Wine without the patch ignores both.
+        if config.envFlags.forzaHorizon6Fix, ForzaHorizon6Fix.isThisGame(gameExe) {
+            for (key, value) in ForzaHorizon6Fix.rosettaEnvironment where environment[key] == nil {
+                environment[key] = value
+            }
+        }
+
         // The active backend's translated d3d modules are overlaid into the wine runtime's own lib/wine
         // tree (GraphicsLinker.overlayGPTK / overlayDXMT), so wine loads them directly — no WINEDLLPATH.
         // Force exactly that backend's module set to builtin (`GraphicsBackend.dllOverrides`) so the

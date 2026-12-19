@@ -28,6 +28,11 @@ public struct ForzaHorizon6Fix: Sendable {
     /// How Silo recognises its own proxy (`d3d12.c`'s `silo_marker`). Keep in sync.
     static let marker = Data("Silo Forza Horizon 6 fix d3d12 proxy".utf8)
 
+    /// Wine patch 0053 (MetalHorizon's Blackwell Pacer + Trap Boost, in ntdll): a thread that keeps Rosetta's
+    /// translator stops short (duty tuned from the stops it sees) and Rosetta's exception server raised. Both act
+    /// only in `forzahorizon6.exe` under Rosetta. Set by `LaunchOrchestrator.makePlan` with the fix on.
+    public static let rosettaEnvironment: [String: String] = ["BW_PACER": "auto", "BW_TRAP_BOOST": "1"]
+
     /// Silo's proxy, built by `Scripts/build-fh6-fix.sh` into the resources.
     public static func bundledProxy() -> Data? {
         Bundle.module.url(forResource: "silo-fh6-fix-d3d12", withExtension: "dll")
