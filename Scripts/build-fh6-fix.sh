@@ -35,7 +35,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 # The shim's own build line (d3d12.c's header), with llvm-mingw instead of mingw-w64 gcc.
 "$CC" -O2 -shared -s -Wall -static-libgcc \
-  -o "$TMP/d3d12.dll" "$SRC/d3d12.c" "$SRC/dxil_shadingrate.c" "$SRC/inspect.c" "$SRC/smallbc.c" "$SRC/d3d12.def"
+  -o "$TMP/d3d12.dll" "$SRC/d3d12.c" "$SRC/dxil_shadingrate.c" "$SRC/inspect.c" "$SRC/smallbc.c" "$SRC/excwatch.c" "$SRC/d3d12.def"
 cp "$TMP/d3d12.dll" "$OUT"
 
 # The marker Silo uses to recognise its own file in a game folder must survive.

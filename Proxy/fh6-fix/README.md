@@ -12,6 +12,7 @@ licence. `d3d12.c`'s header lists every hook and the measurements behind it.
 | `d3d12.c`, `d3d12.def` | Highball's shim as MetalHorizon X carries it, plus the Silo changes below |
 | `dxil_shadingrate.c/.h`, `inspect.c/.h` | MetalHorizon X's, unchanged |
 | `smallbc.c/.h` | Silo's: tiny block-compressed reserved textures made committed (below) |
+| `excwatch.c/.h` | Silo's: exception recorder for crash hunting, off by default (below) |
 | `silo_d3d12_compat.h` | Silo's: `ID3D12DeviceFactory` for the pinned llvm-mingw (`LLVM_MINGW_VERSION`), from Microsoft's d3d12.idl |
 
 **Silo's changes to `d3d12.c`** (each marked `Silo:`):
@@ -29,6 +30,13 @@ licence. `d3d12.c`'s header lists every hook and the measurements behind it.
   `GetResourceTiling` answers what D3DMetal answers for it (all levels packed, one tile per slice), and
   `UpdateTileMappings`/`CopyTileMappings`/`CopyTiles` on it do nothing. 0 wrong blocks with it.
   `SILO_TSSHIM_SMALL_BC=0` turns it off. `HB_TSSHIM_DEBUG` now also creates `C:\highball\logs` itself.
+- `excwatch.c` (Silo's, `SILO_TSSHIM_EXCEPTIONS=1`): FH6 sometimes dies with "Unhandled Exception" and an all-zero
+  stack in its CrashReport.xml, then hangs while terminating. A first vectored handler writes each exception to
+  `C:\highball\logs\exceptions-<pid>.log`: code, address, module + offset, registers and the unwound stack. Each
+  (code, place) pair is written once and then at 10, 100, 1000... (the copy protection's #UD waves), raised exceptions
+  are told apart by their caller, the file stops at 64 MB. It never handles anything, takes no loader or CRT lock
+  (module names from the PE export directory via VirtualQuery). Checked in a test bottle with a small program
+  (access violation, 1000 #UD, C++ throws from two places) on 2026-12-19.
 
 **Measured on this Mac (M3 Pro, macOS 27.3, GPTK 4 beta 4, 2026-12-19)**, with a small D3D12 probe, no game:
 the shim loads, reaches D3DMetal and patches the device. Beta 4 already answers a shader model 6.10 question

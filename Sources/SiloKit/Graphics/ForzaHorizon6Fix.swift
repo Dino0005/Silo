@@ -14,6 +14,8 @@ import Foundation
 ///   2026-12-19; Silo's change to the shim, `SILO_TSSHIM_TIMESTAMPS`).
 /// - Reserved BC textures of a single 4x4 block with more than one level come out wrong on Metal (black, glossy building
 ///   walls; highball-engine PR #35): made ordinary committed textures (Silo's `smallbc.c`, `SILO_TSSHIM_SMALL_BC`).
+/// For crash hunting, `SILO_TSSHIM_EXCEPTIONS=1` makes the proxy write every exception the game meets (once per place)
+/// to `C:\highball\logs\exceptions-<pid>.log` in the bottle (Silo's `excwatch.c`); off by default.
 /// Each one has its own off-switch (`HB_TSSHIM_*`, through the game's extra environment); `HB_D3D12_TSSHIM=0` turns the
 /// whole shim into a plain pass-through.
 ///

@@ -53,6 +53,7 @@
 #include "dxil_shadingrate.h"
 #include "inspect.h"
 #include "smallbc.h"
+#include "excwatch.h"
 
 static HMODULE real_dll;
 static HINSTANCE self;
@@ -1152,6 +1153,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         InitializeCriticalSection(&dump_lock);
         if (dump_shaders) { CreateDirectoryA("C:\\highball", NULL); CreateDirectoryA("C:\\highball\\shaders", NULL); }
         { char v[64]; DWORD n = GetEnvironmentVariableA("HB_TSSHIM_REPLACE", v, sizeof v); if (n && n < sizeof v) load_replacements(v); }
+        excwatch_init();   // Silo: SILO_TSSHIM_EXCEPTIONS=1, crash hunting (excwatch.c)
         if (!idle) inspect_init();
         if (!idle) smallbc_init();
         if (!load_real()) return FALSE;
