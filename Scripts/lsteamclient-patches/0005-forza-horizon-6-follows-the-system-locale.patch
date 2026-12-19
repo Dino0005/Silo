@@ -1,0 +1,22 @@
+Silo lsteamclient patch 0005 — Forza Horizon 6 keeps the system locale (Proton's system_locale_appids)
+
+Why: Forza Horizon 6 (2483190) lists a single language on Steam, "english", and picks its own language from the
+Windows display language; Steam shows no language choice for it. With a single language, setup_steam_registry sets
+LC_CTYPE / LC_MESSAGES to that language's locale (en_US.UTF-8), so the game came up in English on an Italian Mac
+(measured 2026-12-19: "Game language "english", defaulting LC_CTYPE / LC_MESSAGES to en_US.UTF-8"; every other
+game in the same library has Steam language "italian"). Proton keeps a list of apps for which it leaves the system
+locale alone (Guild Wars 2, for the same reason); Forza Horizon 6 joins it.
+
+diff -ruN a/dlls/lsteamclient/unixlib.cpp b/dlls/lsteamclient/unixlib.cpp
+--- a/lsteamclient/unixlib.cpp	2026-12-19 14:36:22
++++ b/lsteamclient/unixlib.cpp	2026-12-19 14:36:22
+@@ -526,7 +526,8 @@
+ {
+     static const int system_locale_appids[] =
+     {
+-        1284210 /* Guild Wars 2 */
++        1284210, /* Guild Wars 2 */
++        2483190, /* Forza Horizon 6: Steam lists only English, the game follows the Windows display language */
+     };
+ 
+     const char *ui_lang, *language, *languages, *locale = NULL;
