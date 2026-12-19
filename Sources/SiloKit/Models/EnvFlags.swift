@@ -108,6 +108,12 @@ public struct EnvFlags: Codable, Sendable, Hashable {
     /// (`UnchartedFix`, synced before each launch), which makes the game's extra resource Releases harmless — no more
     /// crash when it is quit from its menu. On by default; does nothing for any other game, or under DXMT.
     public var unchartedFix: Bool
+    /// "Correzione Forza Horizon 6": Silo's d3d12 proxy carrying Highball's D3DMetal shim (`ForzaHorizon6Fix`, via
+    /// MetalHorizon X), in the bottle's system32 — the shader-model answer behind "graphics card not supported"
+    /// (FH205/FH206), the depth resolve that froze character select, appended input-layout offsets (liveries),
+    /// SV_ShadingRate pixel shaders, blending without a render target, timestamp queries. On by default; does nothing
+    /// for any other game, or under DXMT.
+    public var forzaHorizon6Fix: Bool
     /// "Cache delle pipeline": Silo's own cache of the pipelines D3DMetal compiles (`PipelineCache`), for when Metal's
     /// per-app cache is full. macOS Steam launches under GPTK only; off by default while it is being measured.
     public var pipelineCache: Bool
@@ -154,6 +160,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         disableHidraw: Bool = false,
         spiderMan2Fix: Bool = true,
         unchartedFix: Bool = true,
+        forzaHorizon6Fix: Bool = true,
         pipelineCache: Bool = false,
         dualSenseBluetoothAsWired: Bool = true,
         dualSenseRumbleOnActuators: Bool = false,
@@ -175,6 +182,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         self.disableHidraw = disableHidraw
         self.spiderMan2Fix = spiderMan2Fix
         self.unchartedFix = unchartedFix
+        self.forzaHorizon6Fix = forzaHorizon6Fix
         self.pipelineCache = pipelineCache
         self.dualSenseBluetoothAsWired = dualSenseBluetoothAsWired
         self.dualSenseRumbleOnActuators = dualSenseRumbleOnActuators
@@ -241,7 +249,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
 
     private enum CodingKeys: String, CodingKey {
         case syncMode, advertiseAVX, metalHUD, metalFX, dxr, metalBackend, mediaFoundationNative, depthFix
-        case disableHidraw, spiderMan2Fix, unchartedFix, pipelineCache, extra
+        case disableHidraw, spiderMan2Fix, unchartedFix, forzaHorizon6Fix, pipelineCache, extra
         case dualSenseBluetoothAsWired, dualSenseRumbleOnActuators, dualSenseAsXInput, dualSenseAsDualShock4, dualSenseLightbar
         case rosettaCPUFixes, noExecFromExeOnly
         case esync, msync   // legacy fields from configs written before the SyncMode enum
@@ -272,6 +280,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         disableHidraw = try c.decodeIfPresent(Bool.self, forKey: .disableHidraw) ?? false
         spiderMan2Fix = try c.decodeIfPresent(Bool.self, forKey: .spiderMan2Fix) ?? true
         unchartedFix = try c.decodeIfPresent(Bool.self, forKey: .unchartedFix) ?? true
+        forzaHorizon6Fix = try c.decodeIfPresent(Bool.self, forKey: .forzaHorizon6Fix) ?? true
         pipelineCache = try c.decodeIfPresent(Bool.self, forKey: .pipelineCache) ?? false
         dualSenseBluetoothAsWired = try c.decodeIfPresent(Bool.self, forKey: .dualSenseBluetoothAsWired) ?? true
         dualSenseRumbleOnActuators = try c.decodeIfPresent(Bool.self, forKey: .dualSenseRumbleOnActuators) ?? false
@@ -296,6 +305,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         try c.encode(disableHidraw, forKey: .disableHidraw)
         try c.encode(spiderMan2Fix, forKey: .spiderMan2Fix)
         try c.encode(unchartedFix, forKey: .unchartedFix)
+        try c.encode(forzaHorizon6Fix, forKey: .forzaHorizon6Fix)
         try c.encode(pipelineCache, forKey: .pipelineCache)
         try c.encode(dualSenseBluetoothAsWired, forKey: .dualSenseBluetoothAsWired)
         try c.encode(dualSenseRumbleOnActuators, forKey: .dualSenseRumbleOnActuators)

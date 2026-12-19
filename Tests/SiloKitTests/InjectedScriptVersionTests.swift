@@ -32,7 +32,7 @@ struct InjectedScriptVersionTests {
                                                     known: [1, 2, 3]),
               pinned: [10: "5580ec81ca72a52e", 11: "9dee670d2b60218c", 12: "b2f5a542507f95ce", 13: "3e06de086945f44b",
                        14: "94a59cc46238efa3",
-                       15: "ff0708ea9679984a", 16: "b9f36966ed42c7ff"])
+                       15: "ff0708ea9679984a", 16: "b9f36966ed42c7ff", 17: "562374b1f2427c33"])
     }
 
     @Test("Library filters")

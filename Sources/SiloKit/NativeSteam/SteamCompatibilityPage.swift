@@ -18,7 +18,7 @@ import Foundation
 /// gets the page with the menu disabled. A Windows-only game set to Default is mapped back to Silo by the guard.
 public enum SteamCompatibilityPage {
     /// Bumped whenever the script changes, so a running Steam gets the new one.
-    public static let version = 16
+    public static let version = 17
 
     /// JavaScript that answers whether this version of the page is live in Steam.
     public static let probe = "String(window.__siloCompat && window.__siloCompat.version === \(version) && window.__siloCompat.installed === true)"
@@ -108,6 +108,8 @@ public enum SteamCompatibilityPage {
         sm2Fix: 'Correzione Spider-Man 2',
         sm2Note: "Corregge i personaggi bloccati in T-pose, le teste mancanti e il simbionte sui Mac M1–M4 (la correzione di macprotips). Silo la mette nella bottiglia prima di ogni avvio, mai nella cartella del gioco, e ne ricostruisce gli shader dalla tua copia del gioco nella propria cartella; la prima volta scarica gli strumenti shader di Microsoft (6 MB). Se la disattivi, toglie tutto. Solo GPTK.",
         unchartedFix: 'Correzione Uncharted',
+        fh6Fix: 'Correzione Forza Horizon 6',
+        fh6Note: "Le correzioni D3DMetal di Highball per Forza Horizon 6 (via MetalHorizon X): niente più \"scheda grafica non supportata\" (FH205/FH206), la selezione del personaggio non si blocca, le livree e i riflessi si vedono giusti, gli oggetti che D3DMetal non disegnava tornano. Silo mette un piccolo d3d12.dll suo nella bottiglia prima di ogni avvio, mai nella cartella del gioco; disattivata, lo toglie. Solo GPTK.",
         unchartedNote: "Corregge il crash quando esci dal menu del gioco, e la richiesta della modalità provvisoria che lasciava all'avvio successivo: il gioco rilascia alcune texture una volta di troppo, e Silo le tiene in vita un istante in più perché quel rilascio non faccia danni. Silo mette un piccolo d3d12.dll suo nella bottiglia prima di ogni avvio, mai nella cartella del gioco, così la verifica dei file e gli aggiornamenti di Steam non lo vedono; disattivata, lo toglie. Solo GPTK.",
         dualSense: 'DualSense', dsWired: 'DualSense Bluetooth come via cavo', dsActuators: 'Vibrazione sugli attuatori HD',
         dsXInput: 'DualSense come controller XInput',
@@ -139,6 +141,8 @@ public enum SteamCompatibilityPage {
         sm2Fix: 'Spider-Man 2 fix',
         sm2Note: "Fixes characters stuck in a T-pose, missing heads and the symbiote on M1–M4 Macs (macprotips' fix). Silo puts it in the bottle before each launch, never in the game's folder, and rebuilds its shaders from your copy of the game into its own folder; the first time, it downloads Microsoft's shader tools (6 MB). Turned off, it takes it all away. GPTK only.",
         unchartedFix: 'Uncharted fix',
+        fh6Fix: 'Forza Horizon 6 fix',
+        fh6Note: "Highball's D3DMetal fixes for Forza Horizon 6 (via MetalHorizon X): no more \"graphics card not supported\" (FH205/FH206), character select no longer freezes, liveries and reflections draw right, objects D3DMetal left out come back. Silo puts a small d3d12.dll of its own in the bottle before each launch, never in the game's folder; turned off, it takes it away. GPTK only.",
         unchartedNote: "Fixes the crash when you quit from the game's menu, and the safe-mode prompt it left for the next start: the game releases some textures one time too many, and Silo keeps them alive a moment longer so the extra release does no harm. Silo puts a small d3d12.dll of its own in the bottle before each launch, never in the game's folder, so Steam's file checks and updates don't see it; turned off, it takes it away. GPTK only.",
         dualSense: 'DualSense', dsWired: 'Bluetooth DualSense as wired', dsActuators: 'Rumble on the HD actuators',
         dsXInput: 'DualSense as an XInput controller',
@@ -413,7 +417,7 @@ public enum SteamCompatibilityPage {
         });
 
         // Each fix is offered for its own game only; the section only when the game has one.
-        if (appid === 1593500 || appid === 2651280 || appid === 1659420) header(T.rendering);
+        if (appid === 1593500 || appid === 2651280 || appid === 1659420 || appid === 2483190) header(T.rendering);
         // God of War only (DepthFix.steamAppID).
         if (appid === 1593500) {
           toggle('depthFix', T.depthFix);
@@ -428,6 +432,11 @@ public enum SteamCompatibilityPage {
         if (appid === 1659420) {
           toggle('unchartedFix', T.unchartedFix);
           noteEl().textContent = T.unchartedNote;
+        }
+        // Forza Horizon 6 only (ForzaHorizon6Fix.appID).
+        if (appid === 2483190) {
+          toggle('forzaHorizon6Fix', T.fh6Fix);
+          noteEl().textContent = T.fh6Note;
         }
 
         header(T.controllers);

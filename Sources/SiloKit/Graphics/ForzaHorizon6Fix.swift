@@ -10,7 +10,8 @@ import Foundation
 /// - `D3D12_APPEND_ALIGNED_ELEMENT` input-layout offsets come out wrong (liveries, reflections, trees' wind): written out.
 /// - Pixel shaders reading `SV_ShadingRate` get a pipeline Metal refuses (148 pipelines missing in one drive): read as 0.
 /// - A blend description in a pipeline without render targets forced a failing dual-source compile: switched off there.
-/// - Timestamp queries answered from the CPU clock.
+/// - Timestamp queries answered from the CPU clock — only when D3DMetal's own don't work (GPTK 4 beta 4's do, measured
+///   2026-12-19; Silo's change to the shim, `SILO_TSSHIM_TIMESTAMPS`).
 /// Each one has its own off-switch (`HB_TSSHIM_*`, through the game's extra environment); `HB_D3D12_TSSHIM=0` turns the
 /// whole shim into a plain pass-through.
 ///

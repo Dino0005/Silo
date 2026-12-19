@@ -13,7 +13,7 @@ public enum SteamGameSettings {
     /// Windows Steam bottle only). Booleans travel as "1" / "0".
     public enum Field: String, CaseIterable, Sendable {
         case graphics, syncMode, advertiseAVX, metalHUD, metalFX, dxr, metalBackend, depthFix, disableHidraw
-        case mediaFoundationNative, spiderMan2Fix, unchartedFix
+        case mediaFoundationNative, spiderMan2Fix, unchartedFix, forzaHorizon6Fix
         case dualSenseBluetoothAsWired, dualSenseRumbleOnActuators, dualSenseAsXInput, dualSenseAsDualShock4
         /// The light bar's colour as `rrggbb`, or "" for the default blue.
         case dualSenseLightbar
@@ -39,6 +39,7 @@ public enum SteamGameSettings {
         case .mediaFoundationNative: return bit(flags.mediaFoundationNative)
         case .spiderMan2Fix: return bit(flags.spiderMan2Fix)
         case .unchartedFix: return bit(flags.unchartedFix)
+        case .forzaHorizon6Fix: return bit(flags.forzaHorizon6Fix)
         case .dualSenseBluetoothAsWired: return bit(flags.dualSenseBluetoothAsWired)
         case .dualSenseRumbleOnActuators: return bit(flags.dualSenseRumbleOnActuators)
         case .dualSenseAsXInput: return bit(flags.dualSenseAsXInput)
@@ -67,7 +68,7 @@ public enum SteamGameSettings {
             guard let hex = DualSenseOptions.lightbarHex(value) else { return false }
             config.envFlags.dualSenseLightbar = hex
         case .advertiseAVX, .metalHUD, .metalFX, .dxr, .depthFix, .disableHidraw, .mediaFoundationNative, .spiderMan2Fix,
-             .unchartedFix, .dualSenseBluetoothAsWired, .dualSenseRumbleOnActuators, .dualSenseAsXInput,
+             .unchartedFix, .forzaHorizon6Fix, .dualSenseBluetoothAsWired, .dualSenseRumbleOnActuators, .dualSenseAsXInput,
              .dualSenseAsDualShock4, .rosettaCPUFixes, .noExecFromExeOnly:
             guard let on = bit() else { return false }
             switch field {
@@ -79,6 +80,7 @@ public enum SteamGameSettings {
             case .disableHidraw: config.envFlags.disableHidraw = on
             case .spiderMan2Fix: config.envFlags.spiderMan2Fix = on
             case .unchartedFix: config.envFlags.unchartedFix = on
+            case .forzaHorizon6Fix: config.envFlags.forzaHorizon6Fix = on
             case .dualSenseBluetoothAsWired: config.envFlags.dualSenseBluetoothAsWired = on
             case .dualSenseRumbleOnActuators: config.envFlags.dualSenseRumbleOnActuators = on
             case .dualSenseAsXInput: config.envFlags.dualSenseAsXInput = on

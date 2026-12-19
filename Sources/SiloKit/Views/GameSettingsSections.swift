@@ -167,6 +167,23 @@ struct UnchartedFixSection: View {
     }
 }
 
+/// The Forza Horizon 6 fix's toggle (`EnvFlags.forzaHorizon6Fix`), offered only for that game (`ForzaHorizon6Fix.appID`).
+struct ForzaHorizon6FixSection: View {
+    @Binding var flags: EnvFlags
+
+    var body: some View {
+        Section {
+            Toggle("Forza Horizon 6 fix", isOn: $flags.forzaHorizon6Fix)
+                .gamepadOption("Forza Horizon 6 fix", isOn: $flags.forzaHorizon6Fix)
+        } header: {
+            Text("Rendering")
+        } footer: {
+            Text("Highball's D3DMetal fixes for Forza Horizon 6 (via MetalHorizon X): no more \"graphics card not supported\" (FH205/FH206), character select no longer freezes, liveries and reflections draw right, objects D3DMetal left out come back. Silo puts a small d3d12.dll of its own in the bottle before each launch, never in the game's folder; turned off, it takes it away. GPTK only.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
 /// Controller handling for a game started from macOS Steam (`EnvFlags.disableHidraw`,
 /// applied by `SteamInputControllers`). Steam games only: a manual game never runs next to macOS Steam.
 struct ControllersSection: View {

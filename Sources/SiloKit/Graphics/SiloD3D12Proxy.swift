@@ -1,7 +1,7 @@
 import Foundation
 
-/// The one `d3d12.dll` in a bottle's system32 that Silo's per-game d3d12 proxies share: UNCHARTED's (`UnchartedFix`)
-/// and Spider-Man 2's (`SpiderMan2Fix`). A bottle holds games of both (the macOS Steam bottle, the Windows Steam
+/// The one `d3d12.dll` in a bottle's system32 that Silo's per-game d3d12 proxies share: UNCHARTED's (`UnchartedFix`),
+/// Spider-Man 2's (`SpiderMan2Fix`) and Forza Horizon 6's (`ForzaHorizon6Fix`). A bottle holds games of both (the macOS Steam bottle, the Windows Steam
 /// bottle), so each game's launch puts its own proxy there first; only that launch says `d3d12=n,b`, so every other
 /// launch in the bottle keeps Wine's builtin whatever the slot holds.
 ///
@@ -13,7 +13,7 @@ enum SiloD3D12Proxy {
     static let backupName = "d3d12.dll.silo-backup"
 
     /// The markers of every Silo d3d12 proxy (each one's `silo_marker` string).
-    static var markers: [Data] { [UnchartedFix.marker, SpiderMan2Fix.marker] }
+    static var markers: [Data] { [UnchartedFix.marker, SpiderMan2Fix.marker, ForzaHorizon6Fix.marker] }
 
     static func isSilos(_ data: Data) -> Bool { markers.contains { data.range(of: $0) != nil } }
 

@@ -122,6 +122,9 @@ struct GameSettingsSheet: View {
             if game.appID == UnchartedFix.appID {
                 UnchartedFixSection(flags: $vm.config.envFlags)
             }
+            if game.appID == ForzaHorizon6Fix.appID {
+                ForzaHorizon6FixSection(flags: $vm.config.envFlags)
+            }
             ControllersSection(flags: $vm.config.envFlags)
 
             // Only offered once the Media Foundation bottle exists — otherwise there's nothing to switch
