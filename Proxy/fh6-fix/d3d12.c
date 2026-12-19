@@ -52,6 +52,7 @@
 #include <string.h>
 #include "dxil_shadingrate.h"
 #include "inspect.h"
+#include "smallbc.h"
 
 static HMODULE real_dll;
 static HINSTANCE self;
@@ -65,6 +66,8 @@ static FILE *dbg_out(void)
 {
     if (!dbg_file) {
         char path[MAX_PATH]; snprintf(path, sizeof path, "C:\\highball\\logs\\tsshim-%lu.log", (unsigned long)GetCurrentProcessId());
+        // Silo: a bottle Highball never touched has no C:\highball\logs, and fopen would fall back to stderr.
+        CreateDirectoryA("C:\\highball", NULL); CreateDirectoryA("C:\\highball\\logs", NULL);
         dbg_file = fopen(path, "a");
         if (!dbg_file) dbg_file = stderr;
     }
@@ -74,6 +77,16 @@ static CRITICAL_SECTION log_lock; static int log_lock_ready;
 #define LOG(...) do { if (dbg) { if (!log_lock_ready) { InitializeCriticalSection(&log_lock); log_lock_ready = 1; } \
     EnterCriticalSection(&log_lock); FILE *f_ = dbg_out(); SYSTEMTIME st_; GetLocalTime(&st_); \
     fprintf(f_, "%02u:%02u:%02u.%03u tsshim[%lu]: ", st_.wHour, st_.wMinute, st_.wSecond, st_.wMilliseconds, (unsigned long)GetCurrentThreadId()); fprintf(f_, __VA_ARGS__); fputc('\n', f_); fflush(f_); LeaveCriticalSection(&log_lock); } } while (0)
+
+// Silo: LOG for the other source files (smallbc.c).
+#include <stdarg.h>
+void tsshim_log(const char *fmt, ...)
+{
+    char line[512]; va_list ap;
+    if (!dbg) return;
+    va_start(ap, fmt); vsnprintf(line, sizeof line, fmt, ap); va_end(ap);
+    LOG("%s", line);
+}
 
 // Wine tells builtin modules apart by name (the file name on Wine 10, the PE's internal export name
 // on CrossOver's Wine 11), so a second "d3d12.dll" at another path comes back as this shim. Highball
@@ -954,6 +967,7 @@ static void patch_device_vtbl(void *iface)
         patch_slot((void **)&vt->CreateDepthStencilView, (void *)hook_CreateDepthStencilView, (void **)&real_CreateDepthStencilView);
     }
     inspect_patch_device(iface);
+    smallbc_patch_device(iface);
 }
 static void patch_list_vtbl(void *iface)
 {
@@ -963,6 +977,7 @@ static void patch_list_vtbl(void *iface)
     patch_slot((void **)&vt->ResolveQueryData, (void *)hook_ResolveQueryData, (void **)&real_ResolveQueryData);
     patch_slot((void **)&vt->ResolveSubresource, (void *)hook_ResolveSubresource, (void **)&real_ResolveSubresource);
     inspect_patch_list(iface);
+    smallbc_patch_list(iface);
 }
 static void patch_queue_vtbl(void *iface)
 {
@@ -970,6 +985,7 @@ static void patch_queue_vtbl(void *iface)
     patch_slot((void **)&vt->GetTimestampFrequency, (void *)hook_GetTimestampFrequency, (void **)&real_GetTimestampFrequency);
     patch_slot((void **)&vt->GetClockCalibration, (void *)hook_GetClockCalibration, (void **)&real_GetClockCalibration);
     inspect_patch_queue(iface);
+    smallbc_patch_queue(iface);
 }
 
 // Every interface generation may carry its own vtable copy, so patch each one the object answers to.
@@ -1137,6 +1153,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         if (dump_shaders) { CreateDirectoryA("C:\\highball", NULL); CreateDirectoryA("C:\\highball\\shaders", NULL); }
         { char v[64]; DWORD n = GetEnvironmentVariableA("HB_TSSHIM_REPLACE", v, sizeof v); if (n && n < sizeof v) load_replacements(v); }
         if (!idle) inspect_init();
+        if (!idle) smallbc_init();
         if (!load_real()) return FALSE;
         RESOLVE(D3D12CoreCreateLayeredDevice); RESOLVE(D3D12CoreGetLayeredDeviceSize); RESOLVE(D3D12CoreRegisterLayers);
         RESOLVE(D3D12CreateRootSignatureDeserializer); RESOLVE(D3D12CreateVersionedRootSignatureDeserializer);

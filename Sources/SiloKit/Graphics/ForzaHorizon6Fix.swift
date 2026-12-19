@@ -12,6 +12,8 @@ import Foundation
 /// - A blend description in a pipeline without render targets forced a failing dual-source compile: switched off there.
 /// - Timestamp queries answered from the CPU clock — only when D3DMetal's own don't work (GPTK 4 beta 4's do, measured
 ///   2026-12-19; Silo's change to the shim, `SILO_TSSHIM_TIMESTAMPS`).
+/// - Reserved BC textures of a single 4x4 block with more than one level come out wrong on Metal (black, glossy building
+///   walls; highball-engine PR #35): made ordinary committed textures (Silo's `smallbc.c`, `SILO_TSSHIM_SMALL_BC`).
 /// Each one has its own off-switch (`HB_TSSHIM_*`, through the game's extra environment); `HB_D3D12_TSSHIM=0` turns the
 /// whole shim into a plain pass-through.
 ///
