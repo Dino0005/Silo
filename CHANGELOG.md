@@ -8,6 +8,34 @@ Upstream commits are integrated selectively — each one judged on its own, seve
 (DXVK is irrelevant to a library with no DirectX 9 titles). Where a port diverges from upstream's version,
 the commit message says why.
 
+## 0.8.6
+
+### Added
+- **Forza Horizon 6 fix** (on by default; in the game's settings and on Steam's Compatibility page). Highball's
+  D3DMetal shim (Gauthier Piarrette, GPL-3.0), in the form MetalHorizon X ships it for the game, as a small
+  `d3d12.dll` Silo puts in the bottle (`system32`) before each launch, never in the game's folder: no more “graphics
+  card not supported” (FH205/FH206), character select no longer freezes, liveries and reflections draw right,
+  objects D3DMetal left out come back. Silo's own addition: the building walls that came out black and glossy (Metal
+  mishandles tiny block-compressed sparse textures, highball-engine PR #35) now have their colour. GPTK only.
+- **Wine patches for Forza Horizon 6** (0047–0054, from Highball, MetalHorizon X and MacGameFix): the game no longer
+  closes as soon as its window opens (FHE21); no false low-memory warning; the Xbox sign-in is kept between launches;
+  spatial audio in the right order; no crash in the first minute (Wine's `concrt140`); online play. Under Rosetta, the
+  hitches that came at a regular beat (the copy protection keeps Rosetta retranslating code) are gone: MetalHorizon's pacer and
+  MacGameFix's exception chain, both active only in `forzahorizon6.exe`. Needs the new Wine build (reinstall Wine).
+- **Forza Horizon 6 follows the Mac's language** (lsteamclient patch 0005). Steam lists only English for it, so Wine
+  was set to English and the game came up in English on any Mac; it now keeps the system language and picks its own,
+  as on Windows (Proton does the same for Guild Wars 2). Needs the new Wine build (reinstall Wine).
+
+### Fixed
+- **Artwork for games installed from Steam for macOS.** Newer games keep their logo only in that client's library
+  cache, so Forza Horizon 6 showed its name instead; the Dashboard and the tiles now look there too.
+- **Dark title logos on the Dashboard** (Forza Horizon 6's black FORZA) get a light halo instead of the dark shadow,
+  so they no longer vanish into the background.
+
+### Known issues
+- **Forza Horizon 6** shows “Unable to detect the graphics driver version” (FH302) at start. It is only a warning:
+  choose “Don't show again”.
+
 ## 0.8.5
 
 ### Fixed
