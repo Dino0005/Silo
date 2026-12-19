@@ -59,7 +59,7 @@ struct ShaderCacheTests {
     func inUse() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
         let data = try file(tmp.url, GameHostBundle.gameAppIDPrefix, "1659420", "functions.data", size: 100)
-        let fd = open(data.path, O_RDONLY)
+        let fd = open(data.path, O_RDONLY | O_CLOEXEC)   // CLOEXEC: a process another test spawns must not inherit the lock
         #expect(fd >= 0)
         defer { close(fd) }
         #expect(flock(fd, LOCK_EX) == 0)
@@ -106,7 +106,7 @@ struct ShaderCacheTests {
         let tmp = try TempDir(); defer { tmp.cleanup() }
         let steam = try file(tmp.url, GameHostBundle.gameAppIDPrefix, "1778820", "functions.data", size: 5)
         try file(tmp.url, GameHostBundle.bundleIDPrefix, "1778820", "functions.data", size: 7)
-        let fd = open(steam.path, O_RDONLY)
+        let fd = open(steam.path, O_RDONLY | O_CLOEXEC)   // CLOEXEC: a process another test spawns must not inherit the lock
         defer { close(fd) }
         #expect(flock(fd, LOCK_EX) == 0)
         #expect(ShaderCache.clear([.steam], forID: "1778820", cacheRoot: tmp.url) == .inUse)
@@ -131,7 +131,7 @@ struct ShaderCacheTests {
 
         // The game running (Metal holds its cache) blocks it; another game's executable is never touched.
         let metal = try file(tmp.url, GameHostBundle.gameAppIDPrefix, "1659420", "functions.data", size: 3)
-        let fd = open(metal.path, O_RDONLY)
+        let fd = open(metal.path, O_RDONLY | O_CLOEXEC)   // CLOEXEC: a process another test spawns must not inherit the lock
         #expect(flock(fd, LOCK_EX) == 0)
         #expect(ShaderCache.clear([.translation], forID: "1659420", executables: exes, cacheRoot: tmp.url) == .inUse)
         close(fd)
