@@ -595,7 +595,7 @@ struct SteamAssetArt<Fallback: View>: View {
             image = loaded
             return
         }
-        let dirs = AppPaths.SteamBottleKind.allCases.map { env.paths.steamBottleClientDir($0) }
+        let dirs = env.paths.artworkClientDirs
         // Off the main actor: the bottles can live on a slow external drive.
         let local = await Task.detached { () -> URL? in
             switch asset {

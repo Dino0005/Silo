@@ -134,6 +134,18 @@ public struct AppPaths: Sendable, Hashable {
             .appendingPathComponent("Steam", isDirectory: true)
     }
 
+    /// Steam for macOS's data folder, `~/Library/Application Support/Steam` (beside Silo's own support folder).
+    public var macSteamDir: URL {
+        supportDir.deletingLastPathComponent().appendingPathComponent("Steam", isDirectory: true)
+    }
+
+    /// Every Steam client whose `appcache/librarycache` may hold a game's artwork: the bottles' Windows Steam, then
+    /// Steam for macOS. Newer apps' logos exist only under hashed CDN paths, so a game installed from Steam for macOS
+    /// has its logo only in that client's cache (Forza Horizon 6, 2026-12-19).
+    public var artworkClientDirs: [URL] {
+        SteamBottleKind.allCases.map { steamBottleClientDir($0) } + [macSteamDir]
+    }
+
     /// `steam.exe` inside the bottle.
     public func steamBottleExe(_ kind: SteamBottleKind = .standard) -> URL {
         steamBottleClientDir(kind).appendingPathComponent("steam.exe")

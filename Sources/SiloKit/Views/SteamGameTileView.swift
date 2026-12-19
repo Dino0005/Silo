@@ -75,7 +75,7 @@ struct SteamPortraitArt<Fallback: View>: View {
             looked = true
             return
         }
-        let dirs = AppPaths.SteamBottleKind.allCases.map { env.paths.steamBottleClientDir($0) }
+        let dirs = env.paths.artworkClientDirs
         // Off the main actor: the bottles can live on a slow external drive.
         let local = await Task.detached { SteamLibraryCache.portrait(appID: appID, clientDirs: dirs) }.value
         if let local, let image = NSImage(contentsOf: local) { portrait = image }
