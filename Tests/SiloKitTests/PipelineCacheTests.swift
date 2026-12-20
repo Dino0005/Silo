@@ -100,7 +100,7 @@ struct PipelineCacheTests {
         #expect(!status.pipelines.isFull && status.bytes == 74)
 
         // The game running from macOS Steam (Metal holds its cache) blocks clearing Silo's archives too.
-        let fd = open(metal.path, O_RDONLY)
+        let fd = open(metal.path, O_RDONLY | O_CLOEXEC)   // CLOEXEC: a process another test spawns must not inherit the lock
         #expect(flock(fd, LOCK_EX) == 0)
         #expect(ShaderCache.clear([.pipelines], forID: "1778820", cacheRoot: tmp.url) == .inUse)
         close(fd)
