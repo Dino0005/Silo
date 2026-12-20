@@ -834,6 +834,7 @@ public final class GameLibraryViewModel {
         var launchGame = game
         if isARM64 {
             launchGame.envFlags.extra["CX_GRAPHICS_BACKEND"] = BackendConfig.arm64GraphicsBackend(chosen)
+            if let emulator = game.x86Emulator.cxValue { launchGame.envFlags.extra["CX_X86_EMULATOR"] = emulator }
         }
         let context: LaunchContext
         do {
@@ -854,6 +855,7 @@ public final class GameLibraryViewModel {
                 launchGame, backend: cfg, graphics: isARM64 ? chosen : context.graphics,
                 wine: context.wineBinary, prefix: context.prefix, logURL: paths.manualLog(game.id),
                 spawnExecutable: arm64Loader,
+                fourKPages: isARM64 && game.x86Emulator.needs4KPages,
                 altLoaderTarget: isARM64 ? nil : .init(gameName: game.name, gameID: game.id.uuidString,
                                                        hostAppsDir: paths.hostAppsDir,
                                                        playLink: .playManual(id: game.id)))

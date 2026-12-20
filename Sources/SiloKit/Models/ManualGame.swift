@@ -31,6 +31,8 @@ public struct ManualGame: Codable, Sendable, Hashable, Identifiable {
     /// (`AppPaths.manualBottle(_:wine:)`): opening a prefix with a newer Wine upgrades it, so the default
     /// Wine's bottle is never touched by another one, and switching back finds it as it was.
     public var wineRuntimeName: String?
+    /// The x86 emulator when `wineRuntimeName` is an imported ARM64 Wine (ignored otherwise). FEX by default.
+    public var x86Emulator: X86Emulator
     /// Extra arguments appended after the executable.
     public var customArgs: [String]
     /// The Steam app whose store page describes this game, when the user has pointed Silo at one.
@@ -59,6 +61,7 @@ public struct ManualGame: Codable, Sendable, Hashable, Identifiable {
         envFlags: EnvFlags = EnvFlags(),
         graphics: GraphicsChoice = .auto,
         wineRuntimeName: String? = nil,
+        x86Emulator: X86Emulator = .fex,
         customArgs: [String] = [],
         steamAppID: Int? = nil,
         coverArtFileName: String? = nil,
@@ -72,6 +75,7 @@ public struct ManualGame: Codable, Sendable, Hashable, Identifiable {
         self.envFlags = envFlags
         self.graphics = graphics
         self.wineRuntimeName = wineRuntimeName
+        self.x86Emulator = x86Emulator
         self.customArgs = customArgs
         self.steamAppID = steamAppID
         self.coverArtFileName = coverArtFileName
@@ -104,7 +108,7 @@ public struct ManualGame: Codable, Sendable, Hashable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         // `backend` is read-only legacy — decoded for migration, never encoded (new configs write `graphics`).
         case id, bottleID, name, executablePath, workingDirectory, envFlags, graphics, backend, wineRuntimeName,
-             customArgs,
+             x86Emulator, customArgs,
              steamAppID, coverArtFileName, lastPlayed
     }
 
@@ -131,6 +135,8 @@ public struct ManualGame: Codable, Sendable, Hashable, Identifiable {
             graphics = .auto
         }
         wineRuntimeName = try c.decodeIfPresent(String.self, forKey: .wineRuntimeName)
+        // A raw string, so an unknown value (a newer Silo's) falls back to FEX instead of failing the document.
+        x86Emulator = (try c.decodeIfPresent(String.self, forKey: .x86Emulator)).flatMap(X86Emulator.init) ?? .fex
         customArgs = try c.decodeIfPresent([String].self, forKey: .customArgs) ?? []
         steamAppID = try c.decodeIfPresent(Int.self, forKey: .steamAppID)
         coverArtFileName = try c.decodeIfPresent(String.self, forKey: .coverArtFileName)
@@ -147,6 +153,7 @@ public struct ManualGame: Codable, Sendable, Hashable, Identifiable {
         try c.encode(envFlags, forKey: .envFlags)
         try c.encode(graphics, forKey: .graphics)
         try c.encodeIfPresent(wineRuntimeName, forKey: .wineRuntimeName)
+        if x86Emulator != .fex { try c.encode(x86Emulator, forKey: .x86Emulator) }
         try c.encode(customArgs, forKey: .customArgs)
         try c.encodeIfPresent(steamAppID, forKey: .steamAppID)
         try c.encodeIfPresent(coverArtFileName, forKey: .coverArtFileName)

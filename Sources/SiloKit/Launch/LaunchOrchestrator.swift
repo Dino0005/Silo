@@ -559,6 +559,7 @@ public struct LaunchOrchestrator: Sendable {
         graphics: GraphicsBackend, wine: URL? = nil, prefix: URL, logURL: URL, desktopGeometry: String? = nil,
         altLoaderSocket: URL? = nil,
         spawnExecutable: URL? = nil,
+        fourKPages: Bool = false,
         altLoaderTarget: AltLoaderSession.Target? = nil
     ) async throws -> Int32 {
         guard let launchWine = wine ?? backend.wineBinaryPath else { throw LaunchError.wineNotConfigured }
@@ -599,7 +600,9 @@ public struct LaunchOrchestrator: Sendable {
             dxmtDLSS: graphics == .dxmt && game.envFlags.metalFX
                 && Self.dxmtDLSS(backend: backend, gameExe: game.executablePath))
             .spawning(spawnExecutable)
-        return try await spawn(plan, notes: [hostNote, controllers, dualSense].compactMap { $0 })
+        let pagesNote: String? = fourKPages ? "pages: 4 KB (CrossArchitecture)" : nil
+        return try await spawn(plan, notes: [hostNote, controllers, dualSense, pagesNote].compactMap { $0 },
+                               fourKPages: fourKPages)
     }
 
     /// Run an installer (`.exe` or `.msi`) in the bottle prefix and **WAIT for it to finish**. Unlike a game
@@ -634,8 +637,13 @@ public struct LaunchOrchestrator: Sendable {
         return result
     }
 
-    private func spawn(_ plan: LaunchPlan, notes: [String] = []) async throws -> Int32 {
+    private func spawn(_ plan: LaunchPlan, notes: [String] = [], fourKPages: Bool = false) async throws -> Int32 {
         writeLogHeader(for: plan, notes: notes)
+        if fourKPages {
+            return try await runner.spawnDetached4KPages(
+                executable: plan.executable, arguments: plan.arguments,
+                environment: plan.environment, currentDirectory: plan.currentDirectory, logURL: plan.logURL)
+        }
         return try await runner.spawnDetached(
             executable: plan.executable, arguments: plan.arguments,
             environment: plan.environment, currentDirectory: plan.currentDirectory, logURL: plan.logURL)

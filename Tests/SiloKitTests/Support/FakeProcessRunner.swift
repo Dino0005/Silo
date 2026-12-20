@@ -37,6 +37,9 @@ final class FakeProcessRunner: ProcessRunning, @unchecked Sendable {
     private var _nextSpawnPID: Int32 = 4242
     private var _alivePIDs: Set<Int32> = []
     private var _terminatedPIDs: [Int32] = []
+    private var _fourKPagesSpawns = 0
+    /// How many spawns asked for 4 KB pages (`spawnDetached4KPages`); each is also recorded as a normal spawn.
+    var fourKPagesSpawns: Int { lock.withLock { _fourKPagesSpawns } }
 
     var invocations: [Invocation] { lock.withLock { _invocations } }
     var lastInvocation: Invocation? { lock.withLock { _invocations.last } }
@@ -105,5 +108,12 @@ final class FakeProcessRunner: ProcessRunning, @unchecked Sendable {
         hook?(invocation)
         if let barrier = onSpawnAwait { await barrier() }   // hold the spawn in flight if a test asked
         return pid
+    }
+
+    func spawnDetached4KPages(executable: URL, arguments: [String], environment: [String: String],
+                              currentDirectory: URL?, logURL: URL) async throws -> Int32 {
+        lock.withLock { _fourKPagesSpawns += 1 }
+        return try await spawnDetached(executable: executable, arguments: arguments, environment: environment,
+                                       currentDirectory: currentDirectory, logURL: logURL)
     }
 }

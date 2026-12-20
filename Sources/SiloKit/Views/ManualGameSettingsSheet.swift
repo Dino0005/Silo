@@ -193,7 +193,11 @@ struct ManualGameSettingsSheet: View {
                         }
                     }
                     if let name = game.wineRuntimeName, env.runtime.installedARM64.contains(name) {
-                        Text("ARM64 runs the game in a new, empty bottle of its own, translated by FEX. It uses the D3DMetal or DXMT that come with this Wine, and shows the game's name and icon from its own copy of this Wine.")
+                        Picker("x86 emulator", selection: $game.x86Emulator) {
+                            ForEach(X86Emulator.allCases) { Text(verbatim: $0.displayName).tag($0) }
+                        }
+                        .gamepadOption("x86 emulator", selection: $game.x86Emulator, choices: X86Emulator.allCases)
+                        Text("ARM64 runs the game in a new, empty bottle of its own, translated by the x86 emulator chosen above (FEX by default; Apple's CrossArchitecture is started with 4 KB pages). It uses the D3DMetal or DXMT that come with this Wine, and shows the game's name and icon from its own copy of this Wine.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 } header: {

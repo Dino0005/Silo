@@ -35,10 +35,23 @@ public protocol ProcessRunning: Sendable {
     /// Terminate a process by PID (SIGTERM). Used only by the warm-up to shut its transient download client
     /// down. No-op default.
     func terminate(pid: Int32)
+
+    /// `spawnDetached` on 4 KB pages (default below: a plain spawn). A requirement, not just an extension method,
+    /// so a call through `any ProcessRunning` reaches `SystemProcessRunner`'s real one.
+    func spawnDetached4KPages(executable: URL, arguments: [String], environment: [String: String],
+                              currentDirectory: URL?, logURL: URL) async throws -> Int32
 }
 
 extension ProcessRunning {
     public func terminate(pid: Int32) {}
+
+    /// `spawnDetached` with the child started on 4 KB pages — what Apple's CrossArchitecture x86 emulator needs on
+    /// macOS 27 (`X86Emulator.needs4KPages`). Test doubles just spawn.
+    public func spawnDetached4KPages(executable: URL, arguments: [String], environment: [String: String],
+                                     currentDirectory: URL?, logURL: URL) async throws -> Int32 {
+        try await spawnDetached(executable: executable, arguments: arguments, environment: environment,
+                                currentDirectory: currentDirectory, logURL: logURL)
+    }
 
     /// `spawnDetached`, with the child **responsible for itself** in macOS's privacy (TCC) accounting instead of
     /// inheriting Silo's — what an app opened from the Dock gets. Needed for macOS Steam started by Silo: as Silo's
