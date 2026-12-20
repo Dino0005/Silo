@@ -38,15 +38,21 @@ struct ARM64GameAppTests {
         #expect((try? fm.destinationOfSymbolicLink(atPath: dir.appendingPathComponent("lib/wine").path)) == nil)
 
         let contents = dir.appendingPathComponent(ARM64GameApp.bundlePath).appendingPathComponent("Contents")
-        let plist = try String(contentsOf: contents.appendingPathComponent("Info.plist"), encoding: .utf8)
-        #expect(plist.contains("<string>Batman &amp; Co</string>"))
-        #expect(plist.contains("<key>CFBundleExecutable</key><string>wine</string>"))
-        #expect(plist.contains(GameHostBundle.gameAppIDPrefix + "GAME"))
-        #expect(plist.contains("<key>LSUIElement</key><true/>"))
         let parsed = try PropertyListSerialization.propertyList(
             from: Data(contentsOf: contents.appendingPathComponent("Info.plist")), format: nil) as? [String: Any]
         #expect(parsed?["LSUIElement"] as? Bool == true)
-        #expect(parsed?["CFBundleName"] as? String == "Batman & Co")
+        #expect(parsed?["CFBundleExecutable"] as? String == "wine")
+        #expect(parsed?["CFBundleIdentifier"] as? String == GameHostBundle.gameAppIDPrefix + "GAME")
+        // The bundle stays wine.app, so its unlocalized names say "wine" and the game's name is the localized one.
+        #expect(parsed?["CFBundleName"] as? String == "wine")
+        #expect(parsed?["CFBundleDisplayName"] as? String == "wine")
+        #expect(parsed?["LSHasLocalizedDisplayName"] as? Bool == true)
+        for language in ["Base", "en", "it"] {
+            let strings = try PropertyListSerialization.propertyList(from: Data(contentsOf: contents
+                .appendingPathComponent("Resources/\(language).lproj/InfoPlist.strings")), format: nil) as? [String: String]
+            #expect(strings?["CFBundleDisplayName"] == "Batman & Co")
+            #expect(strings?["CFBundleName"] == "Batman & Co")
+        }
         #expect(!fm.fileExists(atPath: contents.appendingPathComponent("_CodeSignature").path))
         // The runtime itself is untouched.
         #expect(fm.fileExists(atPath: rt.appendingPathComponent(

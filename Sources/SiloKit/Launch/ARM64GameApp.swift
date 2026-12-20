@@ -23,6 +23,10 @@ enum ARM64GameApp {
     static let loaderPath = CrossOverWineImporter.arm64Loader
     static let bundlePath = "lib/wine/aarch64-unix/wine.app"
     static let stampName = ".silo-source"
+    /// The bundle's file name without `.app` — what its unlocalized names must equal (`writeIdentity`).
+    static let unlocalizedName = "wine"
+    /// Where the game's name is written as the localized one: `Base` and `en` cover every other language.
+    static let localizations = ["Base", "en", "it"]
 
     /// The loader in the game's copy of `wine.app`, by its real path — what the game is exec'd by (`LaunchPlan.spawning`).
     static func loader(in dir: URL) -> URL {
@@ -96,15 +100,37 @@ enum ARM64GameApp {
         // each would otherwise get its own Dock tile (measured 2026-12-20: two "Batman" tiles). As a UI element a
         // process stays off the Dock until Wine's Mac driver brings it forward for a window of its own, which only
         // the game does (notepad: Foreground, explorer: UIElement).
-        let plist = GameHostBundle(name: name, id: id, executable: GameAppLoader.loaderName,
-                                   idPrefix: GameHostBundle.gameAppIDPrefix).infoPlist()
-            .replacingOccurrences(of: "</dict>", with: "    <key>LSUIElement</key><true/>\n</dict>")
-        try Data(plist.utf8).write(to: contents.appendingPathComponent("Info.plist"), options: .atomic)
+        let base = GameHostBundle(name: name, id: id, executable: GameAppLoader.loaderName,
+                                  idPrefix: GameHostBundle.gameAppIDPrefix).infoPlist()
+        guard var plist = try PropertyListSerialization.propertyList(from: Data(base.utf8), format: nil)
+            as? [String: Any] else { throw CocoaError(.propertyListReadCorrupt) }
+        plist["LSUIElement"] = true
+        // The name, as a *localized* one. The Dock labels a tile with the bundle's file name, and this bundle has
+        // to stay `wine.app`: the loader and `ntdll.so` look for that name, and Wine re-execs the process that owns
+        // the window from it (measured 2026-12-20: a copy named after the game failed to find `ntdll.so`, and with
+        // a link to it the window still came from `wine.app`). macOS shows a bundle's localized display name only
+        // while its file name matches the unlocalized one — so those say "wine", and `InfoPlist.strings` the
+        // game's name. Measured: the Dock tile then reads the game's name.
+        plist["CFBundleName"] = unlocalizedName
+        plist["CFBundleDisplayName"] = unlocalizedName
+        plist["LSHasLocalizedDisplayName"] = true
+        plist["CFBundleDevelopmentRegion"] = "en"
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            .write(to: contents.appendingPathComponent("Info.plist"), options: .atomic)
         let resources = contents.appendingPathComponent("Resources", isDirectory: true)
         try fm.createDirectory(at: resources, withIntermediateDirectories: true)
+        let strings = try PropertyListSerialization.data(
+            fromPropertyList: ["CFBundleName": name, "CFBundleDisplayName": name], format: .xml, options: 0)
+        for language in localizations {
+            let lproj = resources.appendingPathComponent("\(language).lproj", isDirectory: true)
+            try fm.createDirectory(at: lproj, withIntermediateDirectories: true)
+            try strings.write(to: lproj.appendingPathComponent("InfoPlist.strings"), options: .atomic)
+        }
         if let iconICO, let icns = GameHostBundle.icnsData(fromICO: iconICO) {
             try icns.write(to: resources.appendingPathComponent("AppIcon.icns"), options: .atomic)
         }
         try? fm.removeItem(at: contents.appendingPathComponent("_CodeSignature", isDirectory: true))
+        // LaunchServices keeps what it read from a bundle until the bundle's own date changes.
+        try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: bundle.path)
     }
 }
