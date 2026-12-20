@@ -85,6 +85,29 @@ struct GStreamerAddOnTests {
         #expect(try GStreamerAddOn.merge(package: pkg, intoRuntime: rt, runtimeMinor: 24) == 0)
     }
 
+    @Test("CrossOver Preview's layout: lib64 is a link to lib/x86_64, and the 1.28 add-on lands behind it")
+    func mergesThroughLib64Link() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        // The 1.28.4 add-on carries libav alone: the preview already ships matroska.
+        try tmp.write("pkg/GSTREAMER_VERSION", "1.28.4\n")
+        try tmp.write("pkg/lib64/gstreamer-1.0/libgstlibav.dylib", "LIBAV")
+        try tmp.write("pkg/lib64/libavcodec.60.dylib", "AVCODEC")
+        try tmp.write("rt/lib/x86_64/gstreamer-1.0/libgstmatroska.dylib", "PREVIEW")
+        let rt = tmp.url.appendingPathComponent("rt")
+        try FileManager.default.createSymbolicLink(atPath: rt.appendingPathComponent("lib64").path,
+                                                   withDestinationPath: "lib/x86_64")
+        let pkg = tmp.url.appendingPathComponent("pkg")
+        #expect(try GStreamerAddOn.merge(package: pkg, intoRuntime: rt, runtimeMinor: 28) == 2)
+        #expect(GStreamerAddOn.isInstalled(inRuntime: rt))
+        // Behind the link, in the preview's own tree — where its loader's rpath looks.
+        #expect(try String(contentsOf: rt.appendingPathComponent("lib/x86_64/gstreamer-1.0/libgstlibav.dylib"),
+                           encoding: .utf8) == "LIBAV")
+        #expect(try String(contentsOf: rt.appendingPathComponent("lib/x86_64/gstreamer-1.0/libgstmatroska.dylib"),
+                           encoding: .utf8) == "PREVIEW")
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: rt.appendingPathComponent("lib64").path)
+                == "lib/x86_64")
+    }
+
     @Test("Refuses another GStreamer minor, and never overwrites a different file (runtime left untouched)")
     func refuses() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }

@@ -26,6 +26,13 @@
 # x86_64. bison >= 2.4 and pkgconf are host tools from the native Homebrew (Scripts/host-tools.sh).
 #
 # Usage: Scripts/build-gst-libav.sh
+#        GST_UPSTREAM_VERSION=1.28.4 Scripts/build-gst-libav.sh
+#
+# GST_UPSTREAM_VERSION: the ADD-ON only, for a CrossOver whose source isn't published yet — CrossOver Preview 27
+# (2026-12) ships GStreamer 1.28.4 with matroska but no libav, and no crossover-sources-27 tarball exists. Then
+# GStreamer core, base and gst-libav come from gstreamer.freedesktop.org at exactly that version (a plugin
+# built for another minor is refused), glib stays the 2.78 of the CrossOver tarball (the preview's is 2.78 too),
+# and the add-on carries libav + FFmpeg alone. No stack: Silo's own runtime follows the published source.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -48,8 +55,23 @@ if [ ! -d "$SRC/gstreamer" ]; then
   rm -rf src && mkdir src && tar -xzf sources.tar.gz -C src
   cd "$WORK"
 fi
-GST_VERSION="$(sed -n "s/^ *version *: *'\([0-9.]*\)'.*/\1/p" "$SRC/gstreamer/meson.build" | head -1)"
-echo "    GStreamer $GST_VERSION"
+UPSTREAM="${GST_UPSTREAM_VERSION:-}"
+if [ -n "$UPSTREAM" ]; then
+  GST_VERSION="$UPSTREAM"
+  GST="$WORK/upstream-$UPSTREAM"
+  if [ ! -f "$GST/.complete" ]; then
+    rm -rf "$GST" && mkdir -p "$GST"
+    for module in gstreamer gst-plugins-base gst-libav; do
+      curl -fsSL "https://gstreamer.freedesktop.org/src/$module/$module-$UPSTREAM.tar.xz" -o "$GST/$module.tar.xz"
+      mkdir "$GST/$module" && tar -xf "$GST/$module.tar.xz" -C "$GST/$module" --strip-components=1
+    done
+    touch "$GST/.complete"
+  fi
+else
+  GST_VERSION="$(sed -n "s/^ *version *: *'\([0-9.]*\)'.*/\1/p" "$SRC/gstreamer/meson.build" | head -1)"
+  GST="$SRC/gstreamer/subprojects"
+fi
+echo "    GStreamer $GST_VERSION${UPSTREAM:+ (upstream, add-on only)}"
 # The tarball ships glib's gvdb git submodule as an EMPTY directory; meson then refuses the subproject
 # ("exists but has no meson.build") instead of using the gvdb.wrap next to it.
 gvdb="$SRC/glib/subprojects/gvdb"
@@ -120,6 +142,8 @@ needs_exe_wrapper = false
 
 [host_machine]
 system = 'darwin'
+# GStreamer 1.28's meson.build asks for it (host_machine.subsystem()); meson >= 1.2 reads it from here.
+subsystem = 'macos'
 kernel = 'xnu'
 cpu_family = 'x86_64'
 cpu = 'x86_64'
@@ -143,7 +167,6 @@ meson_build glib "$SRC/glib" -Dnls=disabled -Dtests=false -Dman=false -Dgtk_doc=
 
 # GStreamer 1.24.4. auto_features=disabled keeps every plugin off unless enabled below; the libraries
 # (audio, video, tag, pbutils, riff, …) are always built.
-GST="$SRC/gstreamer/subprojects"
 common=(--wrap-mode=nodownload -Dauto_features=disabled -Ddoc=disabled -Dtests=disabled)
 meson_build gstreamer "$GST/gstreamer" "${common[@]}" -Dnls=disabled -Dexamples=disabled -Dtools=enabled \
   -Dintrospection=disabled -Dptp-helper=disabled
@@ -152,6 +175,7 @@ meson_build gst-plugins-base "$GST/gst-plugins-base" "${common[@]}" -Dnls=disabl
   -Dtools=disabled -Dintrospection=disabled -Dorc=disabled \
   -Daudioconvert=enabled -Daudioresample=enabled -Dplayback=enabled -Dtypefind=enabled \
   -Dvideoconvertscale=enabled -Dgl=enabled -Dgl_api=opengl -Dgl_platform=cgl -Dgl_winsys=cocoa
+if [ -z "$UPSTREAM" ]; then
 meson_build gst-plugins-good "$GST/gst-plugins-good" "${common[@]}" -Dnls=disabled -Dexamples=disabled \
   -Dorc=disabled -Daudioparsers=enabled -Davi=enabled -Ddeinterlace=enabled -Did3demux=enabled \
   -Disomp4=enabled -Dvideofilter=enabled -Dwavparse=enabled -Dmatroska=enabled
@@ -159,13 +183,16 @@ meson_build gst-plugins-bad "$GST/gst-plugins-bad" "${common[@]}" -Dnls=disabled
   -Dtools=disabled -Dintrospection=disabled -Dorc=disabled -Dgl=enabled -Dapplemedia=enabled -Dvideoparsers=enabled
 meson_build gst-plugins-ugly "$GST/gst-plugins-ugly" "${common[@]}" -Dnls=disabled -Dorc=disabled \
   -Dasfdemux=enabled
+fi
 meson_build gst-libav "$GST/gst-libav" "${common[@]}"
 
 echo "==> Check: the decoders Wine needs are there"
 export GST_PLUGIN_SYSTEM_PATH="$PREFIX/lib/gstreamer-1.0" GST_REGISTRY="$WORK/registry.bin"
 rm -f "$GST_REGISTRY"
-for element in avdec_vc1 avdec_wmv3 avdec_wmv2 avdec_wmav2 avdec_wmapro matroskademux asfdemux qtdemux \
-               vtdec decodebin audioconvert videoconvert h264parse; do
+elements="avdec_vc1 avdec_wmv3 avdec_wmv2 avdec_wmav2 avdec_wmapro matroskademux asfdemux qtdemux vtdec decodebin
+          audioconvert videoconvert h264parse"
+[ -n "$UPSTREAM" ] && elements="avdec_vc1 avdec_wmv3 avdec_wmv2 avdec_wmav2 avdec_wmapro decodebin audioconvert"
+for element in $elements; do
   "$PREFIX/bin/gst-inspect-1.0" --exists "$element" || { echo "ERROR: $element missing"; exit 1; }
 done
 
@@ -179,11 +206,12 @@ echo "==> Package"
 ADDON="$ROOT/dist/gst-libav-$GST_VERSION"
 STACK="$ROOT/dist/gstreamer-$GST_VERSION"
 rm -rf "$ADDON" "$STACK"
-python3 - "$PREFIX" "$ADDON/lib64" "$STACK/lib64" <<'PY'
+python3 - "$PREFIX" "$ADDON/lib64" "$STACK/lib64" "$UPSTREAM" <<'PY'
 import os, subprocess, sys
-prefix, addon, stack = sys.argv[1:4]
+prefix, addon, stack, upstream = sys.argv[1:5]
 plugdir = os.path.join(prefix, "lib/gstreamer-1.0")
-ADDON_PLUGINS = ["libgstlibav.dylib", "libgstmatroska.dylib"]
+# The upstream add-on is for a CrossOver that already has matroska (Preview 27): libav alone.
+ADDON_PLUGINS = ["libgstlibav.dylib"] if upstream else ["libgstlibav.dylib", "libgstmatroska.dylib"]
 # CrossOver 26.3's own plugin set (its lib64/gstreamer-1.0, measured from the stock app) + the add-on's two.
 CX_PLUGINS = ["libgstapplemedia.dylib", "libgstasf.dylib", "libgstaudioconvert.dylib", "libgstaudioparsers.dylib",
               "libgstaudioresample.dylib", "libgstavi.dylib", "libgstcoreelements.dylib", "libgstdeinterlace.dylib",
@@ -285,10 +313,12 @@ def package(out, plugins, extra_roots, keep, renames=False):
 ffmpeg = lambda leaf: leaf.startswith(("libav", "libsw", "libpostproc"))
 n = package(addon, ADDON_PLUGINS, [], ffmpeg)
 print(f"    add-on: {n[0]} plugins + {n[1]} FFmpeg libraries")
-n = package(stack, CX_PLUGINS + ADDON_PLUGINS, WINEGST_LIBS, lambda leaf: True, renames=True)
-print(f"    stack:  {n[0]} plugins + {n[1]} libraries")
+if not upstream:
+    n = package(stack, CX_PLUGINS + ADDON_PLUGINS, WINEGST_LIBS, lambda leaf: True, renames=True)
+    print(f"    stack:  {n[0]} plugins + {n[1]} libraries")
 PY
 echo "$GST_VERSION" > "$ADDON/GSTREAMER_VERSION"
+[ -n "$UPSTREAM" ] && { echo "Built: $ADDON ($(du -sh "$ADDON" | cut -f1)) — the add-on for GStreamer $GST_VERSION"; exit 0; }
 echo "$GST_VERSION" > "$STACK/GSTREAMER_VERSION"
 echo "Built: $ADDON ($(du -sh "$ADDON" | cut -f1)) — add to a CrossOver runtime with Scripts/add-gst-libav.sh"
 echo "Built: $STACK ($(du -sh "$STACK" | cut -f1)) — for Silo's own runtime: SILO_GST_STACK=$STACK/lib64"
