@@ -52,6 +52,24 @@ public final class UpdateCoordinator {
         launchNotes = notes
     }
 
+    /// Why an update can't start right now (a game or Silo's Steam is running: updating relaunches Silo), or nil.
+    /// Asked by What's New before it closes, so the reason shows where Update Now was pressed.
+    public func updateBlockedReason() -> String? {
+        isBlocked() ? Self.blockedMessage : nil
+    }
+
+    /// What's New's **Update Now**: the reason it can't start (the sheet shows it and stays), else starts the
+    /// update and returns nil.
+    public func updateFromNotes() -> String? {
+        if let reason = updateBlockedReason() { return reason }
+        Task { await installUpdate() }
+        return nil
+    }
+
+    static var blockedMessage: String {
+        String(localized: "Quit the running game first — updating relaunches Silo.")
+    }
+
     /// Apply the available update **inline** (Sparkle-style): download the release, swap the running
     /// `Silo.app` in place, and relaunch — no browser hop or manual install. No-op without a newer
     /// release; surfaces a recoverable `.failed` state when not running from an `.app` bundle (dev/CLI)
@@ -59,7 +77,7 @@ public final class UpdateCoordinator {
     public func installUpdate() async {
         guard let check = updateCheck, check.isNewer else { return }
         guard !isBlocked() else {
-            updateState = .failed("Quit any running game first — installing an update relaunches Silo.")
+            updateState = .failed(Self.blockedMessage)
             return
         }
         guard let appBundle = updater.appBundleToReplace() else {

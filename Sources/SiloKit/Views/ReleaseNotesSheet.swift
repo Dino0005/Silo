@@ -5,9 +5,11 @@ import SwiftUI
 /// blocks; each block's inline Markdown (bold, italics, code, links) is SwiftUI's own.
 struct ReleaseNotesSheet: View {
     let notes: Updater.ReleaseNotes
-    /// Shown when `notes` are a newer version's: installs it.
-    var onUpdate: (() -> Void)?
+    /// Shown when `notes` are a newer version's: installs it. Returns why it can't right now (a game is
+    /// running) — the sheet then stays open with that line — or nil once the update has started.
+    var onUpdate: (() -> String?)?
     @Environment(\.dismiss) private var dismiss
+    @ViewState private var blockedReason: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -22,6 +24,12 @@ struct ReleaseNotesSheet: View {
                 .textSelection(.enabled)
             }
             Divider()
+            if let blockedReason {
+                Label(blockedReason, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding([.horizontal, .top], 16)
+            }
             HStack {
                 if let page = notes.pageURL {
                     Link("Open on GitHub", destination: page)
@@ -30,7 +38,9 @@ struct ReleaseNotesSheet: View {
                 Button("Close") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 if let onUpdate {
-                    Button("Update Now") { dismiss(); onUpdate() }
+                    Button("Update Now") {
+                        if let reason = onUpdate() { blockedReason = reason } else { dismiss() }
+                    }
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
                 }

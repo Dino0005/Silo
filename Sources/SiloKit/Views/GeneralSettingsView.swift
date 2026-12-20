@@ -162,7 +162,7 @@ struct GeneralSettingsView: View {
         .sheet(item: $shownNotes) { notes in
             let isNewer = env.updates.updateCheck.map { $0.isNewer && $0.latestNotes == notes } ?? false
             ReleaseNotesSheet(notes: notes,
-                              onUpdate: isNewer ? { Task { await env.updates.installUpdate() } } : nil)
+                              onUpdate: isNewer ? { env.updates.updateFromNotes() } : nil)
         }
     }
 

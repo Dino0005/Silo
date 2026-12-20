@@ -47,7 +47,7 @@ struct LibraryGridView: View {
                 grid(lib, entries: shown)
                     // A waiting update's notes, opened by bootstrap once per launch (not over onboarding).
                     .sheet(item: $updates.launchNotes) { notes in
-                        ReleaseNotesSheet(notes: notes, onUpdate: { Task { await env.updates.installUpdate() } })
+                        ReleaseNotesSheet(notes: notes, onUpdate: { env.updates.updateFromNotes() })
                     }
             } else {
                 OnboardingView()

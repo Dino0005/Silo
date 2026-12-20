@@ -165,6 +165,11 @@ struct AppEnvironmentUpdateTests {
         #expect(env.updates.launchNotes?.version == "9.9.9")
         #expect(env.updates.launchNotes?.markdown.contains("Reinstall Wine") == true)
 
+        // Update Now while a game runs: the reason comes back (the sheet stays open), nothing is downloaded.
+        env.updates.isBlocked = { true }
+        #expect(env.updates.updateFromNotes() == UpdateCoordinator.blockedMessage)
+        #expect(env.updates.updateState == .idle)
+
         env.updates.launchNotes = nil                   // Close: gone for this session, the badge stays
         #expect(env.updates.updateCheck?.isNewer == true)
 
