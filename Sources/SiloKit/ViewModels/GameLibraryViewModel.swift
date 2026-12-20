@@ -778,6 +778,8 @@ public final class GameLibraryViewModel {
         let arm64Dir = bottleWine.map { paths.runtimesARM64Dir.appendingPathComponent($0, isDirectory: true) }
         let isARM64 = arm64Dir.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
         let cfg: BackendConfig
+        // ARM64: the loader inside the game's copy of `wine.app`, exec'd by its real path (`ARM64GameApp.loader`).
+        var arm64Loader: URL?
         if let bottleWine {
             let dir = isARM64 ? arm64Dir! : paths.runtimesDir.appendingPathComponent(bottleWine, isDirectory: true)
             if isARM64 { try? CrossOverWineImporter.adaptARM64Layout(dir) }
@@ -799,6 +801,7 @@ public final class GameLibraryViewModel {
                                                         iconICO: icon)
                     }.value
                     cfg = backend.usingARM64Wine(name: bottleWine, binary: loader)
+                    arm64Loader = ARM64GameApp.loader(in: gameDir)
                 } catch {
                     setStatus(String(localized:
                         "Couldn't prepare \(game.name)'s ARM64 Wine: \((error as NSError).localizedDescription)"))
@@ -850,6 +853,7 @@ public final class GameLibraryViewModel {
             try await orchestrator.launchManualGame(
                 launchGame, backend: cfg, graphics: isARM64 ? chosen : context.graphics,
                 wine: context.wineBinary, prefix: context.prefix, logURL: paths.manualLog(game.id),
+                spawnExecutable: arm64Loader,
                 altLoaderTarget: isARM64 ? nil : .init(gameName: game.name, gameID: game.id.uuidString,
                                                        hostAppsDir: paths.hostAppsDir,
                                                        playLink: .playManual(id: game.id)))

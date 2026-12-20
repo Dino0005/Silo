@@ -558,6 +558,7 @@ public struct LaunchOrchestrator: Sendable {
         _ manualGame: ManualGame, backend: BackendConfig,
         graphics: GraphicsBackend, wine: URL? = nil, prefix: URL, logURL: URL, desktopGeometry: String? = nil,
         altLoaderSocket: URL? = nil,
+        spawnExecutable: URL? = nil,
         altLoaderTarget: AltLoaderSession.Target? = nil
     ) async throws -> Int32 {
         guard let launchWine = wine ?? backend.wineBinaryPath else { throw LaunchError.wineNotConfigured }
@@ -597,6 +598,7 @@ public struct LaunchOrchestrator: Sendable {
             sharedBottle: false, desktopGeometry: desktopGeometry, altLoaderSocket: socket,
             dxmtDLSS: graphics == .dxmt && game.envFlags.metalFX
                 && Self.dxmtDLSS(backend: backend, gameExe: game.executablePath))
+            .spawning(spawnExecutable)
         return try await spawn(plan, notes: [hostNote, controllers, dualSense].compactMap { $0 })
     }
 

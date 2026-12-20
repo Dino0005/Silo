@@ -24,6 +24,11 @@ enum ARM64GameApp {
     static let bundlePath = "lib/wine/aarch64-unix/wine.app"
     static let stampName = ".silo-source"
 
+    /// The loader in the game's copy of `wine.app`, by its real path — what the game is exec'd by (`LaunchPlan.spawning`).
+    static func loader(in dir: URL) -> URL {
+        dir.appendingPathComponent(loaderPath)
+    }
+
     /// The game's directory for `runtime` — hidden inside the ARM64 runtimes dir, so it never lists as a runtime.
     static func directory(runtimesARM64Dir: URL, runtime: String, gameID: String) -> URL {
         runtimesARM64Dir.appendingPathComponent(".games", isDirectory: true)

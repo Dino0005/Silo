@@ -87,4 +87,22 @@ struct ARM64GameAppTests {
         let dir = ARM64GameApp.directory(runtimesARM64Dir: URL(fileURLWithPath: "/R"), runtime: "wine-arm", gameID: "ID")
         #expect(dir.path == "/R/.games/wine-arm/ID")
     }
+
+    @Test("The game is exec'd by the loader's real path inside its wine.app, not by the bin/wine64 link")
+    func spawnsRealLoader() {
+        let dir = URL(fileURLWithPath: "/R/.games/wine-arm/ID", isDirectory: true)
+        let loader = ARM64GameApp.loader(in: dir)
+        #expect(loader.path == "/R/.games/wine-arm/ID/lib/wine/aarch64-unix/wine.app/Contents/MacOS/wine")
+
+        let plan = LaunchPlan(executable: dir.appendingPathComponent("bin/wine64"), arguments: ["C:\\g.exe"],
+                              environment: ["CX_ROOT": dir.path], currentDirectory: dir,
+                              logURL: URL(fileURLWithPath: "/tmp/g.log"))
+        let spawned = plan.spawning(loader)
+        #expect(spawned.executable == loader)
+        #expect(spawned.arguments == plan.arguments)
+        #expect(spawned.environment == plan.environment)
+        #expect(spawned.currentDirectory == plan.currentDirectory)
+        #expect(spawned.logURL == plan.logURL)
+        #expect(plan.spawning(nil) == plan)
+    }
 }
