@@ -141,9 +141,12 @@ struct UpdaterTests {
         FakeURLProtocol.stub(asset + ".sha256", data: Data("\(hex(bytes))  Silo-0.3.0.zip\n".utf8))
         let check = Updater.UpdateCheck(latestVersion: "0.3.0", isNewer: true,
                                         downloadURL: URL(string: asset), releaseName: "Silo 0.3.0")
-        let saved = try await Updater(session: FakeURLProtocol.makeSession()).downloadUpdate(check, into: tmp.url)
+        let seen = LockedBox<[Double]>([])
+        let saved = try await Updater(session: FakeURLProtocol.makeSession())
+            .downloadUpdate(check, into: tmp.url) { fraction in seen.mutate { $0.append(fraction) } }
         #expect(saved.lastPathComponent == "Silo-0.3.0.zip")
         #expect(try Data(contentsOf: saved) == bytes)
+        #expect(seen.value.last == 1)   // the button ends on 100% before Installing…
     }
 
     @Test("downloadUpdate throws checksumMismatch on a wrong SHA-256 and leaves no file")

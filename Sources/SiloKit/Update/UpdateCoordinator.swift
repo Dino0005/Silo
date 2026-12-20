@@ -16,6 +16,8 @@ public final class UpdateCoordinator {
     public private(set) var updateCheck: Updater.UpdateCheck?
     public private(set) var updateState: UpdateState = .idle
     public private(set) var isCheckingForUpdate = false
+    /// How much of the update's `.zip` has arrived (0…1) while `updateState` is `.downloading`.
+    public private(set) var downloadFraction: Double = 0
     /// The waiting version's notes, which the Library opens by itself once per launch (What's New with
     /// **Update Now**); nil when there is nothing to show or the window was closed. Never persisted: closing it
     /// leaves the Settings badge for this session, and the next launch offers it again while the update waits.
@@ -58,6 +60,11 @@ public final class UpdateCoordinator {
         isBlocked() ? Self.blockedMessage : nil
     }
 
+    /// Only forward: a poll read just before the download ended can land after its final 1.0.
+    func advanceDownload(to fraction: Double) {
+        downloadFraction = max(downloadFraction, min(max(fraction, 0), 1))
+    }
+
     /// What's New's **Update Now**: the reason it can't start (the sheet shows it and stays), else starts the
     /// update and returns nil.
     public func updateFromNotes() -> String? {
@@ -84,9 +91,12 @@ public final class UpdateCoordinator {
             updateState = .failed("Silo isn't running from an installed app bundle.")
             return
         }
+        downloadFraction = 0
         updateState = .downloading
         do {
-            let zip = try await updater.downloadUpdate(check, into: updatesDir)
+            let zip = try await updater.downloadUpdate(check, into: updatesDir) { [weak self] fraction in
+                Task { @MainActor in self?.advanceDownload(to: fraction) }
+            }
             updateState = .installing
             try await updater.installUpdate(zip: zip, replacing: appBundle)
             await updater.relaunch(appBundle)   // launches the new build + exit(0); never returns

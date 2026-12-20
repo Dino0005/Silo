@@ -185,6 +185,18 @@ struct AppEnvironmentUpdateTests {
         #expect(current.updates.launchNotes == nil)
     }
 
+    @Test("the update's download fraction only moves forward and stays within 0…1")
+    func downloadFractionForwardOnly() {
+        let tmp = FileManager.default.temporaryDirectory
+        let updates = UpdateCoordinator(updater: Updater(), updatesDir: tmp)
+        updates.advanceDownload(to: 0.4)
+        #expect(updates.downloadFraction == 0.4)
+        updates.advanceDownload(to: 0.3)   // a late poll after a newer one
+        #expect(updates.downloadFraction == 0.4)
+        updates.advanceDownload(to: 1.7)
+        #expect(updates.downloadFraction == 1)
+    }
+
     // MARK: - Bottles relocation
 
     @Test("moveBottles relocates the bottle dirs, persists the new root, asks for a restart (no bundle in tests)")

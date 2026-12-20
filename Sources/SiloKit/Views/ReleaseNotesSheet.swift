@@ -6,12 +6,15 @@ import SwiftUI
 struct ReleaseNotesSheet: View {
     let notes: Updater.ReleaseNotes
     /// Shown when `notes` are a newer version's: installs it. Returns why it can't right now (a game is
-    /// running) — the sheet then stays open with that line — or nil once the update has started.
+    /// running), shown under the buttons, or nil once the update has started.
     var onUpdate: (() -> String?)?
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppEnvironment.self) private var env
     @ViewState private var blockedReason: String?
 
     var body: some View {
+        let state = env.updates.updateState
+        let updating = state == .downloading || state == .installing
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
@@ -24,8 +27,9 @@ struct ReleaseNotesSheet: View {
                 .textSelection(.enabled)
             }
             Divider()
-            if let blockedReason {
-                Label(blockedReason, systemImage: "exclamationmark.triangle.fill")
+            // Why Update Now can't go ahead: a game is running, or the download/install failed.
+            if let problem = blockedReason ?? Self.failure(state) {
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding([.horizontal, .top], 16)
@@ -37,17 +41,42 @@ struct ReleaseNotesSheet: View {
                 Spacer()
                 Button("Close") { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .disabled(updating)   // the update ends by relaunching Silo; nothing to close into
                 if let onUpdate {
-                    Button("Update Now") {
-                        if let reason = onUpdate() { blockedReason = reason } else { dismiss() }
+                    // Stays open once pressed: the button itself shows how far the update is, then Silo relaunches.
+                    Button {
+                        blockedReason = onUpdate()
+                    } label: {
+                        updateLabel(state)
+                            .monospacedDigit()
+                            .frame(minWidth: 110)
                     }
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
+                        .disabled(updating)
                 }
             }
             .padding(16)
         }
         .frame(width: 620, height: 560)
+        .interactiveDismissDisabled(updating)
+    }
+
+    /// Update Now → the percentage downloaded → Installing… (then Silo relaunches into the new version).
+    @ViewBuilder private func updateLabel(_ state: UpdateCoordinator.UpdateState) -> some View {
+        switch state {
+        case .downloading:
+            Text(verbatim: "\(Int((env.updates.downloadFraction * 100).rounded(.down)))%")
+        case .installing:
+            Text("Installing…")
+        case .idle, .failed:
+            Text("Update Now")
+        }
+    }
+
+    private static func failure(_ state: UpdateCoordinator.UpdateState) -> String? {
+        if case .failed(let message) = state { return message }
+        return nil
     }
 
     @ViewBuilder private func blockView(_ block: ReleaseNotesDocument.Block) -> some View {

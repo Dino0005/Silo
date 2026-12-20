@@ -115,10 +115,15 @@ public struct Updater: Sendable {
 
     /// Download the update's `.zip` into `directory`, returning the local file URL. Split out from
     /// `installUpdate` so the GUI can show download progress, and so it's testable with a stubbed session.
-    public func downloadUpdate(_ check: UpdateCheck, into directory: URL) async throws -> URL {
+    /// `onProgress`: the fraction downloaded (0…1), a few times a second while the `.zip` arrives (What's New
+    /// shows it on its Update Now button).
+    public func downloadUpdate(_ check: UpdateCheck, into directory: URL,
+                               onProgress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
         guard let url = check.downloadURL else { throw UpdateError.noDownloadAsset }
         try DownloadGuard.requireHTTPS(url)   // https-only — no cleartext/file: app download
-        let (tempFile, response) = try await session.download(for: .github(url))
+        let (tempFile, response) = try await session.download(for: .github(url),
+                                                              delegate: DownloadProgressRelay(onProgress))
+        onProgress(1)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw UpdateError.badResponse((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -216,4 +221,25 @@ public struct Updater: Sendable {
 
     private static let lsregister =
         "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+}
+
+/// Reports a download's fraction: the async `download(for:delegate:)` hands its task to the delegate when it
+/// is created, and the task's own `Progress` is read every 200 ms until it finishes. Polling rather than KVO:
+/// no observation token to keep alive across threads, and a few reads a second is all a progress label needs.
+private final class DownloadProgressRelay: NSObject, URLSessionTaskDelegate, Sendable {
+    private let onProgress: @Sendable (Double) -> Void
+
+    init(_ onProgress: @escaping @Sendable (Double) -> Void) {
+        self.onProgress = onProgress
+    }
+
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        let report = onProgress
+        Task {
+            while task.state == .running || task.state == .suspended {
+                report(task.progress.fractionCompleted)
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+    }
 }
