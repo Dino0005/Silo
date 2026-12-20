@@ -16,6 +16,10 @@ public final class UpdateCoordinator {
     public private(set) var updateCheck: Updater.UpdateCheck?
     public private(set) var updateState: UpdateState = .idle
     public private(set) var isCheckingForUpdate = false
+    /// The waiting version's notes, which the Library opens by itself once per launch (What's New with
+    /// **Update Now**); nil when there is nothing to show or the window was closed. Never persisted: closing it
+    /// leaves the Settings badge for this session, and the next launch offers it again while the update waits.
+    public var launchNotes: Updater.ReleaseNotes?
     /// True while an inline update is downloading or self-replacing — it ends in `exit(0)`, so launches must
     /// be refused (a game started now would be orphaned) and a bottles move must wait.
     public var isInstalling: Bool { updateState == .downloading || updateState == .installing }
@@ -39,6 +43,13 @@ public final class UpdateCoordinator {
         isCheckingForUpdate = true
         updateCheck = try? await updater.checkForUpdate()
         isCheckingForUpdate = false
+    }
+
+    /// After the launch check (`bootstrap`): a newer version with notes → the Library shows them. A manual
+    /// Check Now doesn't call this — the user is already in Settings, next to What's New.
+    func offerLaunchNotes() {
+        guard let check = updateCheck, check.isNewer, let notes = check.latestNotes else { return }
+        launchNotes = notes
     }
 
     /// Apply the available update **inline** (Sparkle-style): download the release, swap the running

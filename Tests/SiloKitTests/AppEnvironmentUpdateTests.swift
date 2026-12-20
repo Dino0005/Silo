@@ -140,6 +140,46 @@ struct AppEnvironmentUpdateTests {
         #expect(!env.updates.isCheckingForUpdate)
     }
 
+    @Test("bootstrap opens a waiting update's notes; a manual check or no update doesn't")
+    func launchOffersWhatsNew() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let paths = AppPaths(supportDir: tmp.url.appendingPathComponent("Silo"))
+        let withNotes = """
+        [{"tag_name":"v9.9.9","name":"Silo 9.9.9","body":"# Silo 9.9.9\\n\\nReinstall Wine.","assets":[
+          {"name":"Silo.app.zip","browser_download_url":"https://example.com/Silo.app.zip","size":1}]},
+         {"tag_name":"v0.0.1","name":"Silo 0.0.1","body":"# Silo 0.0.1","assets":[]}]
+        """
+        FakeURLProtocol.stub("https://api.github.com/repos/test/launch-notes/releases?per_page=30",
+                             data: Data(withNotes.utf8))
+        let runner = FakeProcessRunner()
+        let env = AppEnvironment(
+            paths: paths, runner: runner,
+            updater: Updater(repo: "test/launch-notes", currentVersion: "0.0.1",
+                             session: FakeURLProtocol.makeSession(), runner: runner))
+
+        await env.updates.checkForUpdate()              // Check Now in Settings: no window of its own
+        #expect(env.updates.updateCheck?.isNewer == true)
+        #expect(env.updates.launchNotes == nil)
+
+        await env.bootstrap()                           // the launch: the new version's notes open
+        #expect(env.updates.launchNotes?.version == "9.9.9")
+        #expect(env.updates.launchNotes?.markdown.contains("Reinstall Wine") == true)
+
+        env.updates.launchNotes = nil                   // Close: gone for this session, the badge stays
+        #expect(env.updates.updateCheck?.isNewer == true)
+
+        // Up to date: nothing opens.
+        FakeURLProtocol.stub("https://api.github.com/repos/test/launch-current/releases?per_page=30",
+                             data: Data(##"[{"tag_name":"v0.0.1","name":"Silo 0.0.1","body":"# Silo 0.0.1","assets":[]}]"##.utf8))
+        let current = AppEnvironment(
+            paths: AppPaths(supportDir: tmp.url.appendingPathComponent("Silo2")), runner: runner,
+            updater: Updater(repo: "test/launch-current", currentVersion: "0.0.1",
+                             session: FakeURLProtocol.makeSession(), runner: runner))
+        await current.bootstrap()
+        #expect(current.updates.updateCheck?.isNewer == false)
+        #expect(current.updates.launchNotes == nil)
+    }
+
     // MARK: - Bottles relocation
 
     @Test("moveBottles relocates the bottle dirs, persists the new root, asks for a restart (no bundle in tests)")

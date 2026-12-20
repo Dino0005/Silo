@@ -502,6 +502,9 @@ public final class AppEnvironment {
                 format: String(localized: "Version %@ is available — see Settings to update."),
                 check.latestVersion))
         }
+        // …and open the new version's notes, so what changed (a Wine or DXMT reinstall, say) is read before
+        // updating. Each launch while the update waits; closing it leaves the badge.
+        updates.offerLaunchNotes()
         didBootstrap = true
         isBootstrapping = false
         // A shortcut may have cold-launched the app: route the link now that the library is loaded. Read +

@@ -30,7 +30,7 @@ struct ReleaseNotesSheet: View {
                 Button("Close") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 if let onUpdate {
-                    Button("Update & Relaunch") { dismiss(); onUpdate() }
+                    Button("Update Now") { dismiss(); onUpdate() }
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
                 }

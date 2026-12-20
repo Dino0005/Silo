@@ -35,6 +35,7 @@ struct LibraryGridView: View {
 
     var body: some View {
         @Bindable var lib = env.gameLibrary
+        @Bindable var updates = env.updates
         // Compute the filter+sort ONCE; reused by the subtitle count + the grid.
         let shown = LibraryEntry.merged(steam: lib.filtered, manual: lib.filteredManual, filter: kindFilter,
                                         lastPlayed: lib.lastPlayed)
@@ -44,6 +45,10 @@ struct LibraryGridView: View {
                 BottlesDisconnectedView()          // a relocated drive is unplugged — reconnect, not re-setup
             } else if showLibrary {
                 grid(lib, entries: shown)
+                    // A waiting update's notes, opened by bootstrap once per launch (not over onboarding).
+                    .sheet(item: $updates.launchNotes) { notes in
+                        ReleaseNotesSheet(notes: notes, onUpdate: { Task { await env.updates.installUpdate() } })
+                    }
             } else {
                 OnboardingView()
             }
