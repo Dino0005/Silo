@@ -69,6 +69,21 @@ struct PerGameWineTests {
         #expect(c.gptkLibDirPath == config.gptkLibDirPath)
     }
 
+    @Test("An ARM64 Wine carries no graphics overlay: the Wine picks D3DMetal or DXMT itself")
+    func usingARM64Wine() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        var config = BackendConfig()
+        config.wineBinaryPath = try tmp.write("default/bin/wine64", "#!/bin/sh")
+        config.dxmtLibDirPath = try tmp.makeDir("dxmt/x86_64-windows")
+        config.gptkLibDirPath = try tmp.makeDir("gptk/lib/wine/x86_64-windows")
+        let arm = try tmp.write("arm/bin/wine64", "arm64")
+        let c = config.usingARM64Wine(name: "arm", binary: arm)
+        #expect(c.wineBinaryPath == arm && c.wineRuntimeName == "arm")
+        #expect(c.libDir(for: .gptk) == nil && c.libDir(for: .dxmt) == nil)
+        #expect(BackendConfig.arm64GraphicsBackend(.gptk) == "d3dmetal")
+        #expect(BackendConfig.arm64GraphicsBackend(.dxmt) == "dxmt")
+    }
+
     @Test("The game resolves to its Wine's bottle copy on that Wine")
     func resolverUsesCopy() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }

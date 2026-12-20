@@ -179,6 +179,7 @@ struct CrossOverWineImporterTests {
             let macOS = root.appendingPathComponent("lib/wine/aarch64-unix/wine.app/Contents/MacOS")
             try fm.createDirectory(at: macOS, withIntermediateDirectories: true)
             fm.createFile(atPath: macOS.appendingPathComponent("wine").path, contents: Data("arm64".utf8))
+            try fm.createDirectory(at: root.appendingPathComponent("lib/aarch64"), withIntermediateDirectories: true)
         }
         return url
     }
@@ -222,7 +223,7 @@ struct CrossOverWineImporterTests {
         #expect(RuntimeManager.locateWineBinary(in: root)?.lastPathComponent == "wine64")
     }
 
-    @Test("the preview's ARM64 Wine is copied whole, with no wine64 link, where the Wine list won't look")
+    @Test("the preview's ARM64 Wine is copied where the Wine list won't look, linked to its own loader and server")
     func previewARM64Import() async throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
         let app = try makePreview(tmp.url.appendingPathComponent("CrossOver Preview.app"))
@@ -231,7 +232,16 @@ struct CrossOverWineImporterTests {
         #expect(name == "wine-crossover-arm64-27.0.0.41428")
         let root = arm.appendingPathComponent(name)
         #expect(fm.fileExists(atPath: root.appendingPathComponent(CrossOverWineImporter.arm64Loader).path))
-        #expect(!fm.fileExists(atPath: root.appendingPathComponent("bin/wine64").path))
+        #expect(try fm.destinationOfSymbolicLink(atPath: root.appendingPathComponent("bin/wine64").path)
+                == "../" + CrossOverWineImporter.arm64Loader)
+        #expect(try String(contentsOf: root.appendingPathComponent("bin/wine64"), encoding: .utf8) == "arm64")
+        #expect(try String(contentsOf: root.appendingPathComponent("bin/wineserver"), encoding: .utf8) == "arm")
+        #expect(try fm.destinationOfSymbolicLink(atPath: root.appendingPathComponent("lib64").path) == "lib/aarch64")
+        #expect(RuntimeManager.locateWineBinary(in: root)?.lastPathComponent == "wine64")
+        // Idempotent: run again before a launch, it leaves the links as they are.
+        try CrossOverWineImporter.adaptARM64Layout(root)
+        #expect(try fm.destinationOfSymbolicLink(atPath: root.appendingPathComponent("bin/wineserver").path)
+                == "wineserver-arm64")
 
         // A tree without the ARM64 loader is refused and leaves nothing behind.
         let intelOnly = try makePreview(tmp.url.appendingPathComponent("Intel Preview.app"), arm64: false)

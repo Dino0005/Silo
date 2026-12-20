@@ -639,10 +639,12 @@ public final class GameLibraryViewModel {
     /// the game keeps its settings and installed runtimes; the normal bottle is never opened by that Wine.
     /// Refused while the normal bottle is running — a copy taken mid-write could be inconsistent. Then the
     /// copy is booted with its own Wine (a no-op when the clone is already a booted prefix).
-    func ensureManualBottleCopy(_ game: ManualGame, wine name: String, binary: URL) async -> Bool {
+    /// - Parameter fresh: boot a new, empty bottle instead of copying (an ARM64 Wine: its prefix holds arm64
+    ///   system files, so an Intel bottle can't become one). The game's own files stay where they are.
+    func ensureManualBottleCopy(_ game: ManualGame, wine name: String, binary: URL, fresh: Bool = false) async -> Bool {
         let original = paths.manualBottle(game.bottleID)
         let copy = paths.manualBottle(game.bottleID, wine: name)
-        if !FileManager.default.fileExists(atPath: copy.path) {
+        if !fresh, !FileManager.default.fileExists(atPath: copy.path) {
             guard !WineServerProbe.isLive(prefix: original) else {
                 setStatus(String(localized: "\(game.name) is running — quit it first."))
                 return false
@@ -771,15 +773,21 @@ public final class GameLibraryViewModel {
         // The game's own Wine, when it isn't the default: that Wine's binary (and its own DXMT), in its own
         // copy of the bottle — see `ManualGame.wineRuntimeName`.
         let bottleWine = game.wineOverride(defaultWine: backend.wineRuntimeName)
+        // An imported ARM64 Wine (experimental) lives apart from the Intel ones; it gets a fresh bottle of its
+        // own (an Intel prefix can't be copied into an ARM64 one) and chooses its own graphics modules.
+        let arm64Dir = bottleWine.map { paths.runtimesARM64Dir.appendingPathComponent($0, isDirectory: true) }
+        let isARM64 = arm64Dir.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
         let cfg: BackendConfig
         if let bottleWine {
-            guard let binary = RuntimeManager.locateWineBinary(
-                in: paths.runtimesDir.appendingPathComponent(bottleWine, isDirectory: true)) else {
+            let dir = isARM64 ? arm64Dir! : paths.runtimesDir.appendingPathComponent(bottleWine, isDirectory: true)
+            if isARM64 { try? CrossOverWineImporter.adaptARM64Layout(dir) }
+            guard let binary = RuntimeManager.locateWineBinary(in: dir) else {
                 setStatus(String(localized:
                     "\(game.name): its Wine (\(bottleWine)) isn't installed any more — choose another in the game's settings."))
                 return
             }
-            cfg = backend.usingWine(name: bottleWine, binary: binary)
+            cfg = isARM64 ? backend.usingARM64Wine(name: bottleWine, binary: binary)
+                          : backend.usingWine(name: bottleWine, binary: binary)
         } else {
             cfg = backend
         }
@@ -787,22 +795,29 @@ public final class GameLibraryViewModel {
         // the UI (mirrors `play`). Manual games carry no learned hint (that reactive machinery is Steam-only),
         // so Automatic here is the pure forward choice: 32-bit → DXMT, else GPTK.
         let is32 = await Task.detached { WindowsExecutable.is32Bit(game.executablePath) }.value
-        let dxmtConfigured = cfg.libDir(for: .dxmt) != nil
+        // The ARM64 Wine brings both backends, 32-bit DXMT included (`lib/dxmt/i386-windows`).
+        let dxmtConfigured = isARM64 || cfg.libDir(for: .dxmt) != nil
         let chosen = BackendChooser.choose(game.graphics, is32Bit: is32)
         if let refusal = Self.bitnessRefusal(
             name: game.name, choice: game.graphics, chosen: chosen,
-            is32: is32, dxmtConfigured: dxmtConfigured, dxmtSupports32Bit: cfg.dxmtSupports32Bit) {
+            is32: is32, dxmtConfigured: dxmtConfigured, dxmtSupports32Bit: isARM64 || cfg.dxmtSupports32Bit) {
             setStatus(refusal)
             return
         }
         guard await ensureManualBottle(game.bottleID) else { return }
         if let bottleWine, let wine = cfg.wineBinaryPath {
-            guard await ensureManualBottleCopy(game, wine: bottleWine, binary: wine) else { return }
+            guard await ensureManualBottleCopy(game, wine: bottleWine, binary: wine, fresh: isARM64) else { return }
+        }
+        // ARM64: the Wine picks the backend's modules itself; Silo resolves on the bare runtime (no overlay).
+        var launchGame = game
+        if isARM64 {
+            launchGame.envFlags.extra["CX_GRAPHICS_BACKEND"] = BackendConfig.arm64GraphicsBackend(chosen)
         }
         let context: LaunchContext
         do {
-            context = try await Task.detached { [paths] in
-                try BottleResolver(paths: paths).manual(game, backend: chosen, config: cfg, bottleWine: bottleWine)
+            context = try await Task.detached { [paths, isARM64] in
+                try BottleResolver(paths: paths).manual(
+                    game, backend: isARM64 ? .gptk : chosen, config: cfg, bottleWine: bottleWine)
             }.value
         } catch {
             setStatus(String(localized: "\(game.name): \(Self.resolveMessage(error))"))
@@ -810,12 +825,15 @@ public final class GameLibraryViewModel {
         }
         do {
             // The resolved runtime is the chosen backend's variant; feed it to the orchestrator as the launch wine.
+            // No alt-loader host on ARM64: the host is an x86_64 program that loads the Intel ntdll, and an arm64
+            // one would need Apple's cross-architecture entitlement, which an ad-hoc signed Silo can't carry. The
+            // game runs in the Wine's own signed `wine.app` (generic icon).
             try await orchestrator.launchManualGame(
-                game, backend: cfg, graphics: context.graphics,
+                launchGame, backend: cfg, graphics: isARM64 ? chosen : context.graphics,
                 wine: context.wineBinary, prefix: context.prefix, logURL: paths.manualLog(game.id),
-                altLoaderTarget: .init(gameName: game.name, gameID: game.id.uuidString,
-                                       hostAppsDir: paths.hostAppsDir,
-                                       playLink: .playManual(id: game.id)))
+                altLoaderTarget: isARM64 ? nil : .init(gameName: game.name, gameID: game.id.uuidString,
+                                                       hostAppsDir: paths.hostAppsDir,
+                                                       playLink: .playManual(id: game.id)))
             // See the matching NOTE in play(above) — reverted for the same reason.
             do {
                 let now = Date()

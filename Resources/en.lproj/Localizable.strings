@@ -607,3 +607,5 @@
 "Another Wine runs the game in its own copy of this bottle, made the first time you play with it — the default Wine's bottle stays as it is. A CrossOver Wine uses the DXMT that comes with it. Takes effect next launch." = "Another Wine runs the game in its own copy of this bottle, made the first time you play with it — the default Wine's bottle stays as it is. A CrossOver Wine uses the DXMT that comes with it. Takes effect next launch.";
 "%@: its Wine (%@) isn't installed any more — choose another in the game's settings." = "%@: its Wine (%@) isn't installed any more — choose another in the game's settings.";
 "Couldn't copy the game's bottle for %@: %@" = "Couldn't copy the game's bottle for %@: %@";
+"%@ (ARM64, experimental)" = "%@ (ARM64, experimental)";
+"ARM64 runs the game in a new, empty bottle of its own, translated by FEX. It uses the D3DMetal or DXMT that come with this Wine, and has no Silo icon in the Dock or Mission Control." = "ARM64 runs the game in a new, empty bottle of its own, translated by FEX. It uses the D3DMetal or DXMT that come with this Wine, and has no Silo icon in the Dock or Mission Control.";

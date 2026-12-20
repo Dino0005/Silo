@@ -187,6 +187,14 @@ struct ManualGameSettingsSheet: View {
                         ForEach(env.runtime.installed.filter { $0.isUsable && $0.name != env.runtime.defaultName }) {
                             Text(verbatim: $0.displayName).tag(Optional($0.name))
                         }
+                        ForEach(env.runtime.installedARM64, id: \.self) { name in
+                            Text("\(name.replacingOccurrences(of: "-", with: " ")) (ARM64, experimental)")
+                                .tag(Optional(name))
+                        }
+                    }
+                    if let name = game.wineRuntimeName, env.runtime.installedARM64.contains(name) {
+                        Text("ARM64 runs the game in a new, empty bottle of its own, translated by FEX. It uses the D3DMetal or DXMT that come with this Wine, and has no Silo icon in the Dock or Mission Control.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 } header: {
                     Text("Wine")

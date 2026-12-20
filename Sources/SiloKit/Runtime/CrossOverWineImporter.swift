@@ -171,15 +171,37 @@ public struct CrossOverWineImporter: Sendable {
                 throw error
             }
         case .wineARM64:
-            guard fileManager.fileExists(atPath: destination.appendingPathComponent(Self.arm64Loader).path) else {
+            do { try Self.adaptARM64Layout(destination, fileManager: fileManager) } catch {
                 try? fileManager.removeItem(at: destination)
-                throw ImportError.noLoader
+                throw error
             }
         case .dxmt:
             break
         }
 
         return name
+    }
+
+    /// Give an imported ARM64 Wine the layout Silo runs: `bin/wine64` → the signed loader inside
+    /// `wine.app`, `bin/wineserver` → `wineserver-arm64`, `lib64` → `lib/aarch64` (its GStreamer).
+    ///
+    /// The same links CrossOver's own script sets as `WINELOADER`/`WINESERVER` for an arm64 bottle. The loader
+    /// resolves its own path, so it still runs from its bundle (and keeps the cross-architecture entitlement its
+    /// code signature carries) and finds `ntdll.so` next to it; Wine then finds `bin/wineserver` relative to that
+    /// (measured 2026-12-20: without the link it stops at "could not exec wineserver"). Idempotent — run again
+    /// before each launch, so an ARM64 Wine imported before this existed gets it too.
+    public static func adaptARM64Layout(_ root: URL, fileManager fm: FileManager = .default) throws {
+        func exists(_ path: String) -> Bool { fm.fileExists(atPath: root.appendingPathComponent(path).path) }
+        func linkIfMissing(_ path: String, to target: String) throws {
+            let url = root.appendingPathComponent(path)
+            if (try? fm.destinationOfSymbolicLink(atPath: url.path)) == target { return }
+            try? fm.removeItem(at: url)
+            try fm.createSymbolicLink(atPath: url.path, withDestinationPath: target)
+        }
+        guard exists(arm64Loader) else { throw ImportError.noLoader }
+        try linkIfMissing("bin/wine64", to: "../" + arm64Loader)
+        if exists("bin/wineserver-arm64") { try linkIfMissing("bin/wineserver", to: "wineserver-arm64") }
+        if exists("lib/aarch64") { try linkIfMissing("lib64", to: "lib/aarch64") }
     }
 
     /// Give an imported Intel Wine the layout Silo runs: the loader at `bin/wine64`, the server at

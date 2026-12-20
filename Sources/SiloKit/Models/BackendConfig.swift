@@ -87,6 +87,32 @@ public struct BackendConfig: Codable, Sendable, Hashable {
         return config
     }
 
+    /// This config with an imported ARM64 Wine (`AppPaths.runtimesARM64Dir`) as the game's Wine.
+    ///
+    /// No graphics overlay: Silo's GPTK and DXMT are x86_64 builds, and the ARM64 Wine carries its own
+    /// arm64 D3DMetal (`lib/apple_gptk`) and DXMT (`lib/dxmt`), which it picks itself from
+    /// `CX_GRAPHICS_BACKEND` (`arm64GraphicsBackend`, set by `playManual`). With no lib dir set, the launch adds
+    /// no graphics overrides and copies nothing into the runtime.
+    public func usingARM64Wine(name: String, binary: URL) -> BackendConfig {
+        var config = self
+        config.wineBinaryPath = binary
+        config.wineRuntimeName = name
+        config.gptkLibDirPath = nil
+        config.gptkRuntimeName = nil
+        config.dxmtLibDirPath = nil
+        config.dxmtRuntimeName = nil
+        return config
+    }
+
+    /// The value CrossOver's ARM64 Wine reads to choose its graphics backend (`cxcompatdb`'s
+    /// `set_graphics_backend`, which also sets D3DMetal's `libd3dshared` path itself).
+    public static func arm64GraphicsBackend(_ backend: GraphicsBackend) -> String {
+        switch backend {
+        case .gptk: "d3dmetal"
+        case .dxmt: "dxmt"
+        }
+    }
+
     /// Whether games can be launched (a wine binary is set).
     public var isWineConfigured: Bool { wineBinaryPath != nil }
 
