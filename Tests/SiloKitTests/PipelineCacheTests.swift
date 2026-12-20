@@ -105,7 +105,11 @@ struct PipelineCacheTests {
         #expect(ShaderCache.clear([.pipelines], forID: "1778820", cacheRoot: tmp.url) == .inUse)
         close(fd)
 
-        #expect(ShaderCache.clear([.pipelines], forID: "1778820", cacheRoot: tmp.url) == .cleared(freed: 64))
+        // Failed twice on 2026-12-20, each time on the first run after a build, and not in the 12 runs after — the
+        // cause isn't known (O_CLOEXEC above didn't remove it). Say what the clear returned, and who holds the cache.
+        let outcome = ShaderCache.clear([.pipelines], forID: "1778820", cacheRoot: tmp.url)
+        #expect(outcome == .cleared(freed: 64),
+                "clear returned \(outcome); Metal cache held: \(LegacyIdentifiers.isHeld(metal)), archive held: \(LegacyIdentifiers.isHeld(archive))")
         #expect(!FileManager.default.fileExists(atPath: archive.path))
         #expect(ShaderCache.status(forID: "1778820", cacheRoot: tmp.url).present == [.steam])
     }
