@@ -17,6 +17,10 @@ import Foundation
 /// bundling (which is why this skips the script's bundling step entirely).
 public struct CrossOverWineImporter: Sendable {
     public static let defaultAppPath = "/Applications/CrossOver.app"
+    /// CrossOver's preview (27, 2026-12): a separate app, installed next to the release one. Its Wine comes in
+    /// two builds in one tree — Intel (`lib/wine/x86_64-unix`, run under Rosetta like CrossOver 26's) and ARM64
+    /// (`lib/wine/aarch64-unix/wine.app`, the loader CodeWeavers signs with the cross-architecture permission).
+    public static let previewAppPath = "/Applications/CrossOver Preview.app"
 
     public enum ImportError: Error, Equatable {
         case notFound(String)
@@ -31,11 +35,20 @@ public struct CrossOverWineImporter: Sendable {
     /// separately: one is the Wine to run under, the other an optional graphics backend.
     public enum Component: Sendable, Equatable {
         case wine
+        /// The preview's ARM64 Wine: the whole tree, kept apart from the Wine runtimes (`AppPaths.runtimesARM64Dir`)
+        /// because nothing in Silo can run a game with it yet — only listed, for trying it by hand.
+        case wineARM64
         case dxmt
 
         /// Where it lives inside `Contents/SharedSupport/CrossOver`.
-        var sourceSubpath: String { self == .wine ? "" : "lib/dxmt" }
-        var namePrefix: String { self == .wine ? "wine-crossover-" : "dxmt-crossover-" }
+        var sourceSubpath: String { self == .dxmt ? "lib/dxmt" : "" }
+        var namePrefix: String {
+            switch self {
+            case .wine: "wine-crossover-"
+            case .wineARM64: "wine-crossover-arm64-"
+            case .dxmt: "dxmt-crossover-"
+            }
+        }
     }
 
     /// What an installed CrossOver offers.
@@ -45,6 +58,8 @@ public struct CrossOverWineImporter: Sendable {
         /// Whether this CrossOver bundles a DXMT worth extracting. Older builds may not, and the DXMT tab
         /// must not offer an import that would find nothing.
         public let hasDXMT: Bool
+        /// Whether it carries an ARM64 Wine (the preview's `aarch64-unix/wine.app`).
+        public var hasARM64: Bool = false
 
         /// `wine-crossover-<version>` — the same naming the script uses, so a CrossOver update installs
         /// ALONGSIDE the previous runtime instead of overwriting it.
@@ -72,22 +87,37 @@ public struct CrossOverWineImporter: Sendable {
               fm.fileExists(atPath: app.appendingPathComponent(
                   "Contents/SharedSupport/CrossOver").path),
               let version = version(ofBundle: app) else { return nil }
-        let dxmt = app.appendingPathComponent("Contents/SharedSupport/CrossOver/lib/dxmt/x86_64-windows")
+        let tree = app.appendingPathComponent("Contents/SharedSupport/CrossOver")
+        let dxmt = tree.appendingPathComponent("lib/dxmt/x86_64-windows")
         return Found(version: version, appURL: app,
-                     hasDXMT: fm.fileExists(atPath: dxmt.path))
+                     hasDXMT: fm.fileExists(atPath: dxmt.path),
+                     hasARM64: fm.fileExists(atPath: tree.appendingPathComponent(arm64Loader).path))
     }
 
     /// `CFBundleShortVersionString` (the human "26.3.0"), falling back to `CFBundleVersion` for a build that
-    /// only sets one of the two — same order as the script.
+    /// only sets one of the two — same order as the script. A short version that isn't dotted is a date, not a
+    /// version: the preview's is "20261211", its `CFBundleVersion` "27.0.0.41428" — that one names it.
     static func version(ofBundle app: URL) -> String? {
         guard let plist = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
         else { return nil }
-        for key in ["CFBundleShortVersionString", "CFBundleVersion"] {
-            if let value = plist[key] as? String,
-               !value.trimmingCharacters(in: .whitespaces).isEmpty { return value }
-        }
-        return nil
+        return version(short: plist["CFBundleShortVersionString"] as? String,
+                       build: plist["CFBundleVersion"] as? String)
     }
+
+    static func version(short: String?, build: String?) -> String? {
+        func clean(_ value: String?) -> String? {
+            guard let value = value?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
+            return value
+        }
+        let short = clean(short), build = clean(build)
+        if let short, !short.contains("."), let build, build.contains(".") { return build }
+        return short ?? build
+    }
+
+    /// Inside the tree: the ARM64 loader bundle (signed by CodeWeavers, imported intact) and the Intel loader of
+    /// the preview's layout, which has no `bin/wineloader`.
+    static let arm64Loader = "lib/wine/aarch64-unix/wine.app/Contents/MacOS/wine"
+    static let splitIntelLoader = "lib/wine/x86_64-unix/wine"
 
     /// Copy one of CrossOver's runtimes into `runtimesDir` and return the installed runtime's name.
     ///
@@ -134,21 +164,54 @@ public struct CrossOverWineImporter: Sendable {
             throw ImportError.copyFailed(result.exitCode)
         }
 
-        if component == .wine {
-            // CrossOver's own `wine` / `wine64` are Perl dispatcher scripts, not Mach-O binaries;
-            // `wineloader` is the real one. Silo's runtime discovery needs an executable at bin/wine64, so
-            // point it there — the exact fix the shell script documents.
-            let loader = destination.appendingPathComponent("bin/wineloader")
-            guard fileManager.fileExists(atPath: loader.path) else {
+        switch component {
+        case .wine:
+            do { try Self.adaptIntelLayout(destination, fileManager: fileManager) } catch {
                 try? fileManager.removeItem(at: destination)  // half an install is worse than none
+                throw error
+            }
+        case .wineARM64:
+            guard fileManager.fileExists(atPath: destination.appendingPathComponent(Self.arm64Loader).path) else {
+                try? fileManager.removeItem(at: destination)
                 throw ImportError.noLoader
             }
-            let wine64 = destination.appendingPathComponent("bin/wine64")
-            try? fileManager.removeItem(at: wine64)
-            try fileManager.createSymbolicLink(atPath: wine64.path, withDestinationPath: "wineloader")
+        case .dxmt:
+            break
         }
 
         return name
+    }
+
+    /// Give an imported Intel Wine the layout Silo runs: the loader at `bin/wine64`, the server at
+    /// `bin/wineserver`, the libraries at `lib64`.
+    ///
+    /// CrossOver's own `wine` / `wine64` are Perl dispatcher scripts, not Mach-O binaries. CrossOver 26 has the
+    /// real loader at `bin/wineloader` and its libraries in `lib64` — only the `wine64` link is missing (the fix
+    /// the shell script documents). The preview has neither: the loader is `lib/wine/x86_64-unix/wine`, the
+    /// server `bin/wineserver-x86` (next to `-arm64`) and the libraries `lib/x86_64`, which is what its own
+    /// script points Wine at for a win64 bottle. Links, so the files stay where the loader expects them: it
+    /// resolves its own path and finds `ntdll.so` and the Windows modules from there.
+    static func adaptIntelLayout(_ root: URL, fileManager fm: FileManager = .default) throws {
+        func link(_ path: String, to target: String) throws {
+            let url = root.appendingPathComponent(path)
+            try? fm.removeItem(at: url)
+            try fm.createSymbolicLink(atPath: url.path, withDestinationPath: target)
+        }
+        func exists(_ path: String) -> Bool { fm.fileExists(atPath: root.appendingPathComponent(path).path) }
+
+        if exists("bin/wineloader") {
+            try link("bin/wine64", to: "wineloader")
+        } else if exists(splitIntelLoader) {
+            try link("bin/wine64", to: "../" + splitIntelLoader)
+            if !exists("bin/wineserver"), exists("bin/wineserver-x86") {
+                try link("bin/wineserver", to: "wineserver-x86")
+            }
+            if !exists("lib64"), exists("lib/x86_64") {
+                try link("lib64", to: "lib/x86_64")
+            }
+        } else {
+            throw ImportError.noLoader
+        }
     }
 }
 

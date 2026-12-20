@@ -24,6 +24,9 @@ public struct AppPaths: Sendable, Hashable {
     }
 
     public var runtimesDir: URL { supportDir.appendingPathComponent("Runtimes", isDirectory: true) }
+    /// ARM64 Wine imported from CrossOver's preview: outside `runtimesDir` on purpose, so the Wine list never
+    /// offers one as a game's runtime — Silo's launch path is x86_64 throughout. For trying it by hand.
+    public var runtimesARM64Dir: URL { supportDir.appendingPathComponent("RuntimesARM64", isDirectory: true) }
     /// The single imported Media Foundation package (see `MediaFoundationImporter`). Unversioned, unlike
     /// the Wine/GPTK/DXMT runtimes alongside it — there's only ever one set of MF DLLs to hold.
     public var mediaFoundationDir: URL {

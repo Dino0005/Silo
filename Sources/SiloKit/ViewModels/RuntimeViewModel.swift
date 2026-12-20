@@ -105,6 +105,10 @@ public final class RuntimeViewModel {
         // Re-read here rather than from a view body: CrossOver can be installed or removed while Silo is
         // open, and detection touches the filesystem.
         crossOverWine = crossOverSource()
+        // The preview only offers Wine (Intel + ARM64), on the Wine tab.
+        crossOverPreview = kind.crossOverComponent == .wine
+            ? CrossOverWineImporter.detect(at: CrossOverWineImporter.previewAppPath) : nil
+        if kind.crossOverComponent == .wine { installedARM64 = await manager.installedARM64Wine() }
         if let name = defaultName, !installed.contains(where: { $0.name == name }) {
             // The default's runtime is GONE (deleted outside the app, a restore that copied only
             // config.json, or a crash mid-install). Clearing `defaultName` alone left the PERSISTED path
@@ -127,6 +131,11 @@ public final class RuntimeViewModel {
     /// STORED and refreshed by `refresh()`, not computed: detection touches the filesystem, and a computed
     /// property would re-read it on every redraw of the settings pane.
     public private(set) var crossOverWine: CrossOverWineImporter.Found?
+    /// CrossOver's preview, when installed (Wine tab only): its Intel Wine imports like CrossOver 26's, its
+    /// ARM64 Wine into a list of its own (`installedARM64`), never as a game's runtime.
+    public private(set) var crossOverPreview: CrossOverWineImporter.Found?
+    /// ARM64 Wine trees imported from the preview — for trying by hand; games don't use them yet.
+    public private(set) var installedARM64: [String] = []
 
     /// Import CrossOver's Wine instead of downloading one. Returns whether it worked, so a caller that has
     /// more to do (the onboarding runs setup afterwards) can stop on failure rather than carrying on with
@@ -139,14 +148,37 @@ public final class RuntimeViewModel {
         return (component == .dxmt && !found.hasDXMT) ? nil : found
     }
 
+    /// Import from CrossOver's preview: its Intel Wine (a runtime like any other) or its ARM64 one (kept apart).
     @discardableResult
-    public func importFromCrossOver() async -> Bool {
+    public func importFromCrossOverPreview(arm64: Bool) async -> Bool {
+        guard !isInstalling, kind.crossOverComponent == .wine else { return false }
+        if arm64 {
+            isInstalling = true
+            statusMessage = String(localized: "Importing from CrossOver…")
+            defer { isInstalling = false }
+            do {
+                let name = try await manager.importFromCrossOver(.wineARM64,
+                                                                 from: CrossOverWineImporter.previewAppPath)
+                await refresh()
+                statusMessage = String(localized: "Imported \(name) from CrossOver.")
+                return true
+            } catch {
+                statusMessage = String(localized:
+                    "Couldn't import from CrossOver: \((error as NSError).localizedDescription)")
+                return false
+            }
+        }
+        return await importFromCrossOver(appPath: CrossOverWineImporter.previewAppPath)
+    }
+
+    @discardableResult
+    public func importFromCrossOver(appPath: String = CrossOverWineImporter.defaultAppPath) async -> Bool {
         guard !isInstalling, let component = kind.crossOverComponent else { return false }
         isInstalling = true
         statusMessage = String(localized: "Importing from CrossOver…")
         defer { isInstalling = false }
         do {
-            let name = try await manager.importFromCrossOver(component)
+            let name = try await manager.importFromCrossOver(component, from: appPath)
             await refresh()
             // Adopt it if nothing else is set — the same courtesy `installLatest` does.
             if defaultName == nil, let new = installed.first(where: { $0.name == name }) {

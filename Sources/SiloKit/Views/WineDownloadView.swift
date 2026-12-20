@@ -26,12 +26,44 @@ struct WineDownloadView: View {
                     }
                     .disabled(vm.isInstalling)
                 }
+                // CrossOver's preview (27): its Intel Wine is a runtime like CrossOver 26's; its ARM64 Wine is
+                // kept apart (below) — Silo can't run a game with it yet.
+                if let preview = vm.crossOverPreview {
+                    Button {
+                        Task { await vm.importFromCrossOverPreview(arm64: false) }
+                    } label: {
+                        Label(String(localized: "Import Intel Wine from CrossOver Preview \(preview.version)"),
+                              systemImage: "square.and.arrow.down.on.square")
+                    }
+                    .disabled(vm.isInstalling)
+                    if preview.hasARM64 {
+                        Button {
+                            Task { await vm.importFromCrossOverPreview(arm64: true) }
+                        } label: {
+                            Label(String(localized: "Import ARM64 Wine from CrossOver Preview \(preview.version)"),
+                                  systemImage: "cpu")
+                        }
+                        .disabled(vm.isInstalling)
+                    }
+                }
                 if vm.isInstalling { ProgressView().controlSize(.small) }
             } header: {
                 Text("Wine")
             }
 
             RuntimeInstalledSection(title: "Installed Wine", vm: vm)
+
+            if !vm.installedARM64.isEmpty {
+                Section {
+                    ForEach(vm.installedARM64, id: \.self) { name in
+                        Text(verbatim: name)
+                    }
+                } header: {
+                    Text("ARM64 Wine (experimental)")
+                } footer: {
+                    Text("Not used by games yet: Silo still runs every game with Intel Wine under Rosetta. Imported so ARM64 can be tried by hand.")
+                }
+            }
 
             if let message = vm.statusMessage {
                 Section { Text(LocalizedStringKey(message)).font(.callout).foregroundStyle(.secondary) }

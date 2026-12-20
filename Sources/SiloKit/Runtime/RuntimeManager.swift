@@ -46,9 +46,17 @@ public actor RuntimeManager {
     /// Install one of CrossOver's runtimes into `Runtimes/`, returning its name.
     @discardableResult
     public func importFromCrossOver(
-        _ component: CrossOverWineImporter.Component
+        _ component: CrossOverWineImporter.Component,
+        from appPath: String = CrossOverWineImporter.defaultAppPath
     ) async throws -> String {
-        try await CrossOverWineImporter(runner: runner).install(component, into: paths.runtimesDir)
+        let into = component == .wineARM64 ? paths.runtimesARM64Dir : paths.runtimesDir
+        return try await CrossOverWineImporter(runner: runner).install(component, from: appPath, into: into)
+    }
+
+    /// The ARM64 Wine trees imported so far (`AppPaths.runtimesARM64Dir`), newest name first.
+    public func installedARM64Wine() -> [String] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: paths.runtimesARM64Dir.path)) ?? []
+        return names.filter { !$0.hasPrefix(".") }.sorted(by: >)
     }
 
     /// Add the libav + matroska add-on (`GStreamerAddOn`) to an installed runtime in CrossOver's lib64 layout —

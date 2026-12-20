@@ -324,6 +324,10 @@
 "Import from CrossOver" = "Importa da CrossOver";
 "Download" = "Scarica";
 "Import Wine from CrossOver %@" = "Importa Wine da CrossOver %@";
+"Import Intel Wine from CrossOver Preview %@" = "Importa Wine Intel da CrossOver Preview %@";
+"Import ARM64 Wine from CrossOver Preview %@" = "Importa Wine ARM64 da CrossOver Preview %@";
+"ARM64 Wine (experimental)" = "Wine ARM64 (sperimentale)";
+"Not used by games yet: Silo still runs every game with Intel Wine under Rosetta. Imported so ARM64 can be tried by hand." = "Non ancora usato dai giochi: Silo esegue ancora ogni gioco con il Wine Intel sotto Rosetta. Importato per provare ARM64 a mano.";
 "Import DXMT from CrossOver %@" = "Importa DXMT da CrossOver %@";
 "Importing from CrossOver…" = "Importazione da CrossOver…";
 "Imported %@." = "Importato %@.";
