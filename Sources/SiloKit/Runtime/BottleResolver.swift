@@ -60,10 +60,15 @@ public struct BottleResolver: Sendable {
     /// Resolve a manual game's launch context: its OWN isolated bottle under the `backend` the caller resolved
     /// (from the game's `graphics` choice via `BackendChooser` — no default, mirroring `steam(backend:)`, so a
     /// manual launch can't silently land on GPTK either).
-    public func manual(_ game: ManualGame, backend: GraphicsBackend, config: BackendConfig) throws -> LaunchContext {
+    /// - Parameter bottleWine: the game's own Wine when it isn't the default (`ManualGame.wineOverride`) —
+    ///   it then runs in that Wine's copy of the bottle. `config` must already carry that Wine
+    ///   (`BackendConfig.usingWine`).
+    public func manual(
+        _ game: ManualGame, backend: GraphicsBackend, config: BackendConfig, bottleWine: String? = nil
+    ) throws -> LaunchContext {
         // `bottleID` (not `id`): games installed together share one prefix, so several library entries can
         // resolve to the same bottle.
-        try context(backend: backend, prefix: paths.manualBottle(game.bottleID), config: config)
+        try context(backend: backend, prefix: paths.manualBottle(game.bottleID, wine: bottleWine), config: config)
     }
 
     /// The prefix + runtime for a prefix-wide maintenance tool (winecfg / regedit / retina). Distinct from a

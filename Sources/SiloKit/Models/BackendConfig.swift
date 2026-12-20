@@ -69,6 +69,24 @@ public struct BackendConfig: Codable, Sendable, Hashable {
             try c.decodeIfPresent(Bool.self, forKey: .shortcutsInApplications) ?? false
     }
 
+    /// This config with the game's own Wine (`ManualGame.wineRuntimeName`) in place of the default one.
+    ///
+    /// A CrossOver Wine carries the DXMT built for it (`lib/dxmt`); when present that one is used rather
+    /// than the default DXMT, whose `winemetal.so` is paired with the default Wine. GPTK stays the configured
+    /// one: D3DMetal is overlaid into whichever runtime launches, as for the default Wine.
+    public func usingWine(name: String, binary: URL) -> BackendConfig {
+        var config = self
+        config.wineBinaryPath = binary
+        config.wineRuntimeName = name
+        let ownDXMT = WineRuntimeLayout(wineBinary: binary).root
+            .appendingPathComponent("lib/dxmt/x86_64-windows", isDirectory: true)
+        if FileManager.default.fileExists(atPath: ownDXMT.appendingPathComponent("winemetal.dll").path) {
+            config.dxmtLibDirPath = ownDXMT
+            config.dxmtRuntimeName = name
+        }
+        return config
+    }
+
     /// Whether games can be launched (a wine binary is set).
     public var isWineConfigured: Bool { wineBinaryPath != nil }
 

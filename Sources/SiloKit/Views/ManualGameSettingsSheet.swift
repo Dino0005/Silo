@@ -181,6 +181,19 @@ struct ManualGameSettingsSheet: View {
                     Text("Automatic picks the backend per game — 32-bit games use DXMT, others use GPTK / D3DMetal. Using DXMT requires installing it in Settings → DXMT. Takes effect next launch.")
                 }
 
+                Section {
+                    Picker("Wine", selection: $game.wineRuntimeName) {
+                        Text("Default (\(env.runtime.defaultName ?? "—"))").tag(String?.none)
+                        ForEach(env.runtime.installed.filter { $0.isUsable && $0.name != env.runtime.defaultName }) {
+                            Text(verbatim: $0.displayName).tag(Optional($0.name))
+                        }
+                    }
+                } header: {
+                    Text("Wine")
+                } footer: {
+                    Text("Another Wine runs the game in its own copy of this bottle, made the first time you play with it — the default Wine's bottle stays as it is. A CrossOver Wine uses the DXMT that comes with it. Takes effect next launch.")
+                }
+
                 PerformanceFlagsSection(flags: $game.envFlags, graphics: game.graphics)
                 CopyProtectionSection(flags: $game.envFlags)
                 if is32Bit {

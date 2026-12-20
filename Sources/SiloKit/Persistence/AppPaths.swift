@@ -182,6 +182,24 @@ public struct AppPaths: Sendable, Hashable {
         manualBottlesDir.appendingPathComponent(id.uuidString, isDirectory: true)
     }
 
+    /// The bottle a manual game uses under `wine` — its normal bottle for nil (the default Wine), else its
+    /// own copy for that Wine (`<id>@<wine>`, a sibling, so every enumeration of `manualBottlesDir` — liveness,
+    /// stop-all — covers it too). See `ManualGame.wineRuntimeName`.
+    public func manualBottle(_ id: UUID, wine: String?) -> URL {
+        guard let wine else { return manualBottle(id) }
+        return manualBottlesDir.appendingPathComponent("\(id.uuidString)@\(wine)", isDirectory: true)
+    }
+
+    /// Every bottle that belongs to `id`: its normal one plus its per-Wine copies (whether or not they exist).
+    public func manualBottleCopies(_ id: UUID, fileManager: FileManager = .default) -> [URL] {
+        let prefix = "\(id.uuidString)@"
+        let copies = ((try? fileManager.contentsOfDirectory(atPath: manualBottlesDir.path)) ?? [])
+            .filter { $0.hasPrefix(prefix) }
+            .sorted()
+            .map { manualBottlesDir.appendingPathComponent($0, isDirectory: true) }
+        return [manualBottle(id)] + copies
+    }
+
     /// Per-game launch log file (`<appID>.log`).
     public func log(forAppID appID: Int) -> URL {
         logsDir.appendingPathComponent("\(appID).log")

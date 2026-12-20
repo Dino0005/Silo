@@ -601,3 +601,9 @@
 "1. Click Open System Settings: it opens “System & App Protection Override”." = "1. Click Open System Settings: it opens “System & App Protection Override”.";
 "2. Click + under the list and choose “Steam (Silo)” under “Recently Requested”." = "2. Click + under the list and choose “Steam (Silo)” under “Recently Requested”.";
 "When Silo detects the permission, it closes this window." = "When Silo detects the permission, it closes this window.";
+
+/* Per-game Wine (manual games) */
+"Default (%@)" = "Default (%@)";
+"Another Wine runs the game in its own copy of this bottle, made the first time you play with it — the default Wine's bottle stays as it is. A CrossOver Wine uses the DXMT that comes with it. Takes effect next launch." = "Another Wine runs the game in its own copy of this bottle, made the first time you play with it — the default Wine's bottle stays as it is. A CrossOver Wine uses the DXMT that comes with it. Takes effect next launch.";
+"%@: its Wine (%@) isn't installed any more — choose another in the game's settings." = "%@: its Wine (%@) isn't installed any more — choose another in the game's settings.";
+"Couldn't copy the game's bottle for %@: %@" = "Couldn't copy the game's bottle for %@: %@";

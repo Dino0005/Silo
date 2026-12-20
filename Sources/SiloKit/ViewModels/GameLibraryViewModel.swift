@@ -633,6 +633,39 @@ public final class GameLibraryViewModel {
         }
     }
 
+    /// Make the game's copy of its bottle for `wine` (a Wine other than the default), the first time it's needed.
+    ///
+    /// An APFS clone of the normal bottle (near-free: only what the other Wine then changes takes space), so
+    /// the game keeps its settings and installed runtimes; the normal bottle is never opened by that Wine.
+    /// Refused while the normal bottle is running — a copy taken mid-write could be inconsistent. Then the
+    /// copy is booted with its own Wine (a no-op when the clone is already a booted prefix).
+    func ensureManualBottleCopy(_ game: ManualGame, wine name: String, binary: URL) async -> Bool {
+        let original = paths.manualBottle(game.bottleID)
+        let copy = paths.manualBottle(game.bottleID, wine: name)
+        if !FileManager.default.fileExists(atPath: copy.path) {
+            guard !WineServerProbe.isLive(prefix: original) else {
+                setStatus(String(localized: "\(game.name) is running — quit it first."))
+                return false
+            }
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try BottleCopier.clone(original, to: copy)
+                }.value
+            } catch {
+                setStatus(String(localized:
+                    "Couldn't copy the game's bottle for \(name): \((error as NSError).localizedDescription)"))
+                return false
+            }
+        }
+        do {
+            try await provisioner.provision(prefix: copy, wine: binary)
+            return true
+        } catch {
+            setStatus(String(localized: "Couldn't set up the game's bottle: \(Self.resolveMessage(error))"))
+            return false
+        }
+    }
+
     /// Delete a draft bottle that was provisioned but never added to the library (Add sheet cancel).
     public func discardManualBottle(_ id: UUID) async {
         if await !deleteBottle(id) {
@@ -705,7 +738,7 @@ public final class GameLibraryViewModel {
     /// files on disk (outside the bottle) are left untouched. Refuses while the game's bottle is live (a live
     /// wineserver ⇒ the game is running; deleting the prefix under it would corrupt/orphan it).
     public func removeManual(_ game: ManualGame) async {
-        guard !WineServerProbe.isLive(prefix: paths.manualBottle(game.bottleID)) else {
+        guard !paths.manualBottleCopies(game.bottleID).contains(where: { WineServerProbe.isLive(prefix: $0) }) else {
             setStatus(String(localized: "\(game.name) is running — quit it first."))
             return
         }
@@ -735,7 +768,21 @@ public final class GameLibraryViewModel {
         guard backend.isWineConfigured, !manualBusyIDs.contains(game.id) else { return }
         if launchBlockedByBottles() { return }
         manualBusyIDs.insert(game.id); defer { manualBusyIDs.remove(game.id) }
-        let cfg = backend
+        // The game's own Wine, when it isn't the default: that Wine's binary (and its own DXMT), in its own
+        // copy of the bottle — see `ManualGame.wineRuntimeName`.
+        let bottleWine = game.wineOverride(defaultWine: backend.wineRuntimeName)
+        let cfg: BackendConfig
+        if let bottleWine {
+            guard let binary = RuntimeManager.locateWineBinary(
+                in: paths.runtimesDir.appendingPathComponent(bottleWine, isDirectory: true)) else {
+                setStatus(String(localized:
+                    "\(game.name): its Wine (\(bottleWine)) isn't installed any more — choose another in the game's settings."))
+                return
+            }
+            cfg = backend.usingWine(name: bottleWine, binary: binary)
+        } else {
+            cfg = backend
+        }
         // Read the exe's bitness off-main — a PE-header read on a possibly-slow/external volume must not block
         // the UI (mirrors `play`). Manual games carry no learned hint (that reactive machinery is Steam-only),
         // so Automatic here is the pure forward choice: 32-bit → DXMT, else GPTK.
@@ -749,10 +796,13 @@ public final class GameLibraryViewModel {
             return
         }
         guard await ensureManualBottle(game.bottleID) else { return }
+        if let bottleWine, let wine = cfg.wineBinaryPath {
+            guard await ensureManualBottleCopy(game, wine: bottleWine, binary: wine) else { return }
+        }
         let context: LaunchContext
         do {
             context = try await Task.detached { [paths] in
-                try BottleResolver(paths: paths).manual(game, backend: chosen, config: cfg)
+                try BottleResolver(paths: paths).manual(game, backend: chosen, config: cfg, bottleWine: bottleWine)
             }.value
         } catch {
             setStatus(String(localized: "\(game.name): \(Self.resolveMessage(error))"))
@@ -761,7 +811,7 @@ public final class GameLibraryViewModel {
         do {
             // The resolved runtime is the chosen backend's variant; feed it to the orchestrator as the launch wine.
             try await orchestrator.launchManualGame(
-                game, backend: backend, graphics: context.graphics,
+                game, backend: cfg, graphics: context.graphics,
                 wine: context.wineBinary, prefix: context.prefix, logURL: paths.manualLog(game.id),
                 altLoaderTarget: .init(gameName: game.name, gameID: game.id.uuidString,
                                        hostAppsDir: paths.hostAppsDir,
@@ -898,13 +948,19 @@ public final class GameLibraryViewModel {
     /// installed). Returns whether the bottle is gone — an already-absent dir counts as success (the Add
     /// sheet can cancel before its draft bottle ever provisioned).
     private func deleteBottle(_ id: UUID) async -> Bool {
-        let url = paths.manualBottle(id)
+        // The per-Wine copies go with it (`AppPaths.manualBottle(_:wine:)`).
+        let urls = paths.manualBottleCopies(id)
         return await Task.detached(priority: .utility) {
-            do { try FileManager.default.removeItem(at: url) } catch {
-                let nsError = error as NSError
-                return nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileNoSuchFileError
+            var allGone = true
+            for url in urls {
+                do { try FileManager.default.removeItem(at: url) } catch {
+                    let nsError = error as NSError
+                    if !(nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileNoSuchFileError) {
+                        allGone = false
+                    }
+                }
             }
-            return true
+            return allGone
         }.value
     }
 
