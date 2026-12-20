@@ -1,0 +1,85 @@
+import Foundation
+import Testing
+@testable import SiloKit
+
+/// A game's own copy of an ARM64 Wine's `wine.app` (`ARM64GameApp`).
+@Suite("ARM64 game app")
+struct ARM64GameAppTests {
+    private let fm = FileManager.default
+
+    /// An imported ARM64 runtime: the signed loader in wine.app (with a code-signature folder), ntdll beside it,
+    /// lib/aarch64, share, and the two wineservers.
+    private func runtime(_ tmp: TempDir) throws -> URL {
+        try tmp.write("rt/lib/wine/aarch64-unix/wine.app/Contents/MacOS/wine", "SIGNED-LOADER")
+        try tmp.write("rt/lib/wine/aarch64-unix/wine.app/Contents/_CodeSignature/CodeResources", "SEAL")
+        try tmp.write("rt/lib/wine/aarch64-unix/ntdll.so", "NTDLL")
+        try tmp.write("rt/lib/aarch64/libfreetype.6.dylib", "FT")
+        try tmp.write("rt/share/wine/nls/l_intl.nls", "NLS")
+        try tmp.write("rt/bin/wineserver-arm64", "SERVER")
+        return tmp.url.appendingPathComponent("rt")
+    }
+
+    @Test("The copy runs the untouched loader from its own bundle, with the runtime linked around it")
+    func layout() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let rt = try runtime(tmp)
+        let dir = tmp.url.appendingPathComponent("games/rt/GAME")
+        let loader = try ARM64GameApp.prepare(runtimeRoot: rt, at: dir, name: "Batman & Co", id: "GAME", iconICO: nil)
+
+        #expect(loader == dir.appendingPathComponent("bin/wine64"))
+        #expect(try String(contentsOf: loader, encoding: .utf8) == "SIGNED-LOADER")
+        #expect(loader.resolvingSymlinksInPath().path.hasPrefix(dir.resolvingSymlinksInPath().path))
+        #expect(WineRuntimeLayout(wineBinary: loader).root.standardizedFileURL.path == dir.standardizedFileURL.path)
+        #expect(try String(contentsOf: dir.appendingPathComponent("bin/wineserver"), encoding: .utf8) == "SERVER")
+        #expect(try String(contentsOf: dir.appendingPathComponent("share/wine/nls/l_intl.nls"), encoding: .utf8) == "NLS")
+        #expect(fm.fileExists(atPath: dir.appendingPathComponent("lib/aarch64/libfreetype.6.dylib").path))
+        #expect(fm.fileExists(atPath: dir.appendingPathComponent("lib64/libfreetype.6.dylib").path))
+        // lib/wine is a real copy, not a link: the loader must resolve inside the game's directory.
+        #expect((try? fm.destinationOfSymbolicLink(atPath: dir.appendingPathComponent("lib/wine").path)) == nil)
+
+        let contents = dir.appendingPathComponent(ARM64GameApp.bundlePath).appendingPathComponent("Contents")
+        let plist = try String(contentsOf: contents.appendingPathComponent("Info.plist"), encoding: .utf8)
+        #expect(plist.contains("<string>Batman &amp; Co</string>"))
+        #expect(plist.contains("<key>CFBundleExecutable</key><string>wine</string>"))
+        #expect(plist.contains(GameHostBundle.gameAppIDPrefix + "GAME"))
+        #expect(!fm.fileExists(atPath: contents.appendingPathComponent("_CodeSignature").path))
+        // The runtime itself is untouched.
+        #expect(fm.fileExists(atPath: rt.appendingPathComponent(
+            "lib/wine/aarch64-unix/wine.app/Contents/_CodeSignature/CodeResources").path))
+        #expect(!fm.fileExists(atPath: rt.appendingPathComponent(
+            "lib/wine/aarch64-unix/wine.app/Contents/Info.plist").path))
+    }
+
+    @Test("Prepared again it keeps the copy; a re-imported runtime gets a fresh one")
+    func refresh() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let rt = try runtime(tmp)
+        let dir = tmp.url.appendingPathComponent("games/rt/GAME")
+        try ARM64GameApp.prepare(runtimeRoot: rt, at: dir, name: "G", id: "GAME", iconICO: nil)
+        let marker = dir.appendingPathComponent("lib/wine/aarch64-unix/marker")
+        try Data("x".utf8).write(to: marker)
+        try ARM64GameApp.prepare(runtimeRoot: rt, at: dir, name: "G", id: "GAME", iconICO: nil)
+        #expect(fm.fileExists(atPath: marker.path))
+
+        let ntdll = rt.appendingPathComponent("lib/wine/aarch64-unix/ntdll.so")
+        try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 3600)], ofItemAtPath: ntdll.path)
+        try ARM64GameApp.prepare(runtimeRoot: rt, at: dir, name: "G", id: "GAME", iconICO: nil)
+        #expect(!fm.fileExists(atPath: marker.path))
+    }
+
+    @Test("A runtime without the ARM64 loader is refused")
+    func noLoader() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let rt = try tmp.makeDir("empty")
+        #expect(throws: CrossOverWineImporter.ImportError.noLoader) {
+            try ARM64GameApp.prepare(runtimeRoot: rt, at: tmp.url.appendingPathComponent("g"), name: "G", id: "G",
+                                     iconICO: nil)
+        }
+    }
+
+    @Test("Game copies live where the ARM64 Wine list doesn't look")
+    func hidden() {
+        let dir = ARM64GameApp.directory(runtimesARM64Dir: URL(fileURLWithPath: "/R"), runtime: "wine-arm", gameID: "ID")
+        #expect(dir.path == "/R/.games/wine-arm/ID")
+    }
+}

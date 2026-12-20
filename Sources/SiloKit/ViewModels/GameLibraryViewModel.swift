@@ -786,8 +786,27 @@ public final class GameLibraryViewModel {
                     "\(game.name): its Wine (\(bottleWine)) isn't installed any more — choose another in the game's settings."))
                 return
             }
-            cfg = isARM64 ? backend.usingARM64Wine(name: bottleWine, binary: binary)
-                          : backend.usingWine(name: bottleWine, binary: binary)
+            if isARM64 {
+                // The game runs in its own copy of the Wine's signed `wine.app`, named after it (`ARM64GameApp`).
+                let gameDir = ARM64GameApp.directory(
+                    runtimesARM64Dir: paths.runtimesARM64Dir, runtime: bottleWine, gameID: game.id.uuidString)
+                let exe = game.executablePath, name = game.name, id = game.id.uuidString
+                do {
+                    let loader = try await Task.detached(priority: .userInitiated) {
+                        let icon = (try? Data(contentsOf: exe, options: .mappedIfSafe))
+                            .flatMap(PEIcon.icoData(fromExecutable:))
+                        return try ARM64GameApp.prepare(runtimeRoot: dir, at: gameDir, name: name, id: id,
+                                                        iconICO: icon)
+                    }.value
+                    cfg = backend.usingARM64Wine(name: bottleWine, binary: loader)
+                } catch {
+                    setStatus(String(localized:
+                        "Couldn't prepare \(game.name)'s ARM64 Wine: \((error as NSError).localizedDescription)"))
+                    return
+                }
+            } else {
+                cfg = backend.usingWine(name: bottleWine, binary: binary)
+            }
         } else {
             cfg = backend
         }
@@ -827,7 +846,7 @@ public final class GameLibraryViewModel {
             // The resolved runtime is the chosen backend's variant; feed it to the orchestrator as the launch wine.
             // No alt-loader host on ARM64: the host is an x86_64 program that loads the Intel ntdll, and an arm64
             // one would need Apple's cross-architecture entitlement, which an ad-hoc signed Silo can't carry. The
-            // game runs in the Wine's own signed `wine.app` (generic icon).
+            // game's identity comes from its own copy of the signed `wine.app` instead (`ARM64GameApp`).
             try await orchestrator.launchManualGame(
                 launchGame, backend: cfg, graphics: isARM64 ? chosen : context.graphics,
                 wine: context.wineBinary, prefix: context.prefix, logURL: paths.manualLog(game.id),

@@ -608,4 +608,5 @@
 "%@: its Wine (%@) isn't installed any more — choose another in the game's settings." = "%@: its Wine (%@) isn't installed any more — choose another in the game's settings.";
 "Couldn't copy the game's bottle for %@: %@" = "Couldn't copy the game's bottle for %@: %@";
 "%@ (ARM64, experimental)" = "%@ (ARM64, experimental)";
-"ARM64 runs the game in a new, empty bottle of its own, translated by FEX. It uses the D3DMetal or DXMT that come with this Wine, and has no Silo icon in the Dock or Mission Control." = "ARM64 runs the game in a new, empty bottle of its own, translated by FEX. It uses the D3DMetal or DXMT that come with this Wine, and has no Silo icon in the Dock or Mission Control.";
+"Couldn't prepare %@'s ARM64 Wine: %@" = "Couldn't prepare %@'s ARM64 Wine: %@";
+"ARM64 runs the game in a new, empty bottle of its own, translated by FEX. It uses the D3DMetal or DXMT that come with this Wine, and shows the game's name and icon from its own copy of this Wine." = "ARM64 runs the game in a new, empty bottle of its own, translated by FEX. It uses the D3DMetal or DXMT that come with this Wine, and shows the game's name and icon from its own copy of this Wine.";

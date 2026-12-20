@@ -611,4 +611,5 @@
 "%@: its Wine (%@) isn't installed any more — choose another in the game's settings." = "%@: il suo Wine (%@) non è più installato — scegline un altro nelle impostazioni del gioco.";
 "Couldn't copy the game's bottle for %@: %@" = "Impossibile copiare la bottiglia del gioco per %@: %@";
 "%@ (ARM64, experimental)" = "%@ (ARM64, sperimentale)";
-"ARM64 runs the game in a new, empty bottle of its own, translated by FEX. It uses the D3DMetal or DXMT that come with this Wine, and has no Silo icon in the Dock or Mission Control." = "Con ARM64 il gioco usa una sua bottiglia nuova e vuota, tradotto da FEX. Usa il D3DMetal o il DXMT che accompagnano questo Wine e non ha l’icona di Silo nel Dock né in Mission Control.";
+"Couldn't prepare %@'s ARM64 Wine: %@" = "Impossibile preparare il Wine ARM64 di %@: %@";
+"ARM64 runs the game in a new, empty bottle of its own, translated by FEX. It uses the D3DMetal or DXMT that come with this Wine, and shows the game's name and icon from its own copy of this Wine." = "Con ARM64 il gioco usa una sua bottiglia nuova e vuota, tradotto da FEX. Usa il D3DMetal o il DXMT che accompagnano questo Wine e mostra nome e icona del gioco grazie a una sua copia di questo Wine.";

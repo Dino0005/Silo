@@ -1,0 +1,100 @@
+import Foundation
+
+/// A game's own copy of an imported ARM64 Wine's `wine.app`, carrying the game's name and icon — what gives the
+/// game its identity in the Dock, Mission Control and Stage Manager on ARM64 (experimental).
+///
+/// The alt-loader host can't do it there: it is an x86_64 program that loads the Intel `ntdll.so`, and an arm64 one
+/// would need Apple's cross-architecture entitlement, which only CodeWeavers' signed loader carries. So the game runs
+/// in a copy of that loader's bundle, as NotProton does: `Info.plist` (name, identifier, icon) and `Resources` are
+/// added and `_CodeSignature` (which seals the bundle's resources) is removed, while the executable — its code
+/// signature, entitlements and embedded provisioning profile — stays exactly as CodeWeavers signed it. It is never
+/// re-signed. Measured 2026-12-20 on CrossOver Preview 27.0.0.41428: such a copy still runs x86_64 code through FEX.
+///
+/// The loader resolves its own path and finds `ntdll.so`, the Windows modules, `share/wine/nls` and `bin/wineserver`
+/// relative to it, so it can't be copied alone (a copy without `share` crashed, 139): the game gets a copy of the
+/// whole `lib/wine` (an APFS clone — near-free) and links to everything else of the runtime.
+///
+/// Layout, under `<RuntimesARM64>/.games/<runtime>/<game id>/`:
+/// - `lib/wine` — the clone; `lib/<other>` → the runtime's (`aarch64` holds FreeType & co.)
+/// - `share` → the runtime's; `lib64` → its `lib/aarch64`
+/// - `bin/wine64` → the loader in the cloned `wine.app`; `bin/wineserver` → the runtime's `wineserver-arm64`
+enum ARM64GameApp {
+    /// The loader inside a runtime (or a game's copy of it).
+    static let loaderPath = CrossOverWineImporter.arm64Loader
+    static let bundlePath = "lib/wine/aarch64-unix/wine.app"
+    static let stampName = ".silo-source"
+
+    /// The game's directory for `runtime` — hidden inside the ARM64 runtimes dir, so it never lists as a runtime.
+    static func directory(runtimesARM64Dir: URL, runtime: String, gameID: String) -> URL {
+        runtimesARM64Dir.appendingPathComponent(".games", isDirectory: true)
+            .appendingPathComponent(runtime, isDirectory: true)
+            .appendingPathComponent(gameID, isDirectory: true)
+    }
+
+    /// What the clone was made from: a re-imported runtime (new loader) gets a fresh clone.
+    static func sourceStamp(runtimeRoot: URL, fileManager fm: FileManager = .default) -> String {
+        let ntdll = runtimeRoot.appendingPathComponent("lib/wine/aarch64-unix/ntdll.so")
+        let date = (try? fm.attributesOfItem(atPath: ntdll.path)[.modificationDate] as? Date) ?? nil
+        return "\(runtimeRoot.path)|\(date?.timeIntervalSince1970 ?? 0)"
+    }
+
+    /// Make (or refresh) the game's copy and return its loader, to launch as the game's Wine (`bin/wine64`).
+    /// - Parameters:
+    ///   - iconICO: the game exe's icon (`PEIcon`); nil just leaves the default icon, the name still applies.
+    @discardableResult
+    static func prepare(runtimeRoot: URL, at dir: URL, name: String, id: String, iconICO: Data?,
+                        fileManager fm: FileManager = .default) throws -> URL {
+        guard fm.fileExists(atPath: runtimeRoot.appendingPathComponent(loaderPath).path) else {
+            throw CrossOverWineImporter.ImportError.noLoader
+        }
+        let lib = dir.appendingPathComponent("lib", isDirectory: true)
+        let wine = lib.appendingPathComponent("wine", isDirectory: true)
+        let stamp = sourceStamp(runtimeRoot: runtimeRoot, fileManager: fm)
+        let stampURL = dir.appendingPathComponent(stampName)
+        let current = try? String(contentsOf: stampURL, encoding: .utf8)
+        if current != stamp || !fm.fileExists(atPath: dir.appendingPathComponent(loaderPath).path) {
+            try? fm.removeItem(at: wine)
+            try fm.createDirectory(at: lib, withIntermediateDirectories: true)
+            try BottleCopier.clone(runtimeRoot.appendingPathComponent("lib/wine", isDirectory: true), to: wine,
+                                   fileManager: fm)
+        }
+
+        // Everything else of the runtime, linked (absolute: the game dir lives elsewhere).
+        func link(_ url: URL, to target: String) throws {
+            if (try? fm.destinationOfSymbolicLink(atPath: url.path)) == target { return }
+            try? fm.removeItem(at: url)
+            try fm.createSymbolicLink(atPath: url.path, withDestinationPath: target)
+        }
+        let runtimeLib = runtimeRoot.appendingPathComponent("lib", isDirectory: true)
+        for entry in (try? fm.contentsOfDirectory(atPath: runtimeLib.path)) ?? [] where entry != "wine" {
+            try link(lib.appendingPathComponent(entry), to: runtimeLib.appendingPathComponent(entry).path)
+        }
+        try link(dir.appendingPathComponent("share"), to: runtimeRoot.appendingPathComponent("share").path)
+        try link(dir.appendingPathComponent("lib64"), to: runtimeLib.appendingPathComponent("aarch64").path)
+        let bin = dir.appendingPathComponent("bin", isDirectory: true)
+        try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+        try link(bin.appendingPathComponent("wine64"), to: "../" + loaderPath)
+        try link(bin.appendingPathComponent("wineserver"),
+                 to: runtimeRoot.appendingPathComponent("bin/wineserver-arm64").path)
+
+        try writeIdentity(bundle: dir.appendingPathComponent(bundlePath, isDirectory: true),
+                          name: name, id: id, iconICO: iconICO, fileManager: fm)
+        try Data(stamp.utf8).write(to: stampURL, options: .atomic)
+        return bin.appendingPathComponent("wine64")
+    }
+
+    /// `Info.plist` + icon on the copied bundle, its resource seal removed; the executable is left untouched.
+    static func writeIdentity(bundle: URL, name: String, id: String, iconICO: Data?,
+                              fileManager fm: FileManager = .default) throws {
+        let contents = bundle.appendingPathComponent("Contents", isDirectory: true)
+        let plist = GameHostBundle(name: name, id: id, executable: GameAppLoader.loaderName,
+                                   idPrefix: GameHostBundle.gameAppIDPrefix).infoPlist()
+        try Data(plist.utf8).write(to: contents.appendingPathComponent("Info.plist"), options: .atomic)
+        let resources = contents.appendingPathComponent("Resources", isDirectory: true)
+        try fm.createDirectory(at: resources, withIntermediateDirectories: true)
+        if let iconICO, let icns = GameHostBundle.icnsData(fromICO: iconICO) {
+            try icns.write(to: resources.appendingPathComponent("AppIcon.icns"), options: .atomic)
+        }
+        try? fm.removeItem(at: contents.appendingPathComponent("_CodeSignature", isDirectory: true))
+    }
+}

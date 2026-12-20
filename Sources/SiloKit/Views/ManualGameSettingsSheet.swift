@@ -193,7 +193,7 @@ struct ManualGameSettingsSheet: View {
                         }
                     }
                     if let name = game.wineRuntimeName, env.runtime.installedARM64.contains(name) {
-                        Text("ARM64 runs the game in a new, empty bottle of its own, translated by FEX. It uses the D3DMetal or DXMT that come with this Wine, and has no Silo icon in the Dock or Mission Control.")
+                        Text("ARM64 runs the game in a new, empty bottle of its own, translated by FEX. It uses the D3DMetal or DXMT that come with this Wine, and shows the game's name and icon from its own copy of this Wine.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 } header: {
