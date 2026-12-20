@@ -1,5 +1,7 @@
 import Foundation
 import Testing
+import ImageIO
+import CoreGraphics
 @testable import SiloKit
 
 /// A game's own copy of an ARM64 Wine's `wine.app` (`ARM64GameApp`).
@@ -110,5 +112,25 @@ struct ARM64GameAppTests {
         #expect(spawned.currentDirectory == plan.currentDirectory)
         #expect(spawned.logURL == plan.logURL)
         #expect(plan.spawning(nil) == plan)
+    }
+
+    @Test("Wine finds our round-rect mask at CX_ROOT/../../Resources, so the Dock icon is rounded")
+    func roundRectMask() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let rt = try runtime(tmp)
+        let dir = tmp.url.appendingPathComponent("games/rt/GAME")
+        try ARM64GameApp.prepare(runtimeRoot: rt, at: dir, name: "G", id: "GAME", iconICO: nil)
+
+        let mask = tmp.url.appendingPathComponent("games/Resources/app-icon-roundrect-mask.png")
+        #expect(ARM64GameApp.roundRectMaskURL(forRoot: dir).standardizedFileURL.path == mask.standardizedFileURL.path)
+        let source = try #require(CGImageSourceCreateWithURL(mask as CFURL, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        #expect(image.width == 1024 && image.height == 1024)
+        #expect(image.alphaInfo != .none)
+
+        // An existing mask is left alone.
+        try Data("MINE".utf8).write(to: mask)
+        try ARM64GameApp.prepare(runtimeRoot: rt, at: dir, name: "G", id: "GAME", iconICO: nil)
+        #expect(try String(contentsOf: mask, encoding: .utf8) == "MINE")
     }
 }

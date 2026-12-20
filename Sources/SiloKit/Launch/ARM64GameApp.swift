@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 
 /// A game's own copy of an imported ARM64 Wine's `wine.app`, carrying the game's name and icon — what gives the
 /// game its identity in the Dock, Mission Control and Stage Manager on ARM64 (experimental).
@@ -86,6 +88,7 @@ enum ARM64GameApp {
         try link(bin.appendingPathComponent("wineserver"),
                  to: runtimeRoot.appendingPathComponent("bin/wineserver-arm64").path)
 
+        try? writeRoundRectMask(forRoot: dir, fileManager: fm)
         try writeIdentity(bundle: dir.appendingPathComponent(bundlePath, isDirectory: true),
                           name: name, id: id, iconICO: iconICO, fileManager: fm)
         try Data(stamp.utf8).write(to: stampURL, options: .atomic)
@@ -132,5 +135,47 @@ enum ARM64GameApp {
         try? fm.removeItem(at: contents.appendingPathComponent("_CodeSignature", isDirectory: true))
         // LaunchServices keeps what it read from a bundle until the bundle's own date changes.
         try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: bundle.path)
+    }
+
+    // MARK: - Dock icon mask
+
+    /// Where Wine's Mac driver looks for the mask it rounds a game's Dock icon with: `CX_ROOT/../../Resources`
+    /// (`WineIconUtils.roundrectMaskImage`, CrossOver Hack 25964). The Dock shows the icon Wine takes from the exe
+    /// at runtime, not the bundle's — and without this mask Wine leaves it square (measured 2026-12-20). The game's
+    /// `CX_ROOT` is its directory, so the mask sits once in `.games/Resources`, shared by every game.
+    static func roundRectMaskURL(forRoot root: URL) -> URL {
+        root.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources", isDirectory: true)
+            .appendingPathComponent("app-icon-roundrect-mask.png")
+    }
+
+    /// Our own mask, drawn here — CrossOver's `app-icon-roundrect-mask.png` is part of its product and is never
+    /// copied. The shape is what Wine's masking assumes: a 1024×1024 image, the rounded square at (100, 100) sized
+    /// 824×824, opaque inside (the icon is drawn "source-in" over it) and light, since it also shows as the tile
+    /// behind an icon that doesn't fill it. Written once; an existing file is left alone.
+    static func writeRoundRectMask(forRoot root: URL, fileManager fm: FileManager = .default) throws {
+        let url = roundRectMaskURL(forRoot: root)
+        guard !fm.fileExists(atPath: url.path) else { return }
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard let png = roundRectMaskPNG() else { throw CocoaError(.fileWriteUnknown) }
+        try png.write(to: url, options: .atomic)
+    }
+
+    static func roundRectMaskPNG() -> Data? {
+        let size = 1024
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        ctx.addPath(CGPath(roundedRect: CGRect(x: 100, y: 100, width: 824, height: 824),
+                           cornerWidth: 185, cornerHeight: 185, transform: nil))
+        ctx.setFillColor(CGColor(srgbRed: 0.96, green: 0.96, blue: 0.96, alpha: 1))
+        ctx.fillPath()
+        guard let image = ctx.makeImage() else { return nil }
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data as CFMutableData, "public.png" as CFString, 1, nil)
+        else { return nil }
+        CGImageDestinationAddImage(dest, image, nil)
+        return CGImageDestinationFinalize(dest) ? data as Data : nil
     }
 }
