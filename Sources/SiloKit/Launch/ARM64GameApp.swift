@@ -87,8 +87,13 @@ enum ARM64GameApp {
     static func writeIdentity(bundle: URL, name: String, id: String, iconICO: Data?,
                               fileManager fm: FileManager = .default) throws {
         let contents = bundle.appendingPathComponent("Contents", isDirectory: true)
+        // `LSUIElement`: every process of the game runs from this bundle — Wine's `explorer.exe /desktop` too — and
+        // each would otherwise get its own Dock tile (measured 2026-12-20: two "Batman" tiles). As a UI element a
+        // process stays off the Dock until Wine's Mac driver brings it forward for a window of its own, which only
+        // the game does (notepad: Foreground, explorer: UIElement).
         let plist = GameHostBundle(name: name, id: id, executable: GameAppLoader.loaderName,
                                    idPrefix: GameHostBundle.gameAppIDPrefix).infoPlist()
+            .replacingOccurrences(of: "</dict>", with: "    <key>LSUIElement</key><true/>\n</dict>")
         try Data(plist.utf8).write(to: contents.appendingPathComponent("Info.plist"), options: .atomic)
         let resources = contents.appendingPathComponent("Resources", isDirectory: true)
         try fm.createDirectory(at: resources, withIntermediateDirectories: true)

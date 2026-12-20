@@ -42,6 +42,11 @@ struct ARM64GameAppTests {
         #expect(plist.contains("<string>Batman &amp; Co</string>"))
         #expect(plist.contains("<key>CFBundleExecutable</key><string>wine</string>"))
         #expect(plist.contains(GameHostBundle.gameAppIDPrefix + "GAME"))
+        #expect(plist.contains("<key>LSUIElement</key><true/>"))
+        let parsed = try PropertyListSerialization.propertyList(
+            from: Data(contentsOf: contents.appendingPathComponent("Info.plist")), format: nil) as? [String: Any]
+        #expect(parsed?["LSUIElement"] as? Bool == true)
+        #expect(parsed?["CFBundleName"] as? String == "Batman & Co")
         #expect(!fm.fileExists(atPath: contents.appendingPathComponent("_CodeSignature").path))
         // The runtime itself is untouched.
         #expect(fm.fileExists(atPath: rt.appendingPathComponent(
