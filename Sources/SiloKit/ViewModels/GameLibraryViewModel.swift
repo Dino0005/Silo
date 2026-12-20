@@ -690,6 +690,20 @@ public final class GameLibraryViewModel {
         } catch { setStatus(String(localized: "Couldn't run the installer: \(Self.resolveMessage(error))")) }
     }
 
+    /// Run a program (an installer, a configuration tool) in the bottle `game` runs in, with its Wine — its own
+    /// Wine's copy of the bottle when it has one. On an ARM64 Wine an x86 program runs on the Wine's default
+    /// emulator (FEX): CrossArchitecture needs a 4 KB-page spawn, which only the game's launch does.
+    public func runProgram(_ program: URL, for game: ManualGame) async {
+        if launchBlockedByBottles() { return }
+        guard let gameWine = await resolveManualWine(game), await prepareManualBottle(game, gameWine) else { return }
+        do {
+            _ = try await orchestrator.runInstaller(
+                exe: program, backend: gameWine.config,
+                prefix: paths.manualBottle(game.bottleID, wine: gameWine.bottleWine), logURL: paths.manualLog(game.id))
+            setStatus(String(localized: "Run finished."))
+        } catch { setStatus(String(localized: "Couldn't run the installer: \(Self.resolveMessage(error))")) }
+    }
+
     /// The launchable shortcuts an installer wrote into a manual bottle (off-main FS scan). Empty until the
     /// user finishes the installer's wizard — it runs detached, so nothing exists the instant `runInstaller`
     /// returns. Powers the post-install "add these games" picker so an entry inherits the installer's own
@@ -762,14 +776,19 @@ public final class GameLibraryViewModel {
         }
     }
 
-    /// Launch a manual game in its OWN bottle under its resolved backend (Automatic / GPTK / DXMT; no Steam
-    /// needed). Resolves the `graphics` choice with `BackendChooser` exactly like `play` does for Steam games
-    /// (32-bit → DXMT, else GPTK), boots the bottle, then routes through `BottleResolver` so the game runs on
-    /// the right runtime — GPTK in place, or DXMT's cloned+overlaid variant. The clone/overlay runs off-main.
-    public func playManual(_ game: ManualGame) async {
-        guard backend.isWineConfigured, !manualBusyIDs.contains(game.id) else { return }
-        if launchBlockedByBottles() { return }
-        manualBusyIDs.insert(game.id); defer { manualBusyIDs.remove(game.id) }
+    /// A manual game's own Wine, resolved the same way for a launch and for its Wine tools.
+    struct ManualGameWine {
+        /// The backend config with the game's Wine in place of the default (`BackendConfig.usingWine` & co).
+        let config: BackendConfig
+        /// The game's own Wine when it isn't the default — names its copy of the bottle; nil = the normal one.
+        let bottleWine: String?
+        let isARM64: Bool
+        /// ARM64: the loader inside the game's copy of `wine.app`, exec'd by its real path (`ARM64GameApp.loader`).
+        let arm64Loader: URL?
+    }
+
+    /// Resolve `game`'s Wine (`ManualGame.wineRuntimeName`); nil after saying why in the status bar.
+    func resolveManualWine(_ game: ManualGame) async -> ManualGameWine? {
         // The game's own Wine, when it isn't the default: that Wine's binary (and its own DXMT), in its own
         // copy of the bottle — see `ManualGame.wineRuntimeName`.
         let bottleWine = game.wineOverride(defaultWine: backend.wineRuntimeName)
@@ -786,7 +805,7 @@ public final class GameLibraryViewModel {
             guard let binary = RuntimeManager.locateWineBinary(in: dir) else {
                 setStatus(String(localized:
                     "\(game.name): its Wine (\(bottleWine)) isn't installed any more — choose another in the game's settings."))
-                return
+                return nil
             }
             if isARM64 {
                 // The game runs in its own copy of the Wine's signed `wine.app`, named after it (`ARM64GameApp`).
@@ -805,7 +824,7 @@ public final class GameLibraryViewModel {
                 } catch {
                     setStatus(String(localized:
                         "Couldn't prepare \(game.name)'s ARM64 Wine: \((error as NSError).localizedDescription)"))
-                    return
+                    return nil
                 }
             } else {
                 cfg = backend.usingWine(name: bottleWine, binary: binary)
@@ -813,6 +832,30 @@ public final class GameLibraryViewModel {
         } else {
             cfg = backend
         }
+        return ManualGameWine(config: cfg, bottleWine: bottleWine, isARM64: isARM64, arm64Loader: arm64Loader)
+    }
+
+    /// The game's bottle, ready for `gameWine`: the normal one booted, and the Wine's own copy made and provisioned.
+    func prepareManualBottle(_ game: ManualGame, _ gameWine: ManualGameWine) async -> Bool {
+        guard await ensureManualBottle(game.bottleID) else { return false }
+        if let bottleWine = gameWine.bottleWine, let wine = gameWine.config.wineBinaryPath {
+            guard await ensureManualBottleCopy(game, wine: bottleWine, binary: wine, fresh: gameWine.isARM64)
+            else { return false }
+        }
+        return true
+    }
+
+    /// Launch a manual game in its OWN bottle under its resolved backend (Automatic / GPTK / DXMT; no Steam
+    /// needed). Resolves the `graphics` choice with `BackendChooser` exactly like `play` does for Steam games
+    /// (32-bit → DXMT, else GPTK), boots the bottle, then routes through `BottleResolver` so the game runs on
+    /// the right runtime — GPTK in place, or DXMT's cloned+overlaid variant. The clone/overlay runs off-main.
+    public func playManual(_ game: ManualGame) async {
+        guard backend.isWineConfigured, !manualBusyIDs.contains(game.id) else { return }
+        if launchBlockedByBottles() { return }
+        manualBusyIDs.insert(game.id); defer { manualBusyIDs.remove(game.id) }
+        guard let gameWine = await resolveManualWine(game) else { return }
+        let cfg = gameWine.config, bottleWine = gameWine.bottleWine
+        let isARM64 = gameWine.isARM64, arm64Loader = gameWine.arm64Loader
         // Read the exe's bitness off-main — a PE-header read on a possibly-slow/external volume must not block
         // the UI (mirrors `play`). Manual games carry no learned hint (that reactive machinery is Steam-only),
         // so Automatic here is the pure forward choice: 32-bit → DXMT, else GPTK.
@@ -826,10 +869,7 @@ public final class GameLibraryViewModel {
             setStatus(refusal)
             return
         }
-        guard await ensureManualBottle(game.bottleID) else { return }
-        if let bottleWine, let wine = cfg.wineBinaryPath {
-            guard await ensureManualBottleCopy(game, wine: bottleWine, binary: wine, fresh: isARM64) else { return }
-        }
+        guard await prepareManualBottle(game, gameWine) else { return }
         // ARM64: the Wine picks the backend's modules itself; Silo resolves on the bare runtime (no overlay).
         var launchGame = game
         if isARM64 {
@@ -978,9 +1018,13 @@ public final class GameLibraryViewModel {
         await openManualWineTool("control", arguments: ["joy.cpl"], game: game)
     }
 
+    /// In the bottle the game runs in, with its Wine: its own Wine's copy of the bottle when it has one. On an ARM64
+    /// Wine the tools are arm64 programs, so no x86 emulator choice applies. (The bottle is `bottleID`'s — a game
+    /// sharing an installer's bottle used to open a bottle of its own id here.)
     private func openManualWineTool(_ tool: String, arguments: [String] = [], game: ManualGame) async {
-        guard await ensureManualBottle(game.id) else { return }
-        guard let ctx = try? BottleResolver(paths: paths).manualTool(game.id, config: backend) else {
+        guard let gameWine = await resolveManualWine(game), await prepareManualBottle(game, gameWine) else { return }
+        guard let ctx = try? BottleResolver(paths: paths).manualTool(
+            game.bottleID, config: gameWine.config, bottleWine: gameWine.bottleWine) else {
             setStatus("No Wine configured."); return
         }
         await orchestrator.runWineTool(tool, arguments: arguments,

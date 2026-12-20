@@ -93,8 +93,9 @@ public struct BottleResolver: Sendable {
     }
 
     /// The tool target for a manual game's own bottle.
-    public func manualTool(_ id: UUID, config: BackendConfig) throws -> ToolTarget {
-        try tool(prefix: paths.manualBottle(id), config: config)
+    /// `bottleWine`: the game's own Wine (`ManualGame.wineOverride`) — its copy of the bottle, as `manual` uses.
+    public func manualTool(_ id: UUID, config: BackendConfig, bottleWine: String? = nil) throws -> ToolTarget {
+        try tool(prefix: paths.manualBottle(id, wine: bottleWine), config: config)
     }
 
     private func tool(prefix: URL, config: BackendConfig) throws -> ToolTarget {

@@ -154,11 +154,16 @@ struct ManualGameSettingsSheet: View {
                             // String never consults the strings table — the message stayed in English.
                             message: String(localized: "Choose an .exe or .msi to run in this game's bottle — an installer, a configuration tool."),
                             installer: true) {
-                            Task { await env.gameLibrary.runInstaller(installer, forBottle: game.bottleID) }
+                            Task { await env.gameLibrary.runProgram(installer, for: game) }
                         }
                     }
                     Button("Show bottle in Finder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([env.paths.manualBottle(game.bottleID)])
+                        // The bottle the game runs in: its own Wine's copy once that exists, else the normal one.
+                        let copy = env.paths.manualBottle(
+                            game.bottleID, wine: game.wineOverride(defaultWine: env.runtime.defaultName))
+                        let shown = FileManager.default.fileExists(atPath: copy.path)
+                            ? copy : env.paths.manualBottle(game.bottleID)
+                        NSWorkspace.shared.activateFileViewerSelecting([shown])
                     }
                 } header: {
                     Text("Bottle")
