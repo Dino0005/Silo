@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import GameController
 
 /// Game-controller input for the Dashboard: the D-pad or the left stick moves the selection (held, it repeats),
@@ -72,10 +73,10 @@ final class DashboardGamepad {
         let pads = GCController.controllers().filter { $0.extendedGamepad != nil }
         pads.forEach(attach)
         glyphs = pads.first?.extendedGamepad.map { pad in
-            Glyphs(play: pad.buttonA.sfSymbolsName ?? "a.circle",
-                   details: pad.buttonY.sfSymbolsName ?? "y.circle",
-                   settings: pad.buttonMenu.sfSymbolsName ?? "line.3.horizontal.circle",
-                   back: pad.buttonB.sfSymbolsName ?? "b.circle")
+            Glyphs(play: ControllerButtonGlyph.usable(pad.buttonA.sfSymbolsName, else: "a.circle"),
+                   details: ControllerButtonGlyph.usable(pad.buttonY.sfSymbolsName, else: "y.circle"),
+                   settings: ControllerButtonGlyph.usable(pad.buttonMenu.sfSymbolsName, else: "line.3.horizontal.circle"),
+                   back: ControllerButtonGlyph.usable(pad.buttonB.sfSymbolsName, else: "b.circle"))
         }
         readBattery()
     }
@@ -260,7 +261,21 @@ struct ControllerButtonGlyph: View {
     let symbol: String
 
     /// Whether `symbol` is the pill macOS gives a DualSense's (and DualShock 4's) Options button.
-    static func isPlayStationOptions(_ symbol: String) -> Bool { symbol.hasPrefix("capsule.portrait") }
+    ///
+    /// The name changed under macOS 27.3: a DualSense's Options button now reports `line.3.horizontal.capsule`, a
+    /// symbol the system doesn't have, so the hint drew nothing (measured 2026-12-20). Both names get the drawing.
+    static func isPlayStationOptions(_ symbol: String) -> Bool {
+        symbol.hasPrefix("capsule.portrait") || symbol.hasPrefix("line.3.horizontal.capsule")
+    }
+
+    /// `name` when it can be drawn — our own Options drawing, or a symbol the system has — else `fallback`.
+    /// `Image(systemName:)` with an unknown name draws nothing, with no error.
+    static func usable(_ name: String?, else fallback: String,
+                       exists: (String) -> Bool = { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil })
+        -> String {
+        guard let name else { return fallback }
+        return isPlayStationOptions(name) || exists(name) ? name : fallback
+    }
 
     var body: some View {
         if Self.isPlayStationOptions(symbol) {
