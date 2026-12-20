@@ -75,4 +75,25 @@ struct X86EmulatorTests {
         var status: Int32 = 0
         waitpid(pid, &status, 0)
     }
+
+    @Test("MetalFX on a DXMT the Wine brings itself (ARM64, no overlay) asks for the spatial upscale")
+    func metalFXOnOwnDXMT() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let wine = URL(fileURLWithPath: "/w/bin/wine64")
+        let arm64 = BackendConfig().usingARM64Wine(name: "wine-arm", binary: wine)
+        var flags = EnvFlags(); flags.metalFX = true
+        let exe = try tmp.write("G/g.exe", "MZ")
+        func plan(_ flags: EnvFlags, _ graphics: GraphicsBackend) throws -> LaunchPlan {
+            try LaunchOrchestrator.makePlan(
+                config: GameConfig(appID: 0, envFlags: flags, presence: .none), backend: arm64, graphics: graphics,
+                wine: wine, gameExe: exe, prefix: tmp.url, logURL: tmp.url.appendingPathComponent("l.log"),
+                sharedBottle: false)
+        }
+        #expect(try plan(flags, .dxmt).environment["DXMT_METALFX_SPATIAL_SWAPCHAIN"] == "1")
+        #expect(try plan(EnvFlags(), .dxmt).environment["DXMT_METALFX_SPATIAL_SWAPCHAIN"] == nil)
+        // D3DMetal's own switch, as on Intel.
+        let gptk = try plan(flags, .gptk).environment
+        #expect(gptk["DXMT_METALFX_SPATIAL_SWAPCHAIN"] == nil)
+        #expect(gptk["D3DM_ENABLE_METALFX"] == "1")
+    }
 }

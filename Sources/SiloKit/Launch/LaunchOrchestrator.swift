@@ -235,6 +235,12 @@ public struct LaunchOrchestrator: Sendable {
                 }
             }
             environment["WINEDLLOVERRIDES"] = mergeOverride(overrides, config.envFlags.extra["WINEDLLOVERRIDES"])
+        } else if graphics == .dxmt, config.envFlags.metalFX {
+            // DXMT that the Wine brings itself (an imported ARM64 Wine, `BackendConfig.usingARM64Wine`: no overlay,
+            // so the block above is skipped). Its DXMT reads the same switch — CrossOver Preview 27's has it — and
+            // MetalFX's spatial upscale of the swapchain is the option's meaning there. Without this the option did
+            // nothing on ARM64 (measured 2026-12-20, Batman: no MetalFX in the HUD).
+            environment["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "1"
         }
 
         // The hand-over socket for the alt-loader host (`AltLoaderSession`): Wine's `send_to_cx_loader`
