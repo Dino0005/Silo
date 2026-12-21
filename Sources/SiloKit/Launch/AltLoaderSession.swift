@@ -75,6 +75,29 @@ public struct AltLoaderSession: Sendable {
     /// plus a 36-char UUID plus `silo-altloader-.sock` came to 105 — two bytes over, silently.
     static let maxSocketPathLength = 103
 
+    /// Make a host still waiting on `socket` quit: connect and hang up at once. The host reads the request
+    /// type first, finds none, and returns (`host.c`: "nessun tipo") — it exits instead of lingering as a
+    /// Dock tile until its wait runs out. A host that has already adopted its process removed the file
+    /// when it accepted, and a stale file has no listener, so neither is touched.
+    /// - Returns: whether a waiting host was there to dismiss.
+    @discardableResult
+    static func dismissWaitingHost(at socket: URL) -> Bool {
+        let path = Array(socket.path.utf8)
+        guard path.count <= maxSocketPathLength else { return false }
+        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: path) }   // zero-filled: terminated
+        let connected = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        return connected == 0
+    }
+
     /// Where a launch's hand-over socket lives. One per game, under the per-user temp dir (never `/tmp`:
     /// a world-writable path would let a local squatter receive the fds Wine passes, including the
     /// wineserver socket). A stale file from a crashed run is simply overwritten — the host `unlink`s it
@@ -282,6 +305,11 @@ public struct AltLoaderSession: Sendable {
         // after itself — it becomes the game and never returns — so the file outlives it. Left in place
         // it makes the readiness wait below a lie: the game then connects to a socket nobody accepts on
         // and **hangs** waiting for the reply (measured 2026-09-24 on God of War's second launch).
+        // A host from an earlier start that is STILL waiting on this path goes first: once the file is
+        // gone nobody can reach it, and it would sit in the Dock for its whole wait (measured 2026-12-21:
+        // Steam updated itself before creating its webhelper, Silo started it again, and the first "Steam"
+        // host stayed behind for its 300 s).
+        Self.dismissWaitingHost(at: socket)
         try? fileManager.removeItem(at: socket)
 
         let app = bundle.bundleURL(in: hostAppsDir)
