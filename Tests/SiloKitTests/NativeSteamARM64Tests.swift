@@ -42,13 +42,34 @@ struct NativeSteamARM64Tests {
             #expect(read(game.appendingPathComponent("lib/wine/aarch64-windows/\(name).dll"))
                     == "bridge:x86_64-windows/lsteamclient.dll")
             #expect(read(game.appendingPathComponent("lib/wine/aarch64-unix/\(name).so")) == "arm64 so")
-            #expect(read(arm64.prefix.appendingPathComponent("drive_c/Program Files (x86)/Steam/\(name).dll"))
-                    == "bridge:x86_64-windows/lsteamclient.dll")
         }
+        let steam = arm64.prefix.appendingPathComponent("drive_c/Program Files (x86)/Steam")
+        #expect(read(steam.appendingPathComponent("lsteamclient.dll")) == "bridge:x86_64-windows/lsteamclient.dll")
+        // No Windows Steam in the classic bottle: the lsteamclient copy stands in for Valve's file.
+        #expect(read(steam.appendingPathComponent("steamclient64.dll")) == "bridge:x86_64-windows/lsteamclient.dll")
         #expect(read(arm64.prefix.appendingPathComponent("drive_c/Program Files (x86)/Steam/steam.exe")) == "bridge:steam.exe")
         // Nothing goes into the imported Wine itself.
         #expect(!FileManager.default.fileExists(
             atPath: arm64.runtimeRoot.appendingPathComponent("lib/wine/x86_64-windows").path))
+    }
+
+    @Test("Games find Valve's signed steamclient64.dll on disk, from the classic bottle's Windows Steam")
+    func valveClientOnDisk() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let paths = try setUp(tmp)
+        let arm64 = try #require(NativeSteamARM64(paths: paths, config: GameConfig(appID: 1, wineRuntimeName: Self.runtime)))
+        let valve = Data([0x4D, 0x5A]) + Data(repeating: 0, count: 62) + Data("VLV signed client".utf8)
+        let source = paths.steamBottle.appendingPathComponent("drive_c/Program Files (x86)/Steam/steamclient64.dll")
+        try FileManager.default.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try valve.write(to: source)
+        try arm64.stageBridge(source: .devFolder(paths.nativeSteamBridgeDir), gameDirectory: tmp.url.appendingPathComponent("game"))
+        let staged = arm64.prefix.appendingPathComponent("drive_c/Program Files (x86)/Steam/steamclient64.dll")
+        #expect(try Data(contentsOf: staged) == valve)
+
+        // A Wine module there (a client already replaced) is not Valve's.
+        let wine = Data([0x4D, 0x5A]) + Data(repeating: 0, count: 62) + Data("Wine builtin DLL".utf8)
+        try wine.write(to: source)
+        #expect(NativeSteamARM64.valveClient(in: paths) == nil)
     }
 
     @Test("Without the arm64 unix half nothing is staged")

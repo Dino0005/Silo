@@ -54,7 +54,7 @@ public struct NativeSteamARM64: Sendable {
     public static func gameID(_ appID: Int) -> String { "steam-\(appID)" }
 
     /// The bridge, staged: lsteamclient under both names into the game's `lib/wine`, and into the bottle's Steam
-    /// folder the stand-in `steam.exe` plus the files Steam's registry points at (`registry`). Every launch: a new
+    /// folder the stand-in `steam.exe`, lsteamclient and Valve's `steamclient64.dll` (`registry` points at it). Every launch: a new
     /// copy of the Wine (`ARM64GameApp.prepare` re-clones `lib/wine` when the Wine changes) starts without them.
     public func stageBridge(source: NativeSteamBottle.BridgeSource, gameDirectory: URL,
                             fileManager fm: FileManager = .default) throws {
@@ -73,9 +73,24 @@ public struct NativeSteamARM64: Sendable {
         let steam = prefix.appendingPathComponent("drive_c/Program Files (x86)/Steam", isDirectory: true)
         try NativeSteamBottle.copyIfDifferent(source.url(for: "steam.exe"),
                                               to: steam.appendingPathComponent("steam.exe"), fileManager: fm)
-        for name in Self.moduleNames {
-            try NativeSteamBottle.copyIfDifferent(dll, to: steam.appendingPathComponent("\(name).dll"), fileManager: fm)
-        }
+        try NativeSteamBottle.copyIfDifferent(dll, to: steam.appendingPathComponent("lsteamclient.dll"), fileManager: fm)
+        // On disk, games find Valve's own signed `steamclient64.dll` (from the classic bottle's Windows Steam): Steam's
+        // DRM checks that file's Authenticode signature before loading it (measured 2026-12-21: RE Requiem with an
+        // unsigned copy → "Application load error 3:0000065432"). Loaded with `steamclient64=b`, Wine maps the
+        // builtin of that name staged above instead of it, so lsteamclient is what runs.
+        let valve = Self.valveClient(in: paths, fileManager: fm)
+        try NativeSteamBottle.copyIfDifferent(valve ?? dll, to: steam.appendingPathComponent("steamclient64.dll"),
+                                              fileManager: fm)
+    }
+
+    /// Valve's `steamclient64.dll` from the classic Steam bottle's Windows client; nil when it isn't there.
+    static func valveClient(in paths: AppPaths, fileManager fm: FileManager = .default) -> URL? {
+        let url = paths.steamBottle.appendingPathComponent("drive_c/Program Files (x86)/Steam/steamclient64.dll")
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        // A real Valve module, not a Wine one (a bottle whose client was already replaced).
+        let head = (try? handle.read(upToCount: 96)) ?? Data()
+        return head.starts(with: [0x4D, 0x5A]) && !NativeSteamBridge.isWineModule(head) ? url : nil
     }
 
     /// lsteamclient's own name (the stand-in `steam.exe` loads it) and the one games load it by.
