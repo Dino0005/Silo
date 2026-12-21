@@ -30,7 +30,7 @@ struct NativeSteamARM64Tests {
         #expect(arm64.gameDirectory(appID: 3764200).lastPathComponent == "steam-3764200")
     }
 
-    @Test("The bridge goes in under both names: the game's lib/wine and the bottle's Steam folder")
+    @Test("The bridge goes in under both names: the game's lib/wine (x64 builtins in aarch64-windows) and the Steam folder")
     func stagesBothNames() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
         let paths = try setUp(tmp)
@@ -39,7 +39,7 @@ struct NativeSteamARM64Tests {
         try arm64.stageBridge(source: .devFolder(paths.nativeSteamBridgeDir), gameDirectory: game)
         func read(_ url: URL) -> String? { try? String(contentsOf: url, encoding: .utf8) }
         for name in ["lsteamclient", "steamclient64"] {
-            #expect(read(game.appendingPathComponent("lib/wine/x86_64-windows/\(name).dll"))
+            #expect(read(game.appendingPathComponent("lib/wine/aarch64-windows/\(name).dll"))
                     == "bridge:x86_64-windows/lsteamclient.dll")
             #expect(read(game.appendingPathComponent("lib/wine/aarch64-unix/\(name).so")) == "arm64 so")
             #expect(read(arm64.prefix.appendingPathComponent("drive_c/Program Files (x86)/Steam/\(name).dll"))
