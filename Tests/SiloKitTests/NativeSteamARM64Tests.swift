@@ -1,0 +1,123 @@
+import Foundation
+import Testing
+@testable import SiloKit
+
+@Suite("NativeSteamARM64")
+struct NativeSteamARM64Tests {
+    static let runtime = "wine-crossover-arm64-27.0.0.1"
+
+    /// An imported ARM64 Wine, the normal Wine's bridge (development folder) and the arm64 unix half.
+    func setUp(_ tmp: TempDir, unixBridge: Bool = true) throws -> AppPaths {
+        let paths = AppPaths(supportDir: tmp.url)
+        try tmp.makeDir("RuntimesARM64/\(Self.runtime)/lib/wine")
+        for file in NativeSteamBottle.bridgeFiles {
+            try tmp.write("Runtimes/native-steam-bridge/\(file)", "bridge:\(file)")
+        }
+        if unixBridge { try tmp.write("RuntimesARM64/.bridge/aarch64-unix/lsteamclient.so", "arm64 so") }
+        return paths
+    }
+
+    @Test("Only a named, installed ARM64 Wine selects the ARM64 path")
+    func selection() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let paths = try setUp(tmp)
+        #expect(NativeSteamARM64(paths: paths, config: GameConfig(appID: 1)) == nil)
+        #expect(NativeSteamARM64(paths: paths, config: GameConfig(appID: 1, wineRuntimeName: "wine-cx-26.3.0")) == nil)
+        #expect(NativeSteamARM64(paths: paths, config: GameConfig(appID: 1, wineRuntimeName: ".bridge")) == nil)
+        #expect(NativeSteamARM64(paths: paths, config: GameConfig(appID: 1, wineRuntimeName: "../Runtimes")) == nil)
+        let arm64 = try #require(NativeSteamARM64(paths: paths, config: GameConfig(appID: 1, wineRuntimeName: Self.runtime)))
+        #expect(arm64.prefix.path == paths.bottlesRoot.appendingPathComponent("SteamNativeARM64/\(Self.runtime)").path)
+        #expect(arm64.gameDirectory(appID: 3764200).lastPathComponent == "steam-3764200")
+    }
+
+    @Test("The bridge goes in under both names: the game's lib/wine and the bottle's Steam folder")
+    func stagesBothNames() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let paths = try setUp(tmp)
+        let arm64 = try #require(NativeSteamARM64(paths: paths, config: GameConfig(appID: 1, wineRuntimeName: Self.runtime)))
+        let game = tmp.url.appendingPathComponent("game")
+        try arm64.stageBridge(source: .devFolder(paths.nativeSteamBridgeDir), gameDirectory: game)
+        func read(_ url: URL) -> String? { try? String(contentsOf: url, encoding: .utf8) }
+        for name in ["lsteamclient", "steamclient64"] {
+            #expect(read(game.appendingPathComponent("lib/wine/x86_64-windows/\(name).dll"))
+                    == "bridge:x86_64-windows/lsteamclient.dll")
+            #expect(read(game.appendingPathComponent("lib/wine/aarch64-unix/\(name).so")) == "arm64 so")
+            #expect(read(arm64.prefix.appendingPathComponent("drive_c/Program Files (x86)/Steam/\(name).dll"))
+                    == "bridge:x86_64-windows/lsteamclient.dll")
+        }
+        #expect(read(arm64.prefix.appendingPathComponent("drive_c/Program Files (x86)/Steam/steam.exe")) == "bridge:steam.exe")
+        // Nothing goes into the imported Wine itself.
+        #expect(!FileManager.default.fileExists(
+            atPath: arm64.runtimeRoot.appendingPathComponent("lib/wine/x86_64-windows").path))
+    }
+
+    @Test("Without the arm64 unix half nothing is staged")
+    func needsUnixBridge() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let paths = try setUp(tmp, unixBridge: false)
+        let arm64 = try #require(NativeSteamARM64(paths: paths, config: GameConfig(appID: 1, wineRuntimeName: Self.runtime)))
+        #expect(throws: NativeSteamARM64.Failure.unixBridgeMissing(arm64.unixBridge)) {
+            try arm64.stageBridge(source: .devFolder(paths.nativeSteamBridgeDir),
+                                  gameDirectory: tmp.url.appendingPathComponent("game"))
+        }
+        #expect(!FileManager.default.fileExists(atPath: arm64.prefix.path))
+    }
+
+    @Test("Steam's registry points steam_api at the staged steamclient64.dll, imported once")
+    func registry() async throws {
+        let reg = NativeSteamARM64.registry
+        #expect(reg.hasPrefix("REGEDIT4\r\n"))
+        #expect(reg.contains(#"[HKEY_CURRENT_USER\Software\Valve\Steam\ActiveProcess]"#))
+        #expect(reg.contains(#""SteamClientDll64"="C:\\Program Files (x86)\\Steam\\steamclient64.dll""#))
+        #expect(reg.contains(#""EmulateModeset"="y""#))
+
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let paths = try setUp(tmp)
+        let arm64 = try #require(NativeSteamARM64(paths: paths, config: GameConfig(appID: 1, wineRuntimeName: Self.runtime)))
+        try tmp.makeDir("SteamNativeARM64/\(Self.runtime)/drive_c")
+        let runner = FakeProcessRunner()
+        let wine = tmp.url.appendingPathComponent("bin/wine64")
+        #expect(await arm64.ensureRegistry(wine: wine, runner: runner) == "steam registry: set now")
+        #expect(await arm64.ensureRegistry(wine: wine, runner: runner) == "steam registry: already set")
+        #expect(runner.invocations.count == 1)
+        #expect(runner.invocations.first?.arguments == ["regedit", "/S", #"C:\silo-steam-arm64.reg"#])
+        // The temporary .reg file is gone.
+        #expect(!FileManager.default.fileExists(
+            atPath: arm64.prefix.appendingPathComponent("drive_c/silo-steam-arm64.reg").path))
+    }
+
+    @Test("A failed import is retried next launch")
+    func registryRetried() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let paths = try setUp(tmp)
+        let arm64 = try #require(NativeSteamARM64(paths: paths, config: GameConfig(appID: 1, wineRuntimeName: Self.runtime)))
+        try tmp.makeDir("SteamNativeARM64/\(Self.runtime)/drive_c")
+        let runner = FakeProcessRunner()
+        runner.queueResult(ProcessResult(exitCode: 1))
+        let wine = tmp.url.appendingPathComponent("bin/wine64")
+        #expect(await arm64.ensureRegistry(wine: wine, runner: runner) == "steam registry: import failed")
+        #expect(await arm64.ensureRegistry(wine: wine, runner: runner) == "steam registry: set now")
+    }
+
+    @Test("lsteamclient staged as steamclient64 is loaded builtin")
+    func routing() {
+        let url = URL(fileURLWithPath: "/tmp/steam")
+        #expect(NativeSteamBridge(clientInstallPath: url).dllRouting == "steamclient=n;steamclient64=n;lsteamclient=b")
+        #expect(NativeSteamBridge(clientInstallPath: url, nativeVCRuntime: ["msvcp140"], steamclientIsBuiltin: true)
+            .dllRouting == "steamclient=n;steamclient64=b;lsteamclient=b;msvcp140=n,b")
+    }
+
+    @Test("GameConfig keeps the ARM64 Wine and emulator; an unknown emulator falls back to the default")
+    func configCoding() throws {
+        let config = GameConfig(appID: 7, wineRuntimeName: Self.runtime, x86Emulator: .crossArch)
+        let back = try JSONDecoder().decode(GameConfig.self, from: JSONEncoder().encode(config))
+        #expect(back.wineRuntimeName == Self.runtime)
+        #expect(back.x86Emulator == .crossArch)
+        let json = #"{"appID":7,"wineRuntimeName":"x","x86Emulator":"rosetta9"}"#
+        let odd = try JSONDecoder().decode(GameConfig.self, from: Data(json.utf8))
+        #expect(odd.wineRuntimeName == "x")
+        #expect(odd.x86Emulator == nil)
+        let plain = try JSONDecoder().decode(GameConfig.self, from: Data(#"{"appID":7}"#.utf8))
+        #expect(plain.wineRuntimeName == nil && plain.x86Emulator == nil)
+    }
+}

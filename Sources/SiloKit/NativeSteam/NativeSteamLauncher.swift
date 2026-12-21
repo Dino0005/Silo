@@ -83,6 +83,12 @@ public struct NativeSteamLauncher: Sendable {
             throw Failure.executableNotFound
         }
 
+        // An imported ARM64 Wine chosen for this game (experimental): its own bottle and bridge.
+        if let arm64 = NativeSteamARM64(paths: paths, config: config) {
+            return try await runARM64(arm64, app: app, exe: exe, config: config, backend: backend,
+                                      environment: environment, steamClientRoot: steamClientRoot, log: log)
+        }
+
         // The backend exactly as Play picks it (`GameLibraryViewModel.play`).
         let is32 = WindowsExecutable.is32Bit(exe)
         var learned = config.learnedUnderRuntime == backend.gptkRuntimeName ? config.learnedBackend : nil
@@ -153,38 +159,7 @@ public struct NativeSteamLauncher: Sendable {
         try await bottle.ensureBottle(source: source)
         if case .devFolder = source { try bottle.stageRuntime(wine: context.wineBinary) }
 
-        // Steam Cloud: this game's save folders (named by its Steam Cloud rules) are the classic SteamBottle's — backed
-        // up once before the first such launch, and a copy this bottle held on its own is kept in the backup.
-        let macSteam = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Steam")
-        let folders = SteamCloudSaves.folders(savefiles: (try? AppInfoStore(steamRoot: macSteam).app(UInt32(app.appID)))??
-            .info.map("ufs")?.map("savefiles"))
-        // Steam resolves the cloud roots of a compat-tool launch in the game's compatdata: linked to the classic bottle
-        // (the guard does it after each Steam session; this covers a game installed meanwhile).
-        if let compatData = environment["STEAM_COMPAT_DATA_PATH"], !compatData.isEmpty,
-           let canonicalUser = SharedSaveLinker().windowsUserDir(inPrefix: paths.steamBottle) {
-            let data = URL(fileURLWithPath: compatData, isDirectory: true)
-            let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-            for line in SteamCloudSaves.prepareCompatUser(
-                compatData: data, canonicalUser: canonicalUser,
-                backupDir: data.deletingLastPathComponent().deletingLastPathComponent()
-                    .appendingPathComponent("silo-backups/compatdata-\(app.appID)-\(stamp)")) {
-                log("saves: \(line)")
-            }
-        }
-        if !folders.isEmpty {
-            let backups = paths.supportDir.appendingPathComponent("Backups/steam-cloud/\(app.appID)", isDirectory: true)
-            let linker = SharedSaveLinker()
-            if linker.backUpOnce(folders, canonical: paths.steamBottle,
-                                 backupDir: backups.appendingPathComponent("before-first-cloud-launch")) {
-                log("saves: SteamBottle's \(folders.map { $0.name }.joined(separator: ", ")) backed up before the first cloud launch")
-            }
-            let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-            for line in linker.linkToCanonical(folders, bottle: bottle.prefix, canonical: paths.steamBottle,
-                                               backupDir: backups.appendingPathComponent(stamp)) {
-                log("saves: \(line)")
-            }
-        }
+        linkCloudSaves(app: app, prefix: bottle.prefix, environment: environment, log: log)
 
         // Steam Input's pads stay Steam's: hidden from Wine's hidraw path unless the game reads them directly.
         if let line = await SteamInputControllers.apply(
@@ -229,6 +204,114 @@ public struct NativeSteamLauncher: Sendable {
             $0.executableIs32Bit = is32
         }
 
+        return await waitForGame(pid: pid, app: app, wine: context.wineBinary, prefix: bottle.prefix, log: log)
+    }
+
+    /// `run` on an imported ARM64 Wine (`NativeSteamARM64`, experimental): the game in its own copy of the Wine's
+    /// `wine.app` (its name and icon, as for a manual game on that Wine), in the Wine's own bottle, with lsteamclient
+    /// staged as a builtin `steamclient64`. 64-bit games only for now.
+    /// Not yet here: Steam's overlay and Steam Input libraries (an ARM64 loader can't take `DYLD_INSERT_LIBRARIES`),
+    /// Silo's pipeline cache, native Media Foundation.
+    private func runARM64(_ arm64: NativeSteamARM64, app: SteamApp, exe: URL, config: GameConfig,
+                          backend: BackendConfig, environment: [String: String], steamClientRoot: URL,
+                          log: (String) -> Void) async throws -> Int32 {
+        guard !WindowsExecutable.is32Bit(exe) else {
+            throw Failure.refused("\(app.name) is a 32-bit game: on an ARM64 Wine, Steam's games run only as 64-bit ones for now.")
+        }
+        // The learned DXMT hint was learned on the Intel Wine: Automatic here is the pure forward choice.
+        let chosen = BackendChooser.choose(config.graphics, is32Bit: false)
+        let emulator = config.x86Emulator ?? .fex
+
+        // The game's own copy of the Wine, named after the game (`ARM64GameApp`); its id is the Steam app id, the
+        // identity Steam's Stop looks for (`SteamStopWatch.gameApps`).
+        try CrossOverWineImporter.adaptARM64Layout(arm64.runtimeRoot)
+        let gameDir = arm64.gameDirectory(appID: app.appID)
+        let icon = (try? Data(contentsOf: exe, options: .mappedIfSafe)).flatMap(PEIcon.icoData(fromExecutable:))
+        let wine = try ARM64GameApp.prepare(runtimeRoot: arm64.runtimeRoot, at: gameDir, name: app.name,
+                                            id: String(app.appID), iconICO: icon)
+        let cfg = backend.usingARM64Wine(name: arm64.runtime, binary: wine)
+        log("ARM64 Wine \(arm64.runtime), bottle \(arm64.prefix.path), backend \(chosen), emulator \(emulator.displayName)")
+
+        // The bottle, booted by this Wine the first time, and the bridge: the Windows half and the stand-in client
+        // from the normal Wine (or the development folder), the arm64 unix half from `unixBridge`.
+        try await WinePrefixProvisioner(runner: runner).provision(prefix: arm64.prefix, wine: wine)
+        let source = NativeSteamBottle(paths: paths, runner: runner).bridgeSource(wine: backend.wineBinaryPath)
+        log("bridge from \(source) + \(arm64.unixBridge.path)")
+        try arm64.stageBridge(source: source, gameDirectory: gameDir)
+        log(await arm64.ensureRegistry(wine: wine, runner: runner))
+
+        linkCloudSaves(app: app, prefix: arm64.prefix, environment: environment, log: log)
+        if let line = await SteamInputControllers.apply(
+            environment: environment, flags: config.envFlags, prefix: arm64.prefix, wine: wine, runner: runner) {
+            log(line)
+        }
+        for outcome in await SteamInstallScriptRunner(runner: runner).run(
+            appID: app.appID, installDir: app.installURL, prefix: arm64.prefix, wine: wine,
+            syncMode: config.envFlags.syncMode) {
+            if case .ran(let step, let code) = outcome { log("install script \"\(step)\": exit \(code)") }
+        }
+
+        // The Wine picks the backend's modules itself (as for a manual game on it).
+        var launchConfig = config
+        launchConfig.envFlags.extra["CX_GRAPHICS_BACKEND"] = BackendConfig.arm64GraphicsBackend(chosen)
+        if let value = emulator.cxValue { launchConfig.envFlags.extra["CX_X86_EMULATOR"] = value }
+        let orchestrator = LaunchOrchestrator(runner: runner, linker: GraphicsLinker(), steamClientRoot: steamClientRoot,
+                                              dualSenseFolder: DualSenseOptions.folder(supportDir: paths.supportDir))
+        let pid = try await orchestrator.launchInBottle(
+            app: app, config: launchConfig, backend: cfg, graphics: chosen, wine: wine, prefix: arm64.prefix,
+            logURL: paths.log(forAppID: app.appID), gameExe: exe, altLoaderTarget: nil,
+            steamBridge: NativeSteamBridge(
+                clientInstallPath: NativeSteamBridge.defaultClientInstallPath(),
+                nativeVCRuntime: NativeSteamBridge.nativeVCRuntime(
+                    inSystem32: arm64.prefix.appendingPathComponent("drive_c/windows/system32")),
+                steamEnvironment: environment, steamclientIsBuiltin: true),
+            sharedBottle: false,
+            spawnExecutable: ARM64GameApp.loader(in: gameDir), fourKPages: emulator.needs4KPages)
+        log("started \(app.name) (pid \(pid)) on ARM64")
+        _ = try? await ConfigStore(paths: paths).updateGame(appID: app.appID) {
+            $0.lastPlayed = Date()
+            $0.executableIs32Bit = false
+        }
+        return await waitForGame(pid: pid, app: app, wine: wine, prefix: arm64.prefix, log: log)
+    }
+
+    /// Steam Cloud: this game's save folders (named by its Steam Cloud rules) are the classic SteamBottle's — backed
+    /// up once before the first such launch, and a copy `prefix` held on its own is kept in the backup.
+    private func linkCloudSaves(app: SteamApp, prefix: URL, environment: [String: String], log: (String) -> Void) {
+        let macSteam = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Steam")
+        let folders = SteamCloudSaves.folders(savefiles: (try? AppInfoStore(steamRoot: macSteam).app(UInt32(app.appID)))??
+            .info.map("ufs")?.map("savefiles"))
+        // Steam resolves the cloud roots of a compat-tool launch in the game's compatdata: linked to the classic bottle
+        // (the guard does it after each Steam session; this covers a game installed meanwhile).
+        if let compatData = environment["STEAM_COMPAT_DATA_PATH"], !compatData.isEmpty,
+           let canonicalUser = SharedSaveLinker().windowsUserDir(inPrefix: paths.steamBottle) {
+            let data = URL(fileURLWithPath: compatData, isDirectory: true)
+            let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+            for line in SteamCloudSaves.prepareCompatUser(
+                compatData: data, canonicalUser: canonicalUser,
+                backupDir: data.deletingLastPathComponent().deletingLastPathComponent()
+                    .appendingPathComponent("silo-backups/compatdata-\(app.appID)-\(stamp)")) {
+                log("saves: \(line)")
+            }
+        }
+        if !folders.isEmpty {
+            let backups = paths.supportDir.appendingPathComponent("Backups/steam-cloud/\(app.appID)", isDirectory: true)
+            let linker = SharedSaveLinker()
+            if linker.backUpOnce(folders, canonical: paths.steamBottle,
+                                 backupDir: backups.appendingPathComponent("before-first-cloud-launch")) {
+                log("saves: SteamBottle's \(folders.map { $0.name }.joined(separator: ", ")) backed up before the first cloud launch")
+            }
+            let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+            for line in linker.linkToCanonical(folders, bottle: prefix, canonical: paths.steamBottle,
+                                               backupDir: backups.appendingPathComponent(stamp)) {
+                log("saves: \(line)")
+            }
+        }
+    }
+
+    /// Waits for the game to end, ending it when Steam's Stop asks. Returns the exit status Steam sees.
+    private func waitForGame(pid: Int32, app: SteamApp, wine: URL, prefix: URL, log: (String) -> Void) async -> Int32 {
         // The wine launcher lives as long as the stand-in client, which waits for the game. Meanwhile the guard
         // keeps away from Steam's UI.
         let playing = NativeSteamPlaying(paths: paths)
@@ -248,9 +331,9 @@ public struct NativeSteamLauncher: Sendable {
             } else if let asked = stopAsked, !forced, clock.now - asked > .seconds(10) {
                 forced = true
                 let killed = await MainActor.run { SteamStopWatch.terminate(appID: app.appID) }
-                let server = WineRuntimeLayout(wineBinary: context.wineBinary).wineserver
+                let server = WineRuntimeLayout(wineBinary: wine).wineserver
                 _ = try? await self.runner.run(executable: server, arguments: ["-k"],
-                                               environment: ["WINEPREFIX": bottle.prefix.path], currentDirectory: nil)
+                                               environment: ["WINEPREFIX": prefix.path], currentDirectory: nil)
                 log("the game ignored the quit request: SIGTERM to \(killed) app(s), wineserver -k")
             }
             try? await Task.sleep(for: pollInterval)

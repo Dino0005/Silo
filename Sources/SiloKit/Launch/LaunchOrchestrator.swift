@@ -363,7 +363,8 @@ public struct LaunchOrchestrator: Sendable {
         graphics: GraphicsBackend, wine: URL? = nil, prefix: URL, logURL: URL,
         gameExe: URL? = nil, desktopGeometry: String? = nil,
         altLoaderSocket: URL? = nil, altLoaderTarget: AltLoaderSession.Target? = nil,
-        steamBridge: NativeSteamBridge? = nil, sharedBottle: Bool = true
+        steamBridge: NativeSteamBridge? = nil, sharedBottle: Bool = true,
+        spawnExecutable: URL? = nil, fourKPages: Bool = false
     ) async throws -> Int32 {
         guard let launchWine = wine ?? backend.wineBinaryPath else { throw LaunchError.wineNotConfigured }
         // The game's default for "DEP from the game's executable" resolved here, so the plan and the host both get it.
@@ -407,7 +408,11 @@ public struct LaunchOrchestrator: Sendable {
             dxmtDLSS: graphics == .dxmt && config.envFlags.metalFX && Self.dxmtDLSS(backend: backend, gameExe: gameExe),
             steamBridge: steamBridge, unchartedFix: uncharted.isActive, forzaHorizon6Fix: forza.isActive,
             spiderMan2FixDir: fix.isActive ? spiderMan2Fix.filesDirectory : nil)
-        return try await spawn(plan, notes: [hostNote, fix.logLine, uncharted.logLine, forza.logLine, dualSense].compactMap { $0 })
+            .spawning(spawnExecutable)   // an ARM64 Wine: the game's copy of `wine.app` (`ARM64GameApp`)
+        let pagesNote: String? = fourKPages ? "pages: 4 KB (CrossArchitecture)" : nil
+        return try await spawn(plan, notes: [hostNote, fix.logLine, uncharted.logLine, forza.logLine, dualSense,
+                                             pagesNote].compactMap { $0 },
+                               fourKPages: fourKPages)
     }
 
     /// Prepare the alt-loader hand-over for `target`, returning the socket to publish — or `nil`, which
