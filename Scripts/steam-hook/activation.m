@@ -8,13 +8,20 @@
 
 void silo_hook_log(const char *fmt, ...);
 
-// …/Application Support/Silo/GameApps/<id>/<name>.app/Contents/MacOS/wine, identifier io.github.dino0005.silo.game.*
+// …/Application Support/Silo/GameApps/<id>/<name>.app/Contents/MacOS/wine — or, for a game on an imported ARM64 Wine,
+// its own copy of that Wine's bundle (ARM64GameApp):
+// …/Silo/RuntimesARM64/.games/<wine>/<game>/lib/wine/aarch64-unix/wine.app/Contents/MacOS/wine.
+// Identifier io.github.dino0005.silo.game.* either way.
 static BOOL is_silo_game_app(NSRunningApplication *app) {
     NSArray<NSString *> *parts = app.executableURL.URLByResolvingSymlinksInPath.pathComponents;
     NSUInteger n = parts.count;
     if (n < 8 || ![parts[n - 1] isEqual:@"wine"] || ![parts[n - 2] isEqual:@"MacOS"] ||
         ![parts[n - 3] isEqual:@"Contents"] || ![parts[n - 4] hasSuffix:@".app"]) return NO;
-    if (![parts[n - 6] isEqual:@"GameApps"] || ![parts[n - 7] isEqual:@"Silo"]) return NO;
+    BOOL classic = [parts[n - 6] isEqual:@"GameApps"] && [parts[n - 7] isEqual:@"Silo"];
+    BOOL arm64 = n >= 13 && [parts[n - 4] isEqual:@"wine.app"] && [parts[n - 5] isEqual:@"aarch64-unix"] &&
+        [parts[n - 6] isEqual:@"wine"] && [parts[n - 7] isEqual:@"lib"] && [parts[n - 10] isEqual:@".games"] &&
+        [parts[n - 11] isEqual:@"RuntimesARM64"] && [parts[n - 12] isEqual:@"Silo"];
+    if (!classic && !arm64) return NO;
     return [app.bundleIdentifier hasPrefix:@"io.github.dino0005.silo.game."];
 }
 
