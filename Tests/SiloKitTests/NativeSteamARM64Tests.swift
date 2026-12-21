@@ -91,9 +91,9 @@ struct NativeSteamARM64Tests {
         #expect(reg.contains(#"[HKEY_CURRENT_USER\Software\Valve\Steam\ActiveProcess]"#))
         #expect(reg.contains(#""SteamClientDll64"="C:\\Program Files (x86)\\Steam\\steamclient64.dll""#))
         #expect(reg.contains(#""EmulateModeset"="y""#))
-        // No debugger (dialog or console report) for a helper that crashes on purpose.
+        // winedbg kept (Wine's default, undoing v3), without its dialog.
         #expect(reg.contains(#"[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows NT\CurrentVersion\AeDebug]"#
-                             + "\r\n" + #""Debugger"="silo-no-debugger.exe""#))
+                             + "\r\n" + #""Debugger"="winedbg --auto %ld %ld""#))
         #expect(reg.contains(#"[HKEY_CURRENT_USER\Software\Wine\WineDbg]"# + "\r\n" + #""ShowCrashDialog"=dword:00000000"#))
 
         let tmp = try TempDir(); defer { tmp.cleanup() }

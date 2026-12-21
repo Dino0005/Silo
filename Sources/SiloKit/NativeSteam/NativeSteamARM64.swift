@@ -101,7 +101,7 @@ public struct NativeSteamARM64: Sendable {
     /// ARM64 sets them; see `ModesetEmulation`).
     static let registry: String = {
         let steam = #"C:\\Program Files (x86)\\Steam"#
-        let noDebugger = "silo-no-debugger.exe"   // deliberately a program that doesn't exist
+        let winedbg = "winedbg --auto %ld %ld"   // Wine's own default
         return [
             "REGEDIT4", "",
             #"[HKEY_CURRENT_USER\Software\Valve\Steam]"#,
@@ -116,24 +116,25 @@ public struct NativeSteamARM64: Sendable {
             #""InstallPath"="\#(steam)""#, "",
             #"[HKEY_LOCAL_MACHINE\Software\Wow6432Node\Valve\Steam]"#,
             #""InstallPath"="\#(steam)""#, "",
-            // No debugger on a crash: a helper that dies on purpose (Spider-Man's crash reporter, `crs-video`,
-            // without Windows.Graphics.Capture) put winedbg on screen under CrossArchitecture — its dialog, and with
-            // ShowCrashDialog off its report in the helper's console window (measured 2026-12-21). With a debugger
-            // that can't start, kernelbase's `start_debugger` fails and the crashing process just ends; the log
-            // still has Wine's "Unhandled exception" line.
+            // winedbg stays (its report goes into the game log when the game itself crashes), without its dialog:
+            // a helper that dies on purpose (Spider-Man's crash reporter, `crs-video`, without
+            // Windows.Graphics.Capture) put the dialog on screen under CrossArchitecture, whose translator delivers
+            // __fastfail as an ordinary exception (Wine's own x86_64 path and FEX end the process silently). Its
+            // report still shows briefly in the helper's console window, then closes — accepted (user, 2026-12-21).
+            // AeDebug is written back to Wine's default: registry v3 had pointed it at no debugger at all.
             #"[HKEY_CURRENT_USER\Software\Wine\WineDbg]"#,
             #""ShowCrashDialog"=dword:00000000"#, "",
             #"[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows NT\CurrentVersion\AeDebug]"#,
-            #""Debugger"="\#(noDebugger)""#,
+            #""Debugger"="\#(winedbg)""#,
             #""Auto"="1""#, "",
             #"[HKEY_LOCAL_MACHINE\Software\Wow6432Node\Microsoft\Windows NT\CurrentVersion\AeDebug]"#,
-            #""Debugger"="\#(noDebugger)""#,
+            #""Debugger"="\#(winedbg)""#,
             #""Auto"="1""#,
         ].joined(separator: "\r\n") + "\r\n" + ModesetEmulation.regLines
     }()
 
     /// Bumped when `registry` changes, so an existing bottle gets the new one.
-    static let registryVersion = 3
+    static let registryVersion = 4
     var registryMarker: URL {
         prefix.appendingPathComponent(".silo-installed/steam-registry-v\(Self.registryVersion)")
     }
