@@ -101,6 +101,7 @@ public struct NativeSteamARM64: Sendable {
     /// ARM64 sets them; see `ModesetEmulation`).
     static let registry: String = {
         let steam = #"C:\\Program Files (x86)\\Steam"#
+        let noDebugger = "silo-no-debugger.exe"   // deliberately a program that doesn't exist
         return [
             "REGEDIT4", "",
             #"[HKEY_CURRENT_USER\Software\Valve\Steam]"#,
@@ -115,15 +116,24 @@ public struct NativeSteamARM64: Sendable {
             #""InstallPath"="\#(steam)""#, "",
             #"[HKEY_LOCAL_MACHINE\Software\Wow6432Node\Valve\Steam]"#,
             #""InstallPath"="\#(steam)""#, "",
-            // No winedbg crash dialog: a helper that dies on purpose (Spider-Man's crash reporter, `crs-video`,
-            // without Windows.Graphics.Capture) put one on screen under CrossArchitecture.
+            // No debugger on a crash: a helper that dies on purpose (Spider-Man's crash reporter, `crs-video`,
+            // without Windows.Graphics.Capture) put winedbg on screen under CrossArchitecture — its dialog, and with
+            // ShowCrashDialog off its report in the helper's console window (measured 2026-12-21). With a debugger
+            // that can't start, kernelbase's `start_debugger` fails and the crashing process just ends; the log
+            // still has Wine's "Unhandled exception" line.
             #"[HKEY_CURRENT_USER\Software\Wine\WineDbg]"#,
-            #""ShowCrashDialog"=dword:00000000"#,
+            #""ShowCrashDialog"=dword:00000000"#, "",
+            #"[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows NT\CurrentVersion\AeDebug]"#,
+            #""Debugger"="\#(noDebugger)""#,
+            #""Auto"="1""#, "",
+            #"[HKEY_LOCAL_MACHINE\Software\Wow6432Node\Microsoft\Windows NT\CurrentVersion\AeDebug]"#,
+            #""Debugger"="\#(noDebugger)""#,
+            #""Auto"="1""#,
         ].joined(separator: "\r\n") + "\r\n" + ModesetEmulation.regLines
     }()
 
     /// Bumped when `registry` changes, so an existing bottle gets the new one.
-    static let registryVersion = 2
+    static let registryVersion = 3
     var registryMarker: URL {
         prefix.appendingPathComponent(".silo-installed/steam-registry-v\(Self.registryVersion)")
     }
