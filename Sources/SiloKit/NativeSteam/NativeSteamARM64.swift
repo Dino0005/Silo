@@ -114,12 +114,16 @@ public struct NativeSteamARM64: Sendable {
             #"[HKEY_LOCAL_MACHINE\Software\Valve\Steam]"#,
             #""InstallPath"="\#(steam)""#, "",
             #"[HKEY_LOCAL_MACHINE\Software\Wow6432Node\Valve\Steam]"#,
-            #""InstallPath"="\#(steam)""#,
+            #""InstallPath"="\#(steam)""#, "",
+            // No winedbg crash dialog: a helper that dies on purpose (Spider-Man's crash reporter, `crs-video`,
+            // without Windows.Graphics.Capture) put one on screen under CrossArchitecture.
+            #"[HKEY_CURRENT_USER\Software\Wine\WineDbg]"#,
+            #""ShowCrashDialog"=dword:00000000"#,
         ].joined(separator: "\r\n") + "\r\n" + ModesetEmulation.regLines
     }()
 
     /// Bumped when `registry` changes, so an existing bottle gets the new one.
-    static let registryVersion = 1
+    static let registryVersion = 2
     var registryMarker: URL {
         prefix.appendingPathComponent(".silo-installed/steam-registry-v\(Self.registryVersion)")
     }

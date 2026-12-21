@@ -91,6 +91,8 @@ struct NativeSteamARM64Tests {
         #expect(reg.contains(#"[HKEY_CURRENT_USER\Software\Valve\Steam\ActiveProcess]"#))
         #expect(reg.contains(#""SteamClientDll64"="C:\\Program Files (x86)\\Steam\\steamclient64.dll""#))
         #expect(reg.contains(#""EmulateModeset"="y""#))
+        // No winedbg dialog for a helper that crashes on purpose.
+        #expect(reg.contains(#"[HKEY_CURRENT_USER\Software\Wine\WineDbg]"# + "\r\n" + #""ShowCrashDialog"=dword:00000000"#))
 
         let tmp = try TempDir(); defer { tmp.cleanup() }
         let paths = try setUp(tmp)

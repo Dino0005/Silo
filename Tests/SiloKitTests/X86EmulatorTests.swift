@@ -76,6 +76,21 @@ struct X86EmulatorTests {
         waitpid(pid, &status, 0)
     }
 
+    /// The 4 KB spawn is a bare posix_spawn: unreaped, its child would stay a zombie that `isRunning` still counts as
+    /// alive, and a launcher waiting for the game would never return (measured 2026-12-21).
+    @Test("A posix_spawn'd child is reaped, so isRunning sees it end")
+    func spawnedChildReaped() async throws {
+        var pid: pid_t = 0
+        let args: [String] = ["/bin/sh", "-c", "true"]
+        let argv: [UnsafeMutablePointer<CChar>?] = args.map { strdup($0) } + [nil]
+        defer { argv.forEach { free($0) } }
+        #expect(posix_spawn(&pid, "/bin/sh", nil, nil, argv, nil) == 0)
+        SystemProcessRunner.reapWhenDone(pid)
+        let runner = SystemProcessRunner()
+        for _ in 0..<100 where runner.isRunning(pid: pid) { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(!runner.isRunning(pid: pid))
+    }
+
     @Test("MetalFX on a DXMT the Wine brings itself (ARM64, no overlay) asks for the spatial upscale")
     func metalFXOnOwnDXMT() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }

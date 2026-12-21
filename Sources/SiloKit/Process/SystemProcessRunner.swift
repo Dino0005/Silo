@@ -116,7 +116,18 @@ public struct SystemProcessRunner: ProcessRunning {
         var pid: pid_t = 0
         let status = posix_spawn(&pid, executable.path, &actions, &attributes, argv, envp)
         guard status == 0 else { throw SpawnFailure(code: status) }
+        reapWhenDone(pid)
         return pid
+    }
+
+    /// Collects a posix_spawn'd child's exit status once it ends. Without it the child stays a zombie, which
+    /// `isRunning`'s `kill(pid, 0)` still sees as alive — a launcher waiting for the game then never returns
+    /// (measured 2026-12-21: Spider-Man on CrossArchitecture). `Foundation.Process` reaps its own children.
+    static func reapWhenDone(_ pid: pid_t) {
+        Thread.detachNewThread {
+            var status: Int32 = 0
+            while waitpid(pid, &status, 0) == -1 && errno == EINTR {}
+        }
     }
 
     /// posix_spawn in a new session with `responsibility_spawnattrs_setdisclaim` (libsystem, not in the public
