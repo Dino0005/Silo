@@ -105,6 +105,33 @@ struct GameSettingsSheet: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
+            // The game's Wine: Silo's own (Settings → Wine) or an imported ARM64 one — only a launch from Steam for
+            // macOS honours it (`NativeSteamARM64`), so it shows only while that's on.
+            if NativeSteamSetup(paths: env.paths).isEnabled, !env.runtime.installedARM64.isEmpty {
+                Section {
+                    Picker("Wine", selection: $vm.config.wineRuntimeName) {
+                        Text("Default (\(env.runtime.defaultName ?? "—"))").tag(String?.none)
+                        ForEach(env.runtime.installedARM64, id: \.self) { name in
+                            Text("\(name.replacingOccurrences(of: "-", with: " ")) (ARM64, experimental)")
+                                .tag(Optional(name))
+                        }
+                    }
+                    if let name = vm.config.wineRuntimeName, env.runtime.installedARM64.contains(name) {
+                        let emulator = Binding(get: { vm.config.x86Emulator ?? .fex },
+                                               set: { vm.config.x86Emulator = $0 })
+                        Picker("x86 emulator", selection: emulator) {
+                            ForEach(X86Emulator.allCases) { Text(verbatim: $0.displayName).tag($0) }
+                        }
+                        .gamepadOption("x86 emulator", selection: emulator, choices: X86Emulator.allCases)
+                    }
+                } header: {
+                    Text("Wine")
+                } footer: {
+                    Text("Used when the game is started from Steam for macOS. An ARM64 Wine runs the game in a bottle of its own for that Wine, translated by the x86 emulator chosen above (FEX by default; Apple's CrossArchitecture is started with 4 KB pages); Steam Cloud saves are shared with the default Wine, settings are not. 64-bit games only. Takes effect next launch.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+
             // Silo's own Play always starts a Steam game in its Windows Steam bottle, on MSync; only Steam for
             // macOS honours the choice.
             PerformanceFlagsSection(flags: $vm.config.envFlags, graphics: vm.config.graphics,
