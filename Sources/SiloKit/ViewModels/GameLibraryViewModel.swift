@@ -762,6 +762,9 @@ public final class GameLibraryViewModel {
         // The cover belongs to the entry, not to the files on disk — dropping the entry drops it too, so
         // Covers/ doesn't accumulate images for games that no longer exist.
         CoverArtStore(coversDir: paths.coversDir).remove(for: game.id)
+        // Its own copies of an ARM64 Wine's `wine.app` (`ARM64GameApp`) are per entry, never shared.
+        let arm64Dir = paths.runtimesARM64Dir, gameID = game.id.uuidString
+        _ = await Task.detached { ARM64GameApp.removeCopies(gameID: gameID, runtimesARM64Dir: arm64Dir) }.value
         manualGames.removeAll { $0.id == game.id }
         if games.isEmpty && availableManualGames.isEmpty { loadState = .empty }
         // Ref-counted: entries installed together share a bottle — only delete the prefix when this was the

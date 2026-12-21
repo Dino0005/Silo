@@ -133,4 +133,26 @@ struct ARM64GameAppTests {
         try ARM64GameApp.prepare(runtimeRoot: rt, at: dir, name: "G", id: "GAME", iconICO: nil)
         #expect(try String(contentsOf: mask, encoding: .utf8) == "MINE")
     }
+
+    @Test("removeCopies deletes one game's copies under every runtime, keeps Resources and other games")
+    func removeCopies() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let root = tmp.url.appendingPathComponent("R")
+        _ = try tmp.write("R/.games/Resources/app-icon-roundrect-mask.png", "PNG")
+        _ = try tmp.write("R/.games/wine-a/GAME/lib/wine/x", "A")
+        _ = try tmp.write("R/.games/wine-b/GAME/lib/wine/x", "B")
+        _ = try tmp.write("R/.games/wine-b/OTHER/lib/wine/x", "O")
+        let removed = ARM64GameApp.removeCopies(gameID: "GAME", runtimesARM64Dir: root)
+        #expect(removed == 2)
+        let games = root.appendingPathComponent(".games")
+        #expect(!fm.fileExists(atPath: games.appendingPathComponent("wine-a").path))   // emptied runtime goes too
+        #expect(!fm.fileExists(atPath: games.appendingPathComponent("wine-b/GAME").path))
+        #expect(fm.fileExists(atPath: games.appendingPathComponent("wine-b/OTHER").path))
+        #expect(fm.fileExists(atPath: games.appendingPathComponent("Resources/app-icon-roundrect-mask.png").path))
+        // Nothing to do, and never a path that could climb out.
+        #expect(ARM64GameApp.removeCopies(gameID: "GAME", runtimesARM64Dir: root) == 0)
+        #expect(ARM64GameApp.removeCopies(gameID: "..", runtimesARM64Dir: root) == 0)
+        #expect(ARM64GameApp.removeCopies(gameID: "", runtimesARM64Dir: root) == 0)
+        #expect(fm.fileExists(atPath: games.path))
+    }
 }

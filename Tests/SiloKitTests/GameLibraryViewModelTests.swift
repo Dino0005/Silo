@@ -632,6 +632,25 @@ struct GameLibraryViewModelTests {
         #expect(vm.loadState == .empty)                  // empty again once both lists are empty
     }
 
+    @Test("removeManual deletes the game's own copies of ARM64 Wines, and only those")
+    func removeManualDeletesARM64Copies() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (vm, _, paths) = make(tmp)
+        let exe = try tmp.write("Games/Cool/Cool.exe", "MZ")
+        let game = try #require(await vm.addManualGame(name: "Cool Game", executable: exe))
+        let mine = ARM64GameApp.directory(runtimesARM64Dir: paths.runtimesARM64Dir, runtime: "wine-arm",
+                                          gameID: game.id.uuidString)
+        let other = ARM64GameApp.directory(runtimesARM64Dir: paths.runtimesARM64Dir, runtime: "wine-arm",
+                                           gameID: UUID().uuidString)
+        for dir in [mine, other] {
+            try FileManager.default.createDirectory(at: dir.appendingPathComponent("lib/wine"),
+                                                    withIntermediateDirectories: true)
+        }
+        await vm.removeManual(game)
+        #expect(!FileManager.default.fileExists(atPath: mine.path))
+        #expect(FileManager.default.fileExists(atPath: other.path))
+    }
+
     @Test("discardManualBottle deletes a provisioned-but-unsaved bottle (Add sheet cancel)")
     func discardDraftBottle() async throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }

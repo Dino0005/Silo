@@ -42,6 +42,27 @@ enum ARM64GameApp {
             .appendingPathComponent(gameID, isDirectory: true)
     }
 
+    /// Delete `gameID`'s copies under every ARM64 runtime — what removing the game from the library leaves behind
+    /// otherwise (a clone of `lib/wine` each). The shared `Resources` (the icon mask) is not a runtime and is never
+    /// touched; an emptied runtime folder goes too.
+    /// - Returns: how many copies were deleted.
+    @discardableResult
+    static func removeCopies(gameID: String, runtimesARM64Dir: URL, fileManager fm: FileManager = .default) -> Int {
+        guard !gameID.isEmpty, !gameID.contains("/"), gameID != "." , gameID != ".." else { return 0 }
+        let games = runtimesARM64Dir.appendingPathComponent(".games", isDirectory: true)
+        var removed = 0
+        for runtime in (try? fm.contentsOfDirectory(atPath: games.path)) ?? [] where runtime != "Resources" {
+            let runtimeDir = games.appendingPathComponent(runtime, isDirectory: true)
+            let dir = runtimeDir.appendingPathComponent(gameID, isDirectory: true)
+            guard fm.fileExists(atPath: dir.path), (try? fm.removeItem(at: dir)) != nil else { continue }
+            removed += 1
+            if (try? fm.contentsOfDirectory(atPath: runtimeDir.path))?.isEmpty == true {
+                try? fm.removeItem(at: runtimeDir)
+            }
+        }
+        return removed
+    }
+
     /// What the clone was made from: a re-imported runtime (new loader) gets a fresh clone.
     static func sourceStamp(runtimeRoot: URL, fileManager fm: FileManager = .default) -> String {
         let ntdll = runtimeRoot.appendingPathComponent("lib/wine/aarch64-unix/ntdll.so")
