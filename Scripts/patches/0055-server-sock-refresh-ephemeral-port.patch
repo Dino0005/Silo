@@ -1,0 +1,86 @@
+Silo patch 0055 — server: re-read a TCP socket's local port while it is still 0
+
+Why Silo carries it: on macOS 27.3 (seen on 26C62, reported on 26C5035r) a non-blocking
+connect() can return EINPROGRESS before the kernel has picked the ephemeral port. The
+wineserver calls getsockname() once, right after connect(), and keeps that address for the
+life of the socket, so Windows-side getsockname() and GetExtendedTcpTable() report
+<addr>:0. The Windows Steam client checks the port of its local WebUI websocket and rejects
+it ("WebUITransport: Connection rejected"), which shows up as errors 0x3008/0x3016/0x3136 and
+"Unexpected Transport Error" (CrossOver 26.3 users, WineHQ bug 60704).
+
+Measured 2026-12-21 in Silo's Steam bottle on wine-cx-26.3.0: all 7 outbound TLS connections
+of steamwebhelper had local port 0 in Wine's TCP table, while lsof showed the real ports
+(65201, 65202, ...); the loopback ones happened to be right, so Steam still logged in.
+
+Fix: while the stored local port is 0 on a connecting/connected TCP socket, call
+getsockname() again — when the connect completes, on IOCTL_AFD_WINE_GETSOCKNAME, and when
+the TCP table is built. A port already known is never touched. Written by Silo (no
+third-party code; the bindslop DYLD interpose that works around the same bug was not used).
+
+diff --git a/server/sock.c b/server/sock.c
+--- a/server/sock.c
++++ b/server/sock.c
+@@ -605,8 +605,37 @@
+ 
+     default:
+         return -1;
++
++    }
++}
+ 
++/* On macOS 27.3 a non-blocking connect() can return EINPROGRESS before the kernel has picked the
++ * ephemeral port, so the getsockname() done right after it stores port 0 for good: getsockname()
++ * and the TCP table then report <addr>:0 for the whole life of the connection. Re-read the local
++ * address while the stored port is still 0 on a connecting or connected TCP socket. */
++static void sock_refresh_local_port( struct sock *sock, int unix_fd )
++{
++    union unix_sockaddr unix_addr;
++    socklen_t unix_len = sizeof(unix_addr);
++
++    if (unix_fd < 0 || sock->type != WS_SOCK_STREAM) return;
++    if (sock->state != SOCK_CONNECTING && sock->state != SOCK_CONNECTED) return;
++
++    if (sock->family == WS_AF_INET)
++    {
++        if (sock->addr_len >= sizeof(sock->addr.in) && sock->addr.in.sin_port) return;
+     }
++    else if (sock->family == WS_AF_INET6)
++    {
++        if (sock->addr_len >= sizeof(sock->addr.in6) && sock->addr.in6.sin6_port) return;
++    }
++    else return;
++
++    if (getsockname( unix_fd, &unix_addr.addr, &unix_len ) < 0) return;
++    if (unix_addr.addr.sa_family == AF_INET && !unix_addr.in.sin_port) return;
++    if (unix_addr.addr.sa_family == AF_INET6 && !unix_addr.in6.sin6_port) return;
++
++    sock->addr_len = sockaddr_from_unix( &unix_addr, &sock->addr.addr, sizeof(sock->addr) );
+ }
+ 
+ static socklen_t sockaddr_to_unix( const struct WS_sockaddr *wsaddr, int wsaddrlen, union unix_sockaddr *uaddr )
+@@ -1437,6 +1466,7 @@
+             sock->state = SOCK_CONNECTED;
+             sock->connect_time = current_time;
+             sock->errors[AFD_POLL_BIT_CONNECT_ERR] = 0;
++            sock_refresh_local_port( sock, get_unix_fd( fd ) );
+         }
+         break;
+ 
+@@ -3175,6 +3205,8 @@
+             return;
+         }
+ 
++        sock_refresh_local_port( sock, unix_fd );
++
+         if (get_reply_max_size() < sock->addr_len)
+         {
+             set_error( STATUS_BUFFER_TOO_SMALL );
+@@ -4340,6 +4372,8 @@
+     conn = info->conn++;
+     memset( conn, 0, sizeof(*conn) );
+ 
++    sock_refresh_local_port( sock, get_unix_fd( sock->fd ) );
++
+     conn->common.family = sock->family;
+     conn->common.state = socket_state;
+     conn->common.owner = process->id;

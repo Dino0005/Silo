@@ -55,7 +55,13 @@ autotools() {   # <name> <source dir> [configure options...]
     && $ARCH /bin/sh ./configure --prefix="$PREFIX" --build=$TRIPLE --host=$TRIPLE "$@" > "$WORK/$name-configure.log" 2>&1 \
     && $ARCH /usr/bin/make -j"$JOBS" > "$WORK/$name-make.log" 2>&1 \
     && $ARCH /usr/bin/make install > "$WORK/$name-install.log" 2>&1 ) \
-    || { echo "ERROR: $name failed — see $WORK/$name-*.log"; exit 1; }
+    || { echo "ERROR: $name failed — see $WORK/$name-*.log"
+         # On a CI runner those files are gone with the machine: print their ends here, so the job log
+         # alone says why (nettle failed this way on 2026-12-21 with nothing else to go on).
+         for log in "$WORK/$name"-configure.log "$WORK/$name"-make.log "$WORK/$name"-install.log; do
+           [ -f "$log" ] && { echo "---- last 40 lines of $(basename "$log") ----"; tail -n 40 "$log"; }
+         done
+         exit 1; }
 }
 
 fetch() {   # <url> <sha256> <dest dir> — an official release tarball, verified, unpacked flat

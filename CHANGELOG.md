@@ -8,6 +8,34 @@ Upstream commits are integrated selectively — each one judged on its own, seve
 (DXVK is irrelevant to a library with no DirectX 9 titles). Where a port diverges from upstream's version,
 the commit message says why.
 
+## 0.8.7
+
+### Fixed
+- **Steam on macOS 27.3** (Wine patch 0055). On 27.3 a connection can be handed back before macOS has picked its
+  local port; Wine read the address once and kept port 0, so the bottle's Windows Steam saw its own connections on
+  port 0 and its window could refuse to load (errors 0x3008, 0x3016, 0x3136; the same bug hits CrossOver 26.3, WineHQ
+  60704). Wine now reads the port again once the connection is up. Measured on macOS 27.3.1: 8 of 8 connections on
+  the right port, 0 of 8 without the patch. Needs the new Wine build (reinstall Wine).
+- **DualSense Options glyph under macOS 27.3.** 27.3 names the Options button with a symbol the system doesn't have,
+  so the Save/Settings hint showed no glyph; it now gets Silo's drawn one, and any other unknown symbol falls back.
+- **A second “Steam” in the Dock after Steam updated itself.** When the Windows Steam client restarted itself before
+  opening its window, the host Silo had started for it waited 5 minutes in the Dock; it is now dismissed as soon as
+  the new start takes over.
+
+### Changed
+- **What's New opens at launch when an update is waiting**, with **Update Now** next to Close, so a Wine or DXMT
+  reinstall is read before updating (from the next update on). Update Now shows the download percentage, then
+  Installing…, until Silo relaunches; when a game is running it stays open and says why it can't update yet.
+
+### Known issues
+- **Forza Horizon 6** can crash at random moments while **Advertise AVX (Rosetta)** is on. If it does, turn it off in
+  the game's settings.
+- **Forza Horizon 6** can still stutter briefly in races: the game's copy protection keeps Rosetta retranslating code.
+  Silo's fixes reduce it, but how much depends on the Mac: they were tested on an M3 Pro and are likely more effective
+  on newer chips such as the M5.
+- **Forza Horizon 6** shows “Unable to detect the graphics driver version” (FH302) at start. It is only a warning:
+  choose “Don't show again”.
+
 ## 0.8.6
 
 ### Added
