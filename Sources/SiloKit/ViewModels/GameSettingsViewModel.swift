@@ -50,6 +50,7 @@ public final class GameSettingsViewModel {
         let (envFlags, presence, graphics) = (config.envFlags, config.presence, config.graphics)
         let (exePath, args) = (config.executableRelativePath, config.customArgs)
         let sharedSaves = config.sharedSaveFolders
+        let (wineRuntime, emulator) = (config.wineRuntimeName, config.x86Emulator)
         do {
             // Field-merge into the CURRENT record rather than upserting the whole snapshot captured when the
             // sheet opened — otherwise a `lastPlayed` written by launching the same game while the sheet is
@@ -66,6 +67,9 @@ public final class GameSettingsViewModel {
                 $0.executableRelativePath = exePath
                 $0.customArgs = args
                 $0.sharedSaveFolders = sharedSaves
+                // The game's Wine (an imported ARM64 one, or nil = Silo's) and its x86 emulator (`NativeSteamARM64`).
+                $0.wineRuntimeName = wineRuntime
+                $0.x86Emulator = emulator
             }
             errorMessage = nil
             return true

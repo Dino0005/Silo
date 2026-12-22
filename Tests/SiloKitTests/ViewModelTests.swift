@@ -35,6 +35,24 @@ struct ViewModelTests {
         #expect(saved.graphics == .dxmt)                        // regression guard: save() drops nothing
     }
 
+    @Test("GameSettings save persists the game's Wine and x86 emulator, and clearing them back")
+    func gameSettingsSavesWineChoice() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let paths = AppPaths(supportDir: tmp.url.appendingPathComponent("Silo"))
+        let store = ConfigStore(paths: paths)
+        let vm = GameSettingsViewModel(config: GameConfig(appID: 220), configStore: store)
+        vm.config.wineRuntimeName = "wine-crossover-arm64-27.0.0.1"    // the picker must actually stick
+        vm.config.x86Emulator = .crossArch
+        #expect(await vm.save())
+        var saved = await store.load().config(for: 220)
+        #expect(saved.wineRuntimeName == "wine-crossover-arm64-27.0.0.1")
+        #expect(saved.x86Emulator == .crossArch)
+        vm.config.wineRuntimeName = nil                                 // back to Default
+        #expect(await vm.save())
+        saved = await store.load().config(for: 220)
+        #expect(saved.wineRuntimeName == nil)
+    }
+
     @Test("GameSettings save retires a learned hint when the user changes the graphics choice")
     func gameSettingsClearsLearnedOnGraphicsChange() async throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
