@@ -72,6 +72,41 @@ struct NativeSteamARM64Tests {
         #expect(NativeSteamARM64.valveClient(in: paths) == nil)
     }
 
+    @Test("Valve's client is loaded and routed only with patch 0006 in lsteamclient and its dependencies at hand")
+    func routesValveClient() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let paths = try setUp(tmp)
+        let arm64 = try #require(NativeSteamARM64(paths: paths, config: GameConfig(appID: 1, wineRuntimeName: Self.runtime)))
+        let source = NativeSteamBottle.BridgeSource.devFolder(paths.nativeSteamBridgeDir)
+        let game = tmp.url.appendingPathComponent("game")
+        let steam = arm64.prefix.appendingPathComponent("drive_c/Program Files (x86)/Steam")
+        let windows = paths.steamBottle.appendingPathComponent("drive_c/Program Files (x86)/Steam")
+        try FileManager.default.createDirectory(at: windows, withIntermediateDirectories: true)
+        try (Data([0x4D, 0x5A]) + Data(repeating: 0, count: 62) + Data("VLV".utf8))
+            .write(to: windows.appendingPathComponent("steamclient64.dll"))
+
+        // The normal Wine's lsteamclient has no patch 0006: the builtin.
+        #expect(try arm64.stageBridge(source: source, gameDirectory: game) == false)
+
+        // Patch 0006 in a hand-built one in .bridge, which wins over the normal Wine's, with steam.exe likewise.
+        try tmp.write("RuntimesARM64/.bridge/x86_64-windows/lsteamclient.dll", "lsc with SILO_SC64_HOOK")
+        try tmp.write("RuntimesARM64/.bridge/steam.exe", "hooked steam.exe")
+        // Valve's dependencies missing: still the builtin.
+        #expect(try arm64.stageBridge(source: source, gameDirectory: game) == false)
+
+        for name in NativeSteamARM64.valveDependencies {
+            try Data(name.utf8).write(to: windows.appendingPathComponent(name))
+        }
+        #expect(try arm64.stageBridge(source: source, gameDirectory: game) == true)
+        func read(_ url: URL) -> String? { try? String(contentsOf: url, encoding: .utf8) }
+        #expect(read(steam.appendingPathComponent("lsteamclient.dll")) == "lsc with SILO_SC64_HOOK")
+        #expect(read(steam.appendingPathComponent("steam.exe")) == "hooked steam.exe")
+        #expect(read(game.appendingPathComponent("lib/wine/aarch64-windows/lsteamclient.dll")) == "lsc with SILO_SC64_HOOK")
+        for name in NativeSteamARM64.valveDependencies {
+            #expect(read(steam.appendingPathComponent(name)) == name)
+        }
+    }
+
     @Test("Without the arm64 unix half nothing is staged")
     func needsUnixBridge() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }

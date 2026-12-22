@@ -237,7 +237,9 @@ public struct NativeSteamLauncher: Sendable {
         try await WinePrefixProvisioner(runner: runner).provision(prefix: arm64.prefix, wine: wine)
         let source = NativeSteamBottle(paths: paths, runner: runner).bridgeSource(wine: backend.wineBinaryPath)
         log("bridge from \(source) + \(arm64.unixBridge.path)")
-        try arm64.stageBridge(source: source, gameDirectory: gameDir)
+        let routesValveClient = try arm64.stageBridge(source: source, gameDirectory: gameDir)
+        log(routesValveClient ? "steamclient64: Valve's, routed to lsteamclient (patch 0006)"
+                              : "steamclient64: lsteamclient as a builtin")
         log(await arm64.ensureRegistry(wine: wine, runner: runner))
 
         linkCloudSaves(app: app, prefix: arm64.prefix, environment: environment, log: log)
@@ -255,6 +257,7 @@ public struct NativeSteamLauncher: Sendable {
         var launchConfig = config
         launchConfig.envFlags.extra["CX_GRAPHICS_BACKEND"] = BackendConfig.arm64GraphicsBackend(chosen)
         if let value = emulator.cxValue { launchConfig.envFlags.extra["CX_X86_EMULATOR"] = value }
+        if routesValveClient { launchConfig.envFlags.extra[NativeSteamARM64.hookVariable] = "1" }
         let orchestrator = LaunchOrchestrator(runner: runner, linker: GraphicsLinker(), steamClientRoot: steamClientRoot,
                                               dualSenseFolder: DualSenseOptions.folder(supportDir: paths.supportDir))
         let pid = try await orchestrator.launchInBottle(
@@ -264,7 +267,7 @@ public struct NativeSteamLauncher: Sendable {
                 clientInstallPath: NativeSteamBridge.defaultClientInstallPath(),
                 nativeVCRuntime: NativeSteamBridge.nativeVCRuntime(
                     inSystem32: arm64.prefix.appendingPathComponent("drive_c/windows/system32")),
-                steamEnvironment: environment, steamclientIsBuiltin: true),
+                steamEnvironment: environment, steamclientIsBuiltin: !routesValveClient),
             sharedBottle: false,
             spawnExecutable: ARM64GameApp.loader(in: gameDir), fourKPages: emulator.needs4KPages)
         log("started \(app.name) (pid \(pid)) on ARM64")

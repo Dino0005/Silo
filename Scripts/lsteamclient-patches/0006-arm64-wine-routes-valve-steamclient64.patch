@@ -1,0 +1,318 @@
+Silo lsteamclient patch 0006 — route Valve's steamclient64.dll from lsteamclient itself (opt-in, SILO_SC64_HOOK=1)
+
+Why: on an imported ARM64 Wine (CrossOver's preview) there is no Silo Wine patch 0003, so nothing in ntdll routes
+steamclient64.dll to lsteamclient, and CodeWeavers' ntdll is never modified (user, 2026-12-21). Silo then staged
+lsteamclient as a builtin named steamclient64 — but Resident Evil Requiem's DRM wants Valve's own module in memory:
+with the builtin it stopped at "Application load error 3:0000065432" on FEX and CrossArchitecture alike, with Valve's
+signed file on disk (measured 2026-12-21/22), while the Intel Wine (0003: Valve's module loaded, then routed) starts it.
+
+What, only with SILO_SC64_HOOK=1 (Silo sets it only for a game on an ARM64 Wine, with steamclient64=n):
+  * steam_helper (steam.exe) creates the game suspended, queues LoadLibraryW("...\Steam\lsteamclient.dll") into it
+    as an APC — Wine delivers it once the loader is done, before the entry point — and resumes it (64-bit only);
+  * lsteamclient, so loaded, registers a DLL notification: when Valve's steamclient64.dll is loaded (imports resolved,
+    DllMain not yet called) every named export lsteamclient shares jumps to lsteamclient (mov rax ; jmp rax) and the
+    entry point returns TRUE — what 0003 does in build_module;
+  * it also points the game exe's CreateProcessW/A import slots at wrappers that queue lsteamclient the same way into
+    the game's children: an Unreal bootstrap (Mortal Kombat 1's MK12.exe) starts the real game as a child;
+  * not in steam.exe itself (it loads lsteamclient for a moment), and the module is pinned once it hooks anything.
+Inert without the variable: Silo's own Wine never sets it.
+
+Verify (2026-12-22, CrossOver Preview ARM64 27.0.0.41428, CrossArchitecture): Mortal Kombat 1 — bootstrap hooked,
+child queued, "routed 40 exports", plays (benchmark 53 fps); Resident Evil Requiem — routed 40 exports, starts and
+plays (with the builtin: Application load error 3:0000065432).
+
+diff -ruN a/lsteamclient/steamclient_main.c b/lsteamclient/steamclient_main.c
+--- a/lsteamclient/steamclient_main.c	2026-12-22 21:57:48
++++ b/lsteamclient/steamclient_main.c	2026-12-22 21:57:48
+@@ -52,6 +52,227 @@
+ static HANDLE steam_overlay_event;
+ static BOOL wsa_initialized;
+ 
++#ifdef __x86_64__
++/* SILO lsteamclient patch 0006: Valve's steamclient64.dll routed to lsteamclient from here (SILO_SC64_HOOK=1),
++ * for a Wine whose ntdll doesn't do it (Silo's Wine patch 0003 does it in build_module). */
++struct silo_ldr_data
++{
++    ULONG flags;
++    const UNICODE_STRING *full_name;
++    const UNICODE_STRING *base_name;
++    void *base;
++    ULONG size;
++};
++typedef void (CALLBACK *silo_ldr_func)( ULONG reason, const struct silo_ldr_data *data, void *context );
++typedef NTSTATUS (WINAPI *silo_ldr_register)( ULONG flags, silo_ldr_func func, void *context, void **cookie );
++
++static HMODULE silo_self;
++
++/* An export's address in the image, forwarders not followed (neither module forwards anything). */
++static BYTE *silo_raw_export( HMODULE module, const char *name )
++{
++    const IMAGE_EXPORT_DIRECTORY *exports;
++    const DWORD *names, *functions;
++    const WORD *ordinals;
++    ULONG size;
++    DWORD i;
++
++    if (!(exports = RtlImageDirectoryEntryToData( module, TRUE, IMAGE_DIRECTORY_ENTRY_EXPORT, &size ))) return NULL;
++    names = (const DWORD *)((BYTE *)module + exports->AddressOfNames);
++    functions = (const DWORD *)((BYTE *)module + exports->AddressOfFunctions);
++    ordinals = (const WORD *)((BYTE *)module + exports->AddressOfNameOrdinals);
++    for (i = 0; i < exports->NumberOfNames; i++)
++    {
++        if (strcmp( (const char *)module + names[i], name )) continue;
++        if (ordinals[i] >= exports->NumberOfFunctions || !functions[ordinals[i]]) return NULL;
++        return (BYTE *)module + functions[ordinals[i]];
++    }
++    return NULL;
++}
++
++/* Every named export lsteamclient shares jumps to lsteamclient (mov rax, target ; jmp rax), as patch 0003
++ * does; the entry point returns TRUE, so Valve's DllMain never runs (0003 skips it the same way). */
++static void silo_route_steamclient( HMODULE steamclient )
++{
++    static const BYTE return_true[] = { 0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3 };
++    IMAGE_NT_HEADERS *nt = RtlImageNtHeader( steamclient );
++    IMAGE_SECTION_HEADER *sec;
++    const IMAGE_EXPORT_DIRECTORY *exports;
++    unsigned int routed = 0;
++    BYTE *from, *to;
++    ULONG size;
++    DWORD i, old;
++
++    if (!nt) return;
++    sec = IMAGE_FIRST_SECTION( nt );
++    for (i = 0; i < nt->FileHeader.NumberOfSections; i++)
++        if (sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE)
++            VirtualProtect( (BYTE *)steamclient + sec[i].VirtualAddress, sec[i].Misc.VirtualSize,
++                            PAGE_EXECUTE_READWRITE, &old );
++
++    if ((exports = RtlImageDirectoryEntryToData( steamclient, TRUE, IMAGE_DIRECTORY_ENTRY_EXPORT, &size )))
++    {
++        const DWORD *names = (const DWORD *)((BYTE *)steamclient + exports->AddressOfNames);
++
++        for (i = 0; i < exports->NumberOfNames; i++)
++        {
++            const char *name = (const char *)steamclient + names[i];
++
++            if (!(from = silo_raw_export( steamclient, name )) || !(to = silo_raw_export( silo_self, name ))) continue;
++            from[0] = 0x48;
++            from[1] = 0xb8;
++            memcpy( from + 2, &to, sizeof(to) );
++            from[10] = 0xff;
++            from[11] = 0xe0;
++            routed++;
++        }
++    }
++    if (nt->OptionalHeader.AddressOfEntryPoint)
++        memcpy( (BYTE *)steamclient + nt->OptionalHeader.AddressOfEntryPoint, return_true, sizeof(return_true) );
++    FlushInstructionCache( GetCurrentProcess(), NULL, 0 );
++    ERR( "SILO_SC64_HOOK: routed %u exports of steamclient64.dll %p to lsteamclient %p\n", routed, steamclient, silo_self );
++}
++
++static BOOL silo_is_steamclient64( const UNICODE_STRING *name )
++{
++    UNICODE_STRING target;
++
++    RtlInitUnicodeString( &target, L"steamclient64.dll" );
++    return name && RtlEqualUnicodeString( name, &target, TRUE );
++}
++
++static void CALLBACK silo_ldr_notify( ULONG reason, const struct silo_ldr_data *data, void *context )
++{
++    /* LDR_DLL_NOTIFICATION_REASON_LOADED: after the module's imports, before its DllMain. */
++    if (reason == 1 && data && data->base != silo_self && silo_is_steamclient64( data->base_name ))
++        silo_route_steamclient( data->base );
++}
++
++/* The game's own children get lsteamclient too, queued the way steam.exe queued it into the game: an Unreal
++ * bootstrap (Mortal Kombat 1's MK12.exe) starts the real game, which loads steamclient64.dll, as a child. */
++static void silo_queue_into( HANDLE process, HANDLE thread )
++{
++    WCHAR path[MAX_PATH];
++    FARPROC load = GetProcAddress( GetModuleHandleW( L"kernel32.dll" ), "LoadLibraryW" );
++    DWORD len = GetModuleFileNameW( silo_self, path, ARRAY_SIZE(path) );
++    BOOL wow64 = TRUE;
++    void *remote;
++
++    if (!load || !len || len >= ARRAY_SIZE(path) || !IsWow64Process( process, &wow64 ) || wow64) return;
++    len = (len + 1) * sizeof(WCHAR);
++    if (!(remote = VirtualAllocEx( process, NULL, len, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE ))
++        || !WriteProcessMemory( process, remote, path, len, NULL )
++        || !QueueUserAPC( (PAPCFUNC)load, thread, (ULONG_PTR)remote ))
++        ERR( "SILO_SC64_HOOK: could not queue lsteamclient.dll into a child, error %lu\n", GetLastError() );
++    else
++        ERR( "SILO_SC64_HOOK: lsteamclient.dll queued into a child\n" );
++}
++
++static BOOL (WINAPI *silo_create_process_w)( const WCHAR *, WCHAR *, SECURITY_ATTRIBUTES *, SECURITY_ATTRIBUTES *, BOOL,
++                                             DWORD, void *, const WCHAR *, STARTUPINFOW *, PROCESS_INFORMATION * );
++static BOOL (WINAPI *silo_create_process_a)( const char *, char *, SECURITY_ATTRIBUTES *, SECURITY_ATTRIBUTES *, BOOL,
++                                             DWORD, void *, const char *, STARTUPINFOA *, PROCESS_INFORMATION * );
++
++static BOOL WINAPI silo_CreateProcessW( const WCHAR *app, WCHAR *cmd, SECURITY_ATTRIBUTES *pa, SECURITY_ATTRIBUTES *ta,
++                                        BOOL inherit, DWORD flags, void *env, const WCHAR *dir, STARTUPINFOW *si,
++                                        PROCESS_INFORMATION *pi )
++{
++    if (!silo_create_process_w( app, cmd, pa, ta, inherit, flags | CREATE_SUSPENDED, env, dir, si, pi )) return FALSE;
++    silo_queue_into( pi->hProcess, pi->hThread );
++    if (!(flags & CREATE_SUSPENDED)) ResumeThread( pi->hThread );
++    return TRUE;
++}
++
++static BOOL WINAPI silo_CreateProcessA( const char *app, char *cmd, SECURITY_ATTRIBUTES *pa, SECURITY_ATTRIBUTES *ta,
++                                        BOOL inherit, DWORD flags, void *env, const char *dir, STARTUPINFOA *si,
++                                        PROCESS_INFORMATION *pi )
++{
++    if (!silo_create_process_a( app, cmd, pa, ta, inherit, flags | CREATE_SUSPENDED, env, dir, si, pi )) return FALSE;
++    silo_queue_into( pi->hProcess, pi->hThread );
++    if (!(flags & CREATE_SUSPENDED)) ResumeThread( pi->hThread );
++    return TRUE;
++}
++
++/* The main exe's import slots for CreateProcessW/A point at the wrappers above. */
++static void silo_hook_children(void)
++{
++    HMODULE exe = GetModuleHandleW( NULL );
++    const IMAGE_IMPORT_DESCRIPTOR *imp;
++    unsigned int hooked = 0;
++    ULONG size;
++
++    if (!(imp = RtlImageDirectoryEntryToData( exe, TRUE, IMAGE_DIRECTORY_ENTRY_IMPORT, &size ))) return;
++    for (; imp->Name && imp->FirstThunk; imp++)
++    {
++        IMAGE_THUNK_DATA64 *slot = (IMAGE_THUNK_DATA64 *)((BYTE *)exe + imp->FirstThunk);
++        const IMAGE_THUNK_DATA64 *name = imp->OriginalFirstThunk
++            ? (const IMAGE_THUNK_DATA64 *)((BYTE *)exe + imp->OriginalFirstThunk) : NULL;
++
++        if (!name) continue;
++        for (; name->u1.AddressOfData; name++, slot++)
++        {
++            const IMAGE_IMPORT_BY_NAME *by_name;
++            void *wrapper = NULL;
++            DWORD old;
++
++            if (IMAGE_SNAP_BY_ORDINAL64( name->u1.Ordinal )) continue;
++            by_name = (const IMAGE_IMPORT_BY_NAME *)((BYTE *)exe + name->u1.AddressOfData);
++            if (!strcmp( (const char *)by_name->Name, "CreateProcessW" ))
++            {
++                if (!silo_create_process_w) silo_create_process_w = (void *)(ULONG_PTR)slot->u1.Function;
++                wrapper = silo_CreateProcessW;
++            }
++            else if (!strcmp( (const char *)by_name->Name, "CreateProcessA" ))
++            {
++                if (!silo_create_process_a) silo_create_process_a = (void *)(ULONG_PTR)slot->u1.Function;
++                wrapper = silo_CreateProcessA;
++            }
++            if (!wrapper || !VirtualProtect( slot, sizeof(*slot), PAGE_READWRITE, &old )) continue;
++            slot->u1.Function = (ULONG_PTR)wrapper;
++            VirtualProtect( slot, sizeof(*slot), old, &old );
++            hooked++;
++        }
++    }
++    if (hooked) ERR( "SILO_SC64_HOOK: %u CreateProcess import(s) of the game hooked for its children\n", hooked );
++}
++
++static void silo_hook_steamclient( HMODULE self )
++{
++    silo_ldr_register reg;
++    HMODULE steamclient;
++    char env[2];
++    void *cookie;
++
++    WCHAR exe[MAX_PATH];
++    const WCHAR *base;
++    HMODULE pinned;
++    DWORD len;
++
++    if (GetEnvironmentVariableA( "SILO_SC64_HOOK", env, sizeof(env) ) != 1 || env[0] != '1') return;
++    /* Not in the stand-in steam.exe, which loads lsteamclient for a moment and frees it again: it queues the
++     * game itself, and a hook left in it would point into a freed module. */
++    len = GetModuleFileNameW( NULL, exe, ARRAY_SIZE(exe) );
++    base = len ? wcsrchr( exe, '\\' ) : NULL;
++    if (base && !wcsicmp( base + 1, L"steam.exe" )) return;
++    /* The hooks below point into this module: it stays loaded. */
++    GetModuleHandleExW( GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
++                        (const WCHAR *)silo_hook_steamclient, &pinned );
++    silo_self = self;
++    silo_hook_children();
++    if ((steamclient = GetModuleHandleW( L"steamclient64.dll" )) && steamclient != self)
++    {
++        /* Too late to keep Valve's DllMain from running, but its exports still reach lsteamclient. */
++        silo_route_steamclient( steamclient );
++        return;
++    }
++    reg = (silo_ldr_register)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), "LdrRegisterDllNotification" );
++    if (!reg || reg( 0, silo_ldr_notify, NULL, &cookie ))
++        ERR( "SILO_SC64_HOOK: could not watch for steamclient64.dll\n" );
++    else
++        ERR( "SILO_SC64_HOOK: lsteamclient %p waiting for steamclient64.dll\n", self );
++}
++#endif
++
+ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
+ {
+     TRACE("(%p, %lu, %p)\n", instance, reason, reserved);
+@@ -66,6 +287,9 @@
+             init_rtti( (char *)instance );
+ #endif
+             __wine_init_unix_call();
++#ifdef __x86_64__
++            silo_hook_steamclient( instance );
++#endif
+             break;
+         case DLL_PROCESS_DETACH:
+             CloseHandle(steam_overlay_event);
+diff -ruN a/steam_helper/steam.c b/steam_helper/steam.c
+--- a/steam_helper/steam.c	2026-12-22 21:57:48
++++ b/steam_helper/steam.c	2026-12-22 21:57:48
+@@ -414,6 +414,28 @@
+     return cmdline;
+ }
+ 
++/* SILO lsteamclient patch 0006: with SILO_SC64_HOOK=1 the game is created suspended and loads lsteamclient.dll
++ * from a queued APC, which runs once its loader is done and before its entry point; lsteamclient then routes
++ * Valve's steamclient64.dll to itself when the game loads it. A 64-bit game only: the APC's LoadLibraryW is
++ * this process's, at the same address in another 64-bit process of the prefix. */
++static void silo_queue_lsteamclient(HANDLE process, HANDLE thread)
++{
++    static const WCHAR path[] = L"C:\\Program Files (x86)\\Steam\\lsteamclient.dll";
++    FARPROC load = GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW");
++    BOOL wow64 = TRUE;
++    void *remote = NULL;
++
++    if (!IsWow64Process(process, &wow64) || wow64)
++        WINE_ERR("SILO_SC64_HOOK: not a 64-bit game, lsteamclient.dll not queued\n");
++    else if (!load || !(remote = VirtualAllocEx(process, NULL, sizeof(path), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE))
++             || !WriteProcessMemory(process, remote, path, sizeof(path), NULL)
++             || !QueueUserAPC((PAPCFUNC)load, thread, (ULONG_PTR)remote))
++        WINE_ERR("SILO_SC64_HOOK: could not queue lsteamclient.dll into the game, error %lu\n", GetLastError());
++    else
++        WINE_ERR("SILO_SC64_HOOK: lsteamclient.dll queued into the game\n");
++    ResumeThread(thread);
++}
++
+ static HANDLE run_process(BOOL *should_await, BOOL game_process)
+ {
+     WCHAR *cmdline = GetCommandLineW();
+@@ -629,6 +651,7 @@
+     else
+     {
+         WCHAR *new_cmdline = fixup_cmdline_paths(cmdline);
++        BOOL silo_hook = game_process && env_nonzero("SILO_SC64_HOOK");
+ 
+         if (hide_window)
+         {
+@@ -636,11 +659,13 @@
+             si.wShowWindow = SW_HIDE;
+         }
+ 
++        if (silo_hook) flags |= CREATE_SUSPENDED;
+         if (!CreateProcessW(NULL, new_cmdline, NULL, NULL, FALSE, flags, NULL, NULL, &si, &pi))
+         {
+             WINE_ERR("Failed to create process %s: %lu\n", wine_dbgstr_w(cmdline), GetLastError());
+             return INVALID_HANDLE_VALUE;
+         }
++        if (silo_hook) silo_queue_lsteamclient(pi.hProcess, pi.hThread);
+         if (new_cmdline != cmdline) free(new_cmdline);
+         CloseHandle(pi.hThread);
+ 
