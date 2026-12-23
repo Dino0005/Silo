@@ -27,6 +27,11 @@ public struct BackendConfig: Codable, Sendable, Hashable {
     /// why the option exists. The Desktop stays the default — that's where they landed until now, and
     /// moving them under an existing user would be unwelcome.
     public var shortcutsInApplications: Bool
+    /// The imported ARM64 Wine (`AppPaths.runtimesARM64Dir`) the Windows Steam client runs on, in its own bottle
+    /// (`AppPaths.steamBottleARM64(runtime:)`); nil = the Intel Wine and `SteamBottle`, as before.
+    public var steamARM64Runtime: String?
+    /// The x86 emulator for that client; nil = FEX, the ARM64 Wine's default.
+    public var steamARM64Emulator: X86Emulator?
 
     public init(
         wineBinaryPath: URL? = nil,
@@ -36,7 +41,9 @@ public struct BackendConfig: Codable, Sendable, Hashable {
         dxmtLibDirPath: URL? = nil,
         dxmtRuntimeName: String? = nil,
         retinaMode: Bool = false,
-        shortcutsInApplications: Bool = false
+        shortcutsInApplications: Bool = false,
+        steamARM64Runtime: String? = nil,
+        steamARM64Emulator: X86Emulator? = nil
     ) {
         self.wineBinaryPath = wineBinaryPath
         self.wineRuntimeName = wineRuntimeName
@@ -46,11 +53,14 @@ public struct BackendConfig: Codable, Sendable, Hashable {
         self.dxmtRuntimeName = dxmtRuntimeName
         self.retinaMode = retinaMode
         self.shortcutsInApplications = shortcutsInApplications
+        self.steamARM64Runtime = steamARM64Runtime
+        self.steamARM64Emulator = steamARM64Emulator
     }
 
     private enum CodingKeys: String, CodingKey {
         case wineBinaryPath, wineRuntimeName, gptkLibDirPath, gptkRuntimeName
         case dxmtLibDirPath, dxmtRuntimeName, retinaMode, shortcutsInApplications
+        case steamARM64Runtime, steamARM64Emulator
     }
 
     /// Tolerant decode (mirrors `AppState`): every field defaults if absent, so adding one never makes an
@@ -67,6 +77,9 @@ public struct BackendConfig: Codable, Sendable, Hashable {
         // Absent in anything written before this option existed — default, don't fail the whole document.
         shortcutsInApplications =
             try c.decodeIfPresent(Bool.self, forKey: .shortcutsInApplications) ?? false
+        steamARM64Runtime = try c.decodeIfPresent(String.self, forKey: .steamARM64Runtime)
+        // An emulator this version doesn't know (a later one's) falls back to the default rather than failing.
+        steamARM64Emulator = (try? c.decodeIfPresent(X86Emulator.self, forKey: .steamARM64Emulator)) ?? nil
     }
 
     /// This config with the game's own Wine (`ManualGame.wineRuntimeName`) in place of the default one.

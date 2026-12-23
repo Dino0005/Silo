@@ -168,6 +168,17 @@ public struct AppPaths: Sendable, Hashable {
             kind == .standard ? "steam-bottle.log" : "steam-bottle-mf.log")
     }
 
+    /// The Windows Steam client's bottle on an imported ARM64 Wine (`SteamBottle(arm64Runtime:)`): one per runtime,
+    /// cloned from `steamBottle` when that exists. A bottle of its own so the Intel one is never touched and going
+    /// back is always possible (user, 2026-12-23); on the same volume as `steamBottle`, so the clone is copy-on-write.
+    public func steamBottleARM64(runtime: String) -> URL {
+        bottlesRoot.appendingPathComponent("SteamBottleARM64", isDirectory: true)
+            .appendingPathComponent(runtime, isDirectory: true)
+    }
+
+    /// The ARM64 Steam bottle's client log (one: only one ARM64 runtime's client runs at a time).
+    public var steamBottleARM64Log: URL { logsDir.appendingPathComponent("steam-bottle-arm64.log") }
+
     // Unchanged spellings for the standard bottle, so existing call sites keep working.
     public var steamBottleClientDir: URL { steamBottleClientDir(.standard) }
     public var steamBottleExe: URL { steamBottleExe(.standard) }

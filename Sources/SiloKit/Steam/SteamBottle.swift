@@ -25,6 +25,9 @@ public struct SteamBottle: Sendable {
     /// Which bottle this instance operates on. Everything below — prefix, client dir, exe, CEF dir, log —
     /// follows from it, so the same type drives the normal bottle and its Media Foundation clone.
     public let kind: AppPaths.SteamBottleKind
+    /// The imported ARM64 Wine this bottle belongs to (`AppPaths.steamBottleARM64(runtime:)`), or nil for the
+    /// Intel bottles. Its client runs on that Wine, never on the Intel one.
+    public let arm64Runtime: String?
     /// Where `disableWebHelperWrapperFlag` is read from. Injectable so a test can flip it without touching
     /// the process environment.
     private let environment: [String: String]
@@ -32,6 +35,7 @@ public struct SteamBottle: Sendable {
     public init(
         runner: ProcessRunning, session: URLSession = .shared, paths: AppPaths,
         kind: AppPaths.SteamBottleKind = .standard,
+        arm64Runtime: String? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         coreFontDigests: [String: String] = Silo.coreFontSHA256,
         d3dCabDigests: [String: String] = [
@@ -43,17 +47,23 @@ public struct SteamBottle: Sendable {
         self.session = session
         self.paths = paths
         self.kind = kind
+        self.arm64Runtime = arm64Runtime
         self.environment = environment
         self.coreFontDigests = coreFontDigests
         self.d3dCabDigests = d3dCabDigests
     }
 
-    // The bottle's paths.
-    private var prefixDir: URL { paths.steamBottleRoot(kind) }
-    private var clientDir: URL { paths.steamBottleClientDir(kind) }
-    private var exe: URL { paths.steamBottleExe(kind) }
-    private var cefDir: URL { paths.steamBottleCEFDir(kind) }
-    private var log: URL { paths.steamBottleLog(kind) }
+    // The bottle's paths. The ARM64 bottle has the same layout under its own root.
+    private var prefixDir: URL {
+        arm64Runtime.map { paths.steamBottleARM64(runtime: $0) } ?? paths.steamBottleRoot(kind)
+    }
+    private var clientDir: URL {
+        arm64Runtime == nil ? paths.steamBottleClientDir(kind)
+            : prefixDir.appendingPathComponent("drive_c/Program Files (x86)/Steam", isDirectory: true)
+    }
+    private var exe: URL { clientDir.appendingPathComponent("steam.exe") }
+    private var cefDir: URL { clientDir.appendingPathComponent("bin/cef") }
+    private var log: URL { arm64Runtime == nil ? paths.steamBottleLog(kind) : paths.steamBottleARM64Log }
 
     public enum BottleError: Error, Sendable, Equatable {
         case wineNotConfigured
