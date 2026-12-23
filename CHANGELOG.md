@@ -8,6 +8,21 @@ Upstream commits are integrated selectively — each one judged on its own, seve
 (DXVK is irrelevant to a library with no DirectX 9 titles). Where a port diverges from upstream's version,
 the commit message says why.
 
+## 0.8.8
+
+### Fixed
+- **No more crash report after every update.** Once Silo is updated, its native-Steam guard restarts with the new
+  version; macOS killed that restart (“Launch Constraint Violation”, with a crash report and often the “can run in
+  the background” notice) before launchd brought the guard back. The guard now takes its login item out of launchd
+  and registers it again, which starts the new version cleanly. Measured on macOS 27.3: the old restart crashed on
+  every update; the new one started cleanly on every update tried, also after a reboot. The fix lives in the guard
+  that is already running, so it takes effect from the next update: updating from 0.8.7 to 0.8.8 can still show the
+  crash report one last time.
+
+### Known issues
+- macOS can still show “Silo can run in the background” once at login after updates: Silo is signed ad hoc, so each
+  version looks like a new item to macOS.
+
 ## 0.8.7
 
 ### Fixed
