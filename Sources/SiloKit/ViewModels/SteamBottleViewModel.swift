@@ -183,10 +183,20 @@ public final class SteamBottleViewModel {
     public func launchSteam() async {
         guard !busy else { return }        // don't launch over an in-progress setup / warm-up
         status = ""                        // launching is silent; also clears any lingering setup status
-        if await session.ensureRunning() == false {
-            status = "Couldn't start Steam: \(session.launchError ?? "unknown error")."
+        // With an ARM64 Wine chosen for Windows Steam, its own client — never beside the Intel one (one account).
+        let target = arm64Session() ?? session
+        if target !== session, session.isRunning {
+            status = String(localized: "Windows Steam is running on the Intel Wine. Quit it first to open it on the ARM64 Wine.")
+            return
+        }
+        if await target.ensureRunning() == false {
+            status = "Couldn't start Steam: \(target.launchError ?? "unknown error")."
         }
     }
+
+    /// The ARM64 Wine's Steam client when Settings chose one (`GameLibraryViewModel.arm64Session`); AppEnvironment
+    /// wires it. nil = the Intel bottle's client.
+    var arm64Session: @MainActor () -> SteamClientSession? = { nil }
 
     private func message(_ error: Error) -> String { (error as NSError).localizedDescription }
 }

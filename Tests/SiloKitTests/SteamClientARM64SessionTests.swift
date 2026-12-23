@@ -105,4 +105,23 @@ struct SteamClientARM64SessionTests {
         // The Intel client was never started.
         #expect(!calls.contains { $0.detached && $0.executable.path == "/w/wine64" })
     }
+
+    @Test("Settings → Steam bottle → Launch follows the ARM64 choice too")
+    func settingsLaunchFollowsTheChoice() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        try installRuntime(tmp)
+        let f = make(tmp)
+        try fm.createDirectory(at: f.paths.steamBottle.appendingPathComponent("drive_c"), withIntermediateDirectories: true)
+        let settings = SteamBottleViewModel(bottle: SteamBottle(runner: f.fake, paths: f.paths), session: f.intel)
+        let vm = f.vm
+        settings.arm64Session = { vm.arm64Session }
+        let arm = try #require(vm.arm64Session?.arm64)
+
+        await settings.launchSteam()
+
+        let spawn = try #require(f.fake.invocations.last)
+        #expect(spawn.detached)
+        #expect(spawn.executable == arm.loader)
+        #expect(!f.fake.invocations.contains { $0.detached && $0.executable.path == "/w/wine64" })
+    }
 }

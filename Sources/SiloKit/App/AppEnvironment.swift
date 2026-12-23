@@ -192,6 +192,8 @@ public final class AppEnvironment {
                 cloner: BottleCloner(runner: runner), orchestrator: orchestrator,
                 macSteamRunning: { MacSteamProcess.isRunning() })
         }
+        // Settings → Steam bottle → Launch follows the same choice as the Library's Open Steam.
+        steamBottleVM.arm64Session = { [weak gameLibrary] in gameLibrary?.arm64Session }
         // "Use Steam for macOS in Silo": read at each click, and only while Steam for macOS itself is on.
         let macSteamSetup = NativeSteamSetup(paths: paths)
         gameLibrary.macSteamRoute = {
