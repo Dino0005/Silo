@@ -201,6 +201,8 @@ jobs:
           # Absolute paths: this step runs from build/ (`cd build` above), where ./Scripts and the relative
           # $WINE_SRC don't resolve (run 44150531942 failed here after Wine had built).
           "$GITHUB_WORKSPACE/Scripts/add-lsteamclient.sh" install "$GITHUB_WORKSPACE/$WINE_SRC" "$GITHUB_WORKSPACE/wine-install"
+          # The same unix half for arm64 (an ARM64 Wine's Steam bridge), packaged after signing (see below).
+          "$GITHUB_WORKSPACE/Scripts/add-lsteamclient.sh" arm64 "$GITHUB_WORKSPACE/build" "$GITHUB_WORKSPACE/lsteamclient-arm64.so"
           # steamwebhelper wrapper (forces CEF --in-process-gpu + software GL so Steam's UI paints) — shipped in the runtime.
           mkdir -p "$GITHUB_WORKSPACE/wine-install/share/silo"
           WRAPPER="$GITHUB_WORKSPACE/wine-install/share/silo/steamwebhelper-wrapper.exe"
@@ -230,6 +232,10 @@ jobs:
           ( cd wine-install && tar -cJf "$GITHUB_WORKSPACE/wine.tar.xz" . )
           shasum -a 256 wine.tar.xz > wine.tar.xz.sha256   # the app verifies this before extracting
           ls -la wine.tar.xz wine.tar.xz.sha256
+          # The ARM64 Wine's Steam bridge as its own asset (Windows halves from the signed tree + the arm64 .so):
+          # a Mac running only an ARM64 Wine downloads this, not the whole x86_64 Wine.
+          ./Scripts/add-lsteamclient.sh bridge wine-install lsteamclient-arm64.so "$GITHUB_WORKSPACE"
+          ls -la steam-bridge-arm64.tar.xz steam-bridge-arm64.tar.xz.sha256
 
       - name: Publish the libav add-on (gst-libav-<gstreamer version>, for imported CrossOver Wine)
         uses: softprops/action-gh-release@v3
@@ -252,4 +258,6 @@ jobs:
           files: |
             wine.tar.xz
             wine.tar.xz.sha256
+            steam-bridge-arm64.tar.xz
+            steam-bridge-arm64.tar.xz.sha256
           body: "CrossOver Wine ${{ inputs.crossover_version }} built from CrossOver FOSS source (LGPL). Pair with Apple GPTK/D3DMetal imported from the .dmg in-app. See WINE-BUILD.md."
