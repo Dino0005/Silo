@@ -157,14 +157,39 @@ struct SteamClientARM64Tests {
         #expect(fake.invocations.count == 1)
     }
 
-    @Test("CrossArchitecture is asked for by name; FEX is the Wine's default")
-    func emulatorEnvironment() throws {
+    @Test("Steam starts from the 'Steam' copy's loader; CrossArchitecture by name and on 4 KB pages")
+    func launch() async throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
-        let base = ["WINEPREFIX": "/p"]
-        let fex = client(tmp, FakeProcessRunner()).0.environment(adding: base)
-        let cross = client(tmp, FakeProcessRunner(), emulator: .crossArch).0.environment(adding: base)
-        #expect(fex["CX_X86_EMULATOR"] == X86Emulator.fex.cxValue)
-        #expect(cross["CX_X86_EMULATOR"] == X86Emulator.crossArch.cxValue)
-        #expect(cross["WINEPREFIX"] == "/p")
+        let paths = AppPaths(supportDir: tmp.url.appendingPathComponent("Silo"))
+        let wine = tmp.url.appendingPathComponent("copy/bin/wine64")
+        for emulator in X86Emulator.allCases {
+            let fake = FakeProcessRunner()
+            let client = SteamClientARM64(runtime: "cx-27", emulator: emulator, paths: paths, runner: fake)
+            let bottle = SteamBottle(runner: fake, paths: paths, arm64Runtime: "cx-27")
+            _ = try await bottle.launchSteam(wine: wine, arm64: client.launch)
+            let spawn = try #require(fake.lastInvocation)
+            #expect(spawn.executable == client.loader)
+            #expect(spawn.arguments.contains(bottle.steamExecutable.path))
+            #expect(spawn.environment["WINEPREFIX"] == client.prefix.path)
+            #expect(spawn.environment["CX_X86_EMULATOR"] == emulator.cxValue)
+            #expect(spawn.environment["WINEDLLOVERRIDES"] == Silo.winePrefixInitOverrides)
+            #expect(spawn.environment["CX_ALT_LOADER_SOCKET"] == nil)
+            #expect(spawn.logURL == paths.steamBottleARM64Log)
+            #expect(fake.fourKPagesSpawns == (emulator == .crossArch ? 1 : 0))
+        }
+    }
+
+    @Test("The Intel client still starts as before")
+    func intelLaunchUnchanged() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let paths = AppPaths(supportDir: tmp.url.appendingPathComponent("Silo"))
+        let fake = FakeProcessRunner()
+        let wine = tmp.url.appendingPathComponent("rt/bin/wine64")
+        _ = try await SteamBottle(runner: fake, paths: paths).launchSteam(wine: wine)
+        let spawn = try #require(fake.lastInvocation)
+        #expect(spawn.executable == wine)
+        #expect(spawn.environment["CX_X86_EMULATOR"] == nil)
+        #expect(spawn.environment["WINEDLLOVERRIDES"] == nil)
+        #expect(fake.fourKPagesSpawns == 0)
     }
 }

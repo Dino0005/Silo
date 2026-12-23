@@ -730,7 +730,7 @@ public struct SteamBottle: Sendable {
     ///   handed to the host and Steam's window carries the host's name and icon.
     @discardableResult
     public func launchSteam(wine: URL?, desktopGeometry: String? = nil,
-                            altLoaderSocket: URL? = nil) async throws -> Int32 {
+                            altLoaderSocket: URL? = nil, arm64: ARM64Launch? = nil) async throws -> Int32 {
         guard let wine else { throw BottleError.wineNotConfigured }
         let geometry = desktopGeometry.flatMap { $0.isEmpty ? nil : $0 } ?? Self.desktopGeometry
         let args = ["explorer", "/desktop=Silo,\(geometry)", exe.path]
@@ -742,9 +742,32 @@ public struct SteamBottle: Sendable {
             // `chdir`s here instead of staying in LaunchServices' `/`.
             env["SILO_HOST_CWD"] = clientDir.path
         }
+        if let arm64 {
+            if let value = arm64.emulator.cxValue { env["CX_X86_EMULATOR"] = value }
+            // As measured (2026-12-23): should Wine still find its prefix update pending, it must not stop on the
+            // Mono/Gecko prompts under Steam. `SteamClientARM64.prepareBottle` normally ran it already.
+            env["WINEDLLOVERRIDES"] = Silo.winePrefixInitOverrides
+            if arm64.emulator.needs4KPages {
+                return try await runner.spawnDetached4KPages(
+                    executable: arm64.loader, arguments: args,
+                    environment: env, currentDirectory: clientDir, logURL: log)
+            }
+        }
         return try await runner.spawnDetached(
-            executable: wine, arguments: args,
+            executable: arm64?.loader ?? wine, arguments: args,
             environment: env, currentDirectory: clientDir, logURL: log)
+    }
+
+    /// How the client starts on an imported ARM64 Wine (`SteamClientARM64`): exec'd by the loader in its "Steam"
+    /// copy of `wine.app` (its Dock name and icon — the alt-loader host is x86_64 and can't serve it), under the
+    /// chosen x86 emulator; CrossArchitecture also needs 4 KB pages.
+    public struct ARM64Launch: Sendable, Equatable {
+        public let loader: URL
+        public let emulator: X86Emulator
+        public init(loader: URL, emulator: X86Emulator) {
+            self.loader = loader
+            self.emulator = emulator
+        }
     }
 
     // MARK: - Steam client host (alt loader)

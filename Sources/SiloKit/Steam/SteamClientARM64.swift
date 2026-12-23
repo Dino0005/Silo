@@ -108,12 +108,8 @@ public struct SteamClientARM64: Sendable {
         return done
     }
 
-    /// The client's environment on top of the bottle's: the chosen emulator (FEX is the Wine's default).
-    public func environment(adding base: [String: String]) -> [String: String] {
-        var env = base
-        if let value = emulator.cxValue { env["CX_X86_EMULATOR"] = value }
-        return env
-    }
+    /// How `SteamBottle.launchSteam` starts the client from the "Steam" copy.
+    public var launch: SteamBottle.ARM64Launch { SteamBottle.ARM64Launch(loader: loader, emulator: emulator) }
 
     /// Pure: the default value of `[Software\\Microsoft\\Wow64\\x86]` in a `system.reg` text; nil without the key.
     static func wow64X86Emulator(systemReg text: String) -> String? {
