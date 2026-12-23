@@ -99,11 +99,9 @@ struct MediaFoundationView: View {
                 }
             }
 
-            if let message = vm.statusMessage {
-                Section { Text(LocalizedStringKey(message)).font(.callout).foregroundStyle(.secondary) }
-            }
         }
         .formStyle(.grouped)
+        .settingsStatusBar(vm.statusMessage)
         .task { vm.refresh() }
         .confirmationDialog(
             "Remove the Media Foundation bottle?",

@@ -34,11 +34,9 @@ struct DXMTManagerView: View {
 
             RuntimeInstalledSection(title: "Installed DXMT", vm: vm)
 
-            if let message = vm.statusMessage {
-                Section { Text(LocalizedStringKey(message)).font(.callout).foregroundStyle(.secondary) }
-            }
         }
         .formStyle(.grouped)
+        .settingsStatusBar(vm.statusMessage)
         .task { await vm.refresh() }
     }
 }
