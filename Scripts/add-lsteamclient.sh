@@ -109,8 +109,77 @@ cmd_install() {
   echo "==> native-steam bridge: lsteamclient in lib/wine, steam.exe in share/silo/native-steam"
 }
 
+# The unix half again, for arm64: the bridge on an ARM64 Wine (an imported CrossOver one) needs an
+# aarch64-unix/lsteamclient.so next to the same x86_64 lsteamclient.dll. Our Wine is built x86_64 only, so the
+# 219 unix compile commands configure wrote into compile_commands.json are replayed with `-arch arm64`.
+# The link needs an arm64 ntdll.so for the 11 symbols lsteamclient imports; ours is a stub built here with
+# install name @rpath/ntdll.so, so at run time the ARM64 Wine's own ntdll.so (which exports all 11) is bound —
+# nothing from any other Wine is linked in or shipped.
+cmd_arm64() {
+  local build out work
+  build="$(cd "$1" && pwd)"
+  out="$2"
+  [ -f "$build/compile_commands.json" ] || { echo "ERROR: no compile_commands.json in $build — run configure first" >&2; exit 1; }
+  work="$(mktemp -d "${TMPDIR:-/tmp}/lsc-arm64.XXXXXX")"
+  mkdir -p "$work/obj"
+
+  cat > "$work/ntdll_stub.c" <<'EOF'
+/* Link-time stand-in for an arm64 ntdll.so: only the names lsteamclient imports. Never loaded. */
+#define STUB(name) void name(void) {}
+STUB(NtClose) STUB(NtCreateKey) STUB(NtQueryInformationToken) STUB(NtSetValueKey)
+STUB(__wine_dbg_header) STUB(__wine_dbg_output) STUB(__wine_dbg_strdup)
+STUB(ntdll_get_dos_file_name) STUB(ntdll_get_unix_file_name) STUB(ntdll_umbstowcs) STUB(ntdll_wcstoumbs)
+EOF
+  clang -arch arm64 -dynamiclib -install_name @rpath/ntdll.so -o "$work/ntdll.so" "$work/ntdll_stub.c"
+
+  echo "==> Compile lsteamclient's unix half for arm64"
+  python3 -I - "$build/compile_commands.json" "$work/obj" "$work/objs.txt" <<'EOF'
+import json, os, shlex, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+db, objdir, listing = sys.argv[1:4]
+jobs = []
+for e in json.load(open(db)):
+    args = shlex.split(e["command"]) if "command" in e else e["arguments"]
+    if "/dlls/lsteamclient/" not in e["file"] or "-arch" not in args:
+        continue                                   # the PE halves are built by mingw, without -arch
+    i = args.index("-arch")
+    if args[i + 1] != "x86_64":
+        sys.exit("ERROR: unexpected -arch %s in %s" % (args[i + 1], e["file"]))
+    args[i + 1] = "arm64"
+    o = args.index("-o")
+    args[o + 1] = os.path.join(objdir, os.path.basename(args[o + 1]))
+    jobs.append((args, e["directory"], e["file"]))
+if not jobs:
+    sys.exit("ERROR: no lsteamclient unix compile commands found")
+def run(job):
+    args, cwd, src = job
+    r = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    return src, r.returncode, r.stderr
+failed = [(s, err) for s, rc, err in ThreadPoolExecutor(os.cpu_count() or 4).map(run, jobs) if rc]
+for s, err in failed:
+    print("FAILED %s\n%s" % (s, err[-2000:]), file=sys.stderr)
+if failed:
+    sys.exit("ERROR: %d of %d arm64 compiles failed" % (len(failed), len(jobs)))
+names = [os.path.join(objdir, os.path.basename(a[a.index("-o") + 1])) for a, _, _ in jobs]
+if len(set(names)) != len(names):
+    sys.exit("ERROR: two objects share a name")
+open(listing, "w").write("\n".join(names) + "\n")
+print("==> %d objects" % len(jobs))
+EOF
+
+  mkdir -p "$(dirname "$out")"
+  # shellcheck disable=SC2046
+  clang -arch arm64 -o "$out" -dynamiclib -install_name @rpath/lsteamclient.so -Wl,-rpath,@loader_path/ \
+    $(cat "$work/objs.txt") "$work/ntdll.so" -lc++
+  lipo -archs "$out" | grep -qx arm64 || { echo "ERROR: $out is not arm64-only" >&2; exit 1; }
+  otool -L "$out" | grep -q "@rpath/ntdll.so" || { echo "ERROR: $out does not bind @rpath/ntdll.so" >&2; exit 1; }
+  rm -rf "$work"
+  echo "==> arm64 lsteamclient.so: $out"
+}
+
 case "${1:-}" in
   source)  [ $# -ge 2 ] || { echo "usage: $0 source <wine_src> [cache_dir]" >&2; exit 2; }; cmd_source "$2" "${3:-}" ;;
   install) [ $# -eq 3 ] || { echo "usage: $0 install <wine_src> <install_dir>" >&2; exit 2; }; cmd_install "$2" "$3" ;;
-  *) echo "usage: $0 source|install ..." >&2; exit 2 ;;
+  arm64)   [ $# -eq 3 ] || { echo "usage: $0 arm64 <wine_build_dir> <out.so>" >&2; exit 2; }; cmd_arm64 "$2" "$3" ;;
+  *) echo "usage: $0 source|install|arm64 ..." >&2; exit 2 ;;
 esac
