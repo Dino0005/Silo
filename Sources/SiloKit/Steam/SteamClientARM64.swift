@@ -101,11 +101,17 @@ public struct SteamClientARM64: Sendable {
             done.append("Wow64\\x86 = \(Self.x86Emulator)")
         }
         if !done.isEmpty {
-            // Wine writes system.reg when the bottle's wineserver exits: wait for it, so Steam starts on a bottle whose
-            // update and key are on disk, and the check above reads them next time.
-            _ = try? await runner.run(executable: WineRuntimeLayout(wineBinary: wine).wineserver, arguments: ["-w"],
-                                      environment: Silo.msyncWineEnvironment(prefix: prefix, wine: wine),
-                                      currentDirectory: prefix)
+            // Stop the bottle, then wait for it to be down: Wine writes system.reg as its wineserver exits, so Steam
+            // starts on a bottle whose update and key are on disk, and the check above reads them next time.
+            // Stopped, not just waited for: a starting bottle runs its Run entries, and Steam's own one
+            // (`steam.exe -silent`) came up during the update and kept the bottle alive — measured 2026-12-23, `-w`
+            // alone never returned, and the user saw Steam's sale popup with no Steam window.
+            let server = WineRuntimeLayout(wineBinary: wine).wineserver
+            let serverEnv = Silo.msyncWineEnvironment(prefix: prefix, wine: wine)
+            for argument in ["-k", "-w"] {
+                _ = try? await runner.run(executable: server, arguments: [argument], environment: serverEnv,
+                                          currentDirectory: prefix)
+            }
         }
         return done
     }

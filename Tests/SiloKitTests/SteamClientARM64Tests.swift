@@ -77,7 +77,7 @@ struct SteamClientARM64Tests {
         #expect(SteamClientARM64.wow64X86Emulator(systemReg: sub) == nil)
     }
 
-    @Test("A bottle made by the Intel Wine gets the update (Mono/Gecko off), the xtajit key, then wineserver -w")
+    @Test("A bottle made by the Intel Wine gets the update (Mono/Gecko off), the xtajit key, then the bottle stopped")
     func prepareIntelMadeBottle() async throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
         let fake = FakeProcessRunner()
@@ -95,12 +95,14 @@ struct SteamClientARM64Tests {
         #expect(calls.map(\.arguments) == [
             ["wineboot", "-u"],
             ["reg", "add", #"HKLM\Software\Microsoft\Wow64\x86"#, "/ve", "/d", "xtajit.dll", "/f"],
+            ["-k"],
             ["-w"],
         ])
         #expect(calls[0].executable == wine)
         #expect(calls[0].environment["WINEDLLOVERRIDES"] == Silo.winePrefixInitOverrides)
         #expect(calls[0].environment["WINEPREFIX"] == client.prefix.path)
         #expect(calls[2].executable == WineRuntimeLayout(wineBinary: wine).wineserver)
+        #expect(calls[3].executable == WineRuntimeLayout(wineBinary: wine).wineserver)
     }
 
     @Test("A prepared bottle costs no Wine call")
