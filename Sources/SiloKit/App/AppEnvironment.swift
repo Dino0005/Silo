@@ -184,6 +184,14 @@ public final class AppEnvironment {
             mfSession: mfClientSession,
             provisioner: WinePrefixProvisioner(runner: runner))
         self.gameLibrary = gameLibrary
+        // Windows Steam on an imported ARM64 Wine (Settings → Steam), in its own bottle per runtime.
+        gameLibrary.makeARM64Session = { runtime, emulator in
+            SteamClientSession(
+                arm64: SteamClientARM64(runtime: runtime, emulator: emulator, paths: paths, runner: runner),
+                bottle: SteamBottle(runner: runner, paths: paths, arm64Runtime: runtime),
+                cloner: BottleCloner(runner: runner), orchestrator: orchestrator,
+                macSteamRunning: { MacSteamProcess.isRunning() })
+        }
         // "Use Steam for macOS in Silo": read at each click, and only while Steam for macOS itself is on.
         let macSteamSetup = NativeSteamSetup(paths: paths)
         gameLibrary.macSteamRoute = {

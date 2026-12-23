@@ -146,8 +146,38 @@ struct GeneralSettingsView: View {
             SteamBottleControls(
                 bottle: env.steamBottleVM,
                 logWindowTitle: "Steam Bottle — Log", logURL: env.paths.steamBottleLog)
+            if !env.runtime.installedARM64.isEmpty { steamARM64Rows }
         } header: {
             Text("Steam bottle")
+        }
+    }
+
+    /// Windows Steam on an imported ARM64 Wine (experimental): "Open Steam" starts the client in a bottle of its own
+    /// for that Wine, copied from the Intel one the first time (`SteamClientARM64`).
+    @ViewBuilder private var steamARM64Rows: some View {
+        Picker(selection: Binding(
+            get: { env.backendSettings.config.steamARM64Runtime },
+            set: { name in
+                env.backendSettings.config.steamARM64Runtime = name
+                Task { await env.backendSettings.save() }
+            })) {
+            Text("Default Wine").tag(String?.none)
+            ForEach(env.runtime.installedARM64, id: \.self) { name in
+                Text("\(name.replacingOccurrences(of: "-", with: " ")) (ARM64, experimental)").tag(Optional(name))
+            }
+        } label: {
+            Text("Windows Steam's Wine")
+            SettingsDescription("An ARM64 Wine runs Windows Steam in a bottle of its own, copied from this one the first time (sign-in included); this bottle stays as it is. Games started from Windows Steam still run on the default Wine, so quit Steam on the ARM64 Wine before playing them from Silo.")
+        }
+        if let name = env.backendSettings.config.steamARM64Runtime, env.runtime.installedARM64.contains(name) {
+            Picker("x86 emulator", selection: Binding(
+                get: { env.backendSettings.config.steamARM64Emulator ?? .fex },
+                set: { emulator in
+                    env.backendSettings.config.steamARM64Emulator = emulator
+                    Task { await env.backendSettings.save() }
+                })) {
+                ForEach(X86Emulator.allCases) { Text(verbatim: $0.displayName).tag($0) }
+            }
         }
     }
 

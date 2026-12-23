@@ -1,0 +1,108 @@
+import Foundation
+import Testing
+@testable import SiloKit
+
+/// Silo's side of Windows Steam on an ARM64 Wine: the session's ARM64 start and the Library's routing to it.
+@MainActor
+@Suite("Steam client on ARM64 — session + Library")
+struct SteamClientARM64SessionTests {
+    private let fm = FileManager.default
+
+    private struct Fixture {
+        let vm: GameLibraryViewModel
+        let fake: FakeProcessRunner
+        let paths: AppPaths
+        let intel: SteamClientSession
+    }
+
+    private func make(_ tmp: TempDir, arm64Runtime: String? = "cx-27", emulator: X86Emulator? = nil) -> Fixture {
+        let paths = AppPaths(supportDir: tmp.url.appendingPathComponent("Silo"))
+        let fake = FakeProcessRunner()
+        let orchestrator = LaunchOrchestrator(runner: fake, linker: GraphicsLinker())
+        let bottle = SteamBottle(runner: fake, session: FakeURLProtocol.makeSession(), paths: paths)
+        var backend = BackendConfig(steamARM64Runtime: arm64Runtime, steamARM64Emulator: emulator)
+        backend.wineBinaryPath = URL(fileURLWithPath: "/w/wine64")
+        let session = SteamClientSession(bottle: bottle, orchestrator: orchestrator)
+        session.updateWine(backend.wineBinaryPath)
+        session.readinessTimeout = 0
+        let mf = SteamClientSession(
+            bottle: SteamBottle(runner: fake, paths: paths, kind: .mediaFoundation), orchestrator: orchestrator)
+        mf.readinessTimeout = 0
+        let vm = GameLibraryViewModel(
+            bottle: bottle, discovery: DiscoveryEngine(), orchestrator: orchestrator,
+            configStore: ConfigStore(paths: paths), paths: paths, backend: backend, session: session, mfSession: mf,
+            provisioner: WinePrefixProvisioner(runner: fake))
+        vm.makeARM64Session = { runtime, emulator in
+            let arm = SteamClientSession(
+                arm64: SteamClientARM64(runtime: runtime, emulator: emulator, paths: paths, runner: fake),
+                bottle: SteamBottle(runner: fake, paths: paths, arm64Runtime: runtime),
+                cloner: BottleCloner(runner: fake), orchestrator: orchestrator)
+            arm.readinessTimeout = 0
+            arm.updateWatchInterval = 0
+            return arm
+        }
+        return Fixture(vm: vm, fake: fake, paths: paths, intel: session)
+    }
+
+    /// An imported ARM64 runtime as `ARM64GameApp` expects it.
+    private func installRuntime(_ tmp: TempDir, _ name: String = "cx-27") throws {
+        let rt = "Silo/RuntimesARM64/\(name)"
+        _ = try tmp.write("\(rt)/lib/wine/aarch64-unix/wine.app/Contents/MacOS/wine", "LOADER")
+        _ = try tmp.write("\(rt)/lib/wine/aarch64-unix/ntdll.so", "NTDLL")
+        _ = try tmp.write("\(rt)/lib/aarch64/libfreetype.6.dylib", "FT")
+        _ = try tmp.write("\(rt)/share/wine/wine.inf", "INF")
+        _ = try tmp.write("\(rt)/bin/wineserver-arm64", "SERVER")
+    }
+
+    @Test("No ARM64 client unless one is chosen AND installed; the same choice keeps the same session")
+    func sessionFollowsTheChoice() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        #expect(make(tmp, arm64Runtime: nil).vm.arm64Session == nil)
+        let f = make(tmp)
+        #expect(f.vm.arm64Session == nil)   // chosen, not installed
+        try installRuntime(tmp)
+        let first = try #require(f.vm.arm64Session)
+        #expect(f.vm.arm64Session === first)
+        #expect(first.arm64?.emulator == .fex)
+        var crossArch = BackendConfig(steamARM64Runtime: "cx-27", steamARM64Emulator: .crossArch)
+        crossArch.wineBinaryPath = URL(fileURLWithPath: "/w/wine64")
+        f.vm.updateBackend(crossArch)
+        let second = try #require(f.vm.arm64Session)
+        #expect(second !== first)
+        #expect(second.arm64?.emulator == .crossArch)
+    }
+
+    @Test("Open Steam on ARM64 without an Intel bottle asks for the Steam setup and starts nothing")
+    func needsTheIntelBottle() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        try installRuntime(tmp)
+        let f = make(tmp)
+        await f.vm.openSteam()
+        #expect(f.vm.statusMessage?.contains(SteamClientSession.message(for: .noBottleToClone)) == true)
+        #expect(f.fake.invocations.allSatisfy { !$0.detached })
+    }
+
+    @Test("Open Steam on ARM64: clone the Intel bottle, prepare it, start Steam from the 'Steam' copy")
+    func opensOnARM64() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        try installRuntime(tmp)
+        let f = make(tmp, emulator: .crossArch)
+        try fm.createDirectory(at: f.paths.steamBottle.appendingPathComponent("drive_c"), withIntermediateDirectories: true)
+        let arm = try #require(f.vm.arm64Session?.arm64)
+
+        await f.vm.openSteam()
+
+        let calls = f.fake.invocations
+        #expect(calls.first?.arguments == ["-Rc", f.paths.steamBottle.path, arm.prefix.path])
+        #expect(calls.contains { $0.arguments.starts(with: ["reg", "add"]) && $0.arguments.contains("xtajit.dll") })
+        let spawn = try #require(calls.last)
+        #expect(spawn.detached)
+        #expect(spawn.executable == arm.loader)
+        #expect(spawn.environment["WINEPREFIX"] == arm.prefix.path)
+        #expect(f.fake.fourKPagesSpawns == 1)
+        // The copy carries the client's name.
+        #expect(fm.fileExists(atPath: arm.loader.path))
+        // The Intel client was never started.
+        #expect(!calls.contains { $0.detached && $0.executable.path == "/w/wine64" })
+    }
+}

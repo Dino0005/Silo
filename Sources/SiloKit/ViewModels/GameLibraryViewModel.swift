@@ -143,6 +143,31 @@ public final class GameLibraryViewModel {
 
     public func updateBackend(_ backend: BackendConfig) { self.backend = backend }
 
+    /// Makes the client session of the Windows Steam bottle on an imported ARM64 Wine (`SteamClientARM64`) for a
+    /// runtime + emulator; AppEnvironment wires it. Unset (tests, or no factory) = no ARM64 client.
+    var makeARM64Session: (@MainActor (String, X86Emulator) -> SteamClientSession)?
+    private var arm64SessionCache: (key: String, session: SteamClientSession)?
+
+    /// The ARM64 Wine's Steam client, when Settings → Steam chose one (`BackendConfig.steamARM64Runtime`) and that
+    /// Wine is still installed. Kept while the choice is unchanged, so a launch in flight keeps its session.
+    var arm64Session: SteamClientSession? {
+        guard let runtime = backend.steamARM64Runtime, let make = makeARM64Session,
+              FileManager.default.fileExists(atPath: paths.runtimesARM64Dir.appendingPathComponent(runtime).path)
+        else { return nil }
+        let emulator = backend.steamARM64Emulator ?? .fex
+        let key = runtime + "|" + emulator.rawValue
+        if let cached = arm64SessionCache, cached.key == key { return cached.session }
+        let session = make(runtime, emulator)
+        arm64SessionCache = (key, session)
+        return session
+    }
+
+    /// Shown when a Steam game is played while the ARM64 Wine's Steam is open: games from Windows Steam still run in
+    /// the Intel bottle, whose client can't be signed in at the same time.
+    static var arm64SteamOpenMessage: String {
+        String(localized: "Windows Steam is open on the ARM64 Wine. Quit it to play Windows Steam games from Silo: they still run on the Intel Wine.")
+    }
+
     /// True while a bottles-location move is in progress (AppEnvironment wires this to `bottles.busy`).
     /// Launches are refused then — the move copies the prefixes off-volume and deletes the originals, so
     /// launching into the old root would orphan the process onto deleted files and corrupt the copy.
@@ -357,6 +382,10 @@ public final class GameLibraryViewModel {
                       actionable: true)
             return
         }
+        if let arm = arm64Session {
+            await openARM64Steam(arm)
+            return
+        }
         // Always say what the click did — it used to be silent, so a click on a slow start (or on a Steam
         // already up) couldn't be told from a missed one. The toolbar spinner (`isSteamLaunching`) is the
         // same signal at the button.
@@ -373,9 +402,31 @@ public final class GameLibraryViewModel {
         }
     }
 
+    /// "Open Steam" with the ARM64 Wine's client chosen: never beside the Intel bottle's client (one account).
+    private func openARM64Steam(_ arm: SteamClientSession) async {
+        if session.isRunning {
+            setStatus(String(localized: "Windows Steam is running on the Intel Wine. Quit it first to open it on the ARM64 Wine."),
+                      actionable: true)
+            return
+        }
+        if arm.isRunning {
+            setStatus(String(localized: "Steam is already open."))
+            try? await arm.sendURL("steam://open/main")
+            return
+        }
+        setStatus(String(localized: "Starting Steam on the ARM64 Wine…"), sticky: true)
+        if await arm.ensureRunning() {
+            setStatus(String(localized: "Steam is open."))
+        } else {
+            setStatus(String(localized: "Couldn't start Steam: \(arm.launchError ?? "")"), actionable: true)
+        }
+    }
+
     /// Whether either bottle's Steam is being brought up — the Library's Steam button shows a spinner (and
     /// ignores further clicks) meanwhile. A Play that starts the client counts too: it's the same wait.
-    public var isSteamLaunching: Bool { session.isLaunching || mfSession.isLaunching || macSteamOpening }
+    public var isSteamLaunching: Bool {
+        session.isLaunching || mfSession.isLaunching || macSteamOpening || (arm64SessionCache?.session.isLaunching ?? false)
+    }
 
     /// Ask the bottle's Steam to uninstall the game, then refresh. (Steam itself declines to uninstall a
     /// title that's running, so no separate guard is needed now that Silo doesn't track game PIDs.)
@@ -468,6 +519,10 @@ public final class GameLibraryViewModel {
             name: game.name, choice: config.graphics, chosen: chosen,
             is32: is32, dxmtConfigured: dxmtConfigured, dxmtSupports32Bit: cfg.dxmtSupports32Bit) {
             setStatus(refusal)
+            return
+        }
+        if arm64Session?.isRunning == true {
+            setStatus(Self.arm64SteamOpenMessage, actionable: true)
             return
         }
         do {

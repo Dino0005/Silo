@@ -47,6 +47,8 @@ public struct SteamClientARM64: Sendable {
     public var appDirectory: URL {
         ARM64GameApp.directory(runtimesARM64Dir: paths.runtimesARM64Dir, runtime: runtime, gameID: Self.appID)
     }
+    /// The copy's `bin/wine64` — what Wine tools run (and `prepareWine` returns).
+    public var wine: URL { appDirectory.appendingPathComponent("bin/wine64") }
     /// What the client is exec'd by: the loader in the copy, by its real path (that is what carries the identity).
     public var loader: URL { ARM64GameApp.loader(in: appDirectory) }
 
