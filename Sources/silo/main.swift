@@ -175,6 +175,21 @@ if CommandLine.arguments.contains("--smoke")
         steamRoot: FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Steam"),
         backupDir: paths.supportDir.appendingPathComponent("NativeSteam"), isSteamRunning: steamRunning)
+    // `NativeSteamGuard.reloadArguments`, in a session of its own so that it outlives this process when launchd takes
+    // the agent out (it ends the job's process group).
+    func reloadGuardAgent() {
+        let plist = NativeSteamGuard.launchAgentURL(home: FileManager.default.homeDirectoryForCurrentUser)
+        let args = ["/bin/sh"] + NativeSteamGuard.reloadArguments(uid: getuid(), plist: plist)
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID))
+        var argv: [UnsafeMutablePointer<CChar>?] = args.map { strdup($0) } + [nil]
+        defer { argv.forEach { free($0) } }
+        var pid: pid_t = 0
+        let status = posix_spawn(&pid, "/bin/sh", nil, &attributes, &argv, environ)
+        posix_spawnattr_destroy(&attributes)
+        log(status == 0 ? "guard reload started (pid \(pid))" : "guard reload couldn't start: \(status)")
+    }
     func log(_ line: String) { print("\(ISO8601DateFormatter().string(from: Date())) \(line)"); fflush(stdout) }
     let setup = NativeSteamSetup(paths: paths, isSteamRunning: steamRunning)
     log("guard started" + (setup.isEnabled ? "" : " (Steam per macOS is off: protection only)"))
@@ -287,7 +302,11 @@ if CommandLine.arguments.contains("--smoke")
     while true {
         if let selfBinary, NativeSteamGuard.shouldRestartForUpdate(
             started: startedAs, now: NativeSteamGuard.BinaryIdentity.of(selfBinary)) {
-            log("Silo was updated: restarting the guard with the new version")
+            log("Silo was updated: reloading the guard with the new version")
+            reloadGuardAgent()
+            // `bootout` ends this process. Still here after 30 s (the helper didn't run): the old way, an exit.
+            try? await Task.sleep(for: .seconds(30))
+            log("guard reload didn't happen: exiting for launchd to restart it")
             exit(0)
         }
         let running = steamRunning()
