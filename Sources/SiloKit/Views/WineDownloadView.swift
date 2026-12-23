@@ -56,12 +56,23 @@ struct WineDownloadView: View {
             if !vm.installedARM64.isEmpty {
                 Section {
                     ForEach(vm.installedARM64, id: \.self) { name in
-                        Text(verbatim: name)
+                        HStack {
+                            Text(verbatim: name.replacingOccurrences(of: "-", with: " "))
+                            Spacer()
+                            Button(role: .destructive) {
+                                Task { await vm.removeARM64(name) }
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Remove")
+                            .disabled(vm.isInstalling)
+                        }
                     }
                 } header: {
                     Text("ARM64 Wine (experimental)")
                 } footer: {
-                    Text("Not used by games yet: Silo still runs every game with Intel Wine under Rosetta. Imported so ARM64 can be tried by hand.")
+                    Text("Used only by the games, and the Windows Steam client, set to it in their settings.")
                 }
             }
 

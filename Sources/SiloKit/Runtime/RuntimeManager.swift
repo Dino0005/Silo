@@ -59,6 +59,18 @@ public actor RuntimeManager {
         return names.filter { !$0.hasPrefix(".") }.sorted(by: >)
     }
 
+    /// Remove an imported ARM64 Wine and the per-game copies derived from it (`.games/<name>`, a clone of the
+    /// Wine per game — dead weight once the Wine is gone). Bottles are left alone, as for an Intel Wine: they hold
+    /// game data.
+    public func removeARM64(name: String) throws {
+        let safe = try Self.requireSafeComponent(name)
+        let dir = paths.runtimesARM64Dir.appendingPathComponent(safe, isDirectory: true)
+        if fileManager.fileExists(atPath: dir.path) { try fileManager.removeItem(at: dir) }
+        let copies = paths.runtimesARM64Dir.appendingPathComponent(".games", isDirectory: true)
+            .appendingPathComponent(safe, isDirectory: true)
+        if fileManager.fileExists(atPath: copies.path) { try fileManager.removeItem(at: copies) }
+    }
+
     /// Add the libav + matroska add-on (`GStreamerAddOn`) to an installed runtime in CrossOver's lib64 layout —
     /// what an imported CrossOver Wine lacks for VC-1/WMV movies. Finds the `gst-libav-1.<minor>.*` release
     /// matching the runtime's own GStreamer in `repo`, downloads it through the same verified engine as a

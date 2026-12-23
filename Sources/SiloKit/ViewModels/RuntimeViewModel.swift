@@ -284,6 +284,27 @@ public final class RuntimeViewModel {
         }
     }
 
+    /// What is still set to an ARM64 Wine (`ARM64RuntimeUsage`) — wired by the app; nil = nothing checks.
+    public var arm64Users: (@MainActor (String) async -> [String])?
+
+    /// Remove an imported ARM64 Wine — refused while a game or the Windows Steam client is set to it, since their
+    /// launch would then fail on a missing Wine.
+    public func removeARM64(_ name: String) async {
+        let users = await arm64Users?(name) ?? []
+        guard users.isEmpty else {
+            statusMessage = String(localized:
+                "Can't remove \(name): \(users.joined(separator: ", ")) still use it. Choose another Wine for them first.")
+            return
+        }
+        do {
+            try await manager.removeARM64(name: name)
+            await refresh()
+            statusMessage = String(localized: "Removed \(name).")
+        } catch {
+            statusMessage = String(localized: "Couldn't remove: \((error as NSError).localizedDescription)")
+        }
+    }
+
     public func setDefault(_ install: RuntimeInstall) {
         defaultName = install.name
         onDefaultChanged?(install)

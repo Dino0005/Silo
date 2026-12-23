@@ -327,7 +327,6 @@
 "Import Intel Wine from CrossOver Preview %@" = "Importa Wine Intel da CrossOver Preview %@";
 "Import ARM64 Wine from CrossOver Preview %@" = "Importa Wine ARM64 da CrossOver Preview %@";
 "ARM64 Wine (experimental)" = "Wine ARM64 (sperimentale)";
-"Not used by games yet: Silo still runs every game with Intel Wine under Rosetta. Imported so ARM64 can be tried by hand." = "Non ancora usato dai giochi: Silo esegue ancora ogni gioco con il Wine Intel sotto Rosetta. Importato per provare ARM64 a mano.";
 "Import DXMT from CrossOver %@" = "Importa DXMT da CrossOver %@";
 "Importing from CrossOver…" = "Importazione da CrossOver…";
 "Imported %@." = "Importato %@.";
@@ -624,3 +623,6 @@
 "Set up Windows Steam first (Settings → Steam): the ARM64 Wine's Steam starts from a copy of that bottle." = "Configura prima Steam per Windows (Impostazioni → Steam): lo Steam del Wine ARM64 parte da una copia di quella bottiglia.";
 "Windows Steam is running on the Intel Wine. Quit it first: the ARM64 Wine's Steam starts from a copy of that bottle." = "Steam per Windows è aperto sul Wine Intel. Chiudilo prima: lo Steam del Wine ARM64 parte da una copia di quella bottiglia.";
 "Preparing the ARM64 Wine's Steam bottle failed (%@, exit %d)." = "Preparazione della bottiglia Steam del Wine ARM64 non riuscita (%@, uscita %d).";
+"Used only by the games, and the Windows Steam client, set to it in their settings." = "Usato solo dai giochi, e dallo Steam per Windows, che lo hanno scelto nelle loro impostazioni.";
+"Can't remove %@: %@ still use it. Choose another Wine for them first." = "Impossibile rimuovere %1$@: lo usano ancora %2$@. Scegli prima un altro Wine per loro.";
+"Steam (Windows)" = "Steam (Windows)";

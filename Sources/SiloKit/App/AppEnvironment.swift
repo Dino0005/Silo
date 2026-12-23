@@ -224,6 +224,14 @@ public final class AppEnvironment {
         // (all `!= nil` checks) don't stick true against a deleted runtime — every launch would otherwise
         // fail with a dangling path, and onboarding would keep showing the step "Done".
         runtime.onDefaultRemoved = { [weak self] in Task { await self?.backendSettings.clearWineDefault() } }
+        // An ARM64 Wine still set for a game or the Windows Steam client can't be removed (their launch would fail).
+        runtime.arm64Users = { [weak self] name in
+            guard let self else { return [] }
+            let state = await self.configStore.load()
+            let steamNames = Dictionary(self.gameLibrary.games.map { ($0.appID, $0.name) },
+                                        uniquingKeysWith: { first, _ in first })
+            return ARM64RuntimeUsage.users(of: name, in: state, steamNames: steamNames)
+        }
         gptkManager.onDefaultRemoved = { [weak self] in Task { await self?.backendSettings.clearGPTKDefault() } }
         dxmtRuntime.onDefaultRemoved = { [weak self] in Task { await self?.backendSettings.clearDXMTDefault() } }
         // A fresh Steam install must flip the library's cached `steamReady` gate (it drives onboarding);
