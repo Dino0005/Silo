@@ -16,6 +16,10 @@
 #   Scripts/add-lsteamclient.sh install <wine_src> <install_dir>
 #       after `make install`: moves steam.exe out of lib/wine (else wineboot would put a placeholder
 #       C:\windows\system32\steam.exe into every new prefix) to share/silo/native-steam/, with the licences.
+#   Scripts/add-lsteamclient.sh arm64 <wine_build_dir> <out.so>
+#       after `make`: the unix half again, for arm64 (an ARM64 Wine's bridge).
+#   Scripts/add-lsteamclient.sh bridge <install_dir> <arm64.so> <out_dir>
+#       after signing the tree: the ARM64 bridge package, steam-bridge-arm64.tar.xz (+ .sha256).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -121,6 +125,7 @@ cmd_arm64() {
   out="$2"
   [ -f "$build/compile_commands.json" ] || { echo "ERROR: no compile_commands.json in $build — run configure first" >&2; exit 1; }
   work="$(mktemp -d "${TMPDIR:-/tmp}/lsc-arm64.XXXXXX")"
+  trap 'rm -rf "$work"' EXIT
   mkdir -p "$work/obj"
 
   cat > "$work/ntdll_stub.c" <<'EOF'
@@ -173,13 +178,38 @@ EOF
     $(cat "$work/objs.txt") "$work/ntdll.so" -lc++
   lipo -archs "$out" | grep -qx arm64 || { echo "ERROR: $out is not arm64-only" >&2; exit 1; }
   otool -L "$out" | grep -q "@rpath/ntdll.so" || { echo "ERROR: $out does not bind @rpath/ntdll.so" >&2; exit 1; }
-  rm -rf "$work"
   echo "==> arm64 lsteamclient.so: $out"
+}
+
+# The ARM64 Wine's bridge as its own release asset, so a Mac that only runs an ARM64 Wine never has to download
+# the x86_64 one for it: the Windows halves of the same build (lsteamclient.dll x86_64 + i386, steam.exe — read
+# from the SIGNED install tree) + the arm64 unix half from `arm64`, in the layout Silo's `RuntimesARM64/.bridge`
+# uses. Writes <out_dir>/steam-bridge-arm64.tar.xz + .sha256 (Silo verifies it before extracting).
+cmd_bridge() {
+  local install so outdir stage name=steam-bridge-arm64
+  install="$(cd "$1" && pwd)"
+  so="$2"
+  mkdir -p "$3"; outdir="$(cd "$3" && pwd)"
+  stage="$(mktemp -d "${TMPDIR:-/tmp}/lsc-bridge.XXXXXX")"
+  trap 'rm -rf "$stage"' EXIT
+  mkdir -p "$stage/x86_64-windows" "$stage/i386-windows" "$stage/aarch64-unix"
+  cp "$install/share/silo/native-steam/steam.exe" "$stage/steam.exe"
+  cp "$install/lib/wine/x86_64-windows/lsteamclient.dll" "$stage/x86_64-windows/"
+  cp "$install/lib/wine/i386-windows/lsteamclient.dll" "$stage/i386-windows/"
+  cp "$so" "$stage/aarch64-unix/lsteamclient.so"
+  cp "$install/share/silo/native-steam/LICENSE.lsteamclient" "$install/share/silo/native-steam/LICENSE.steam_helper" "$stage/"
+  codesign --force --sign "${SILO_SIGN_IDENTITY:--}" "$stage/aarch64-unix/lsteamclient.so"
+  grep -q SILO_SC64_HOOK "$stage/x86_64-windows/lsteamclient.dll" \
+    || { echo "ERROR: lsteamclient.dll lacks patch 0006 (no SILO_SC64_HOOK)" >&2; exit 1; }
+  ( cd "$stage" && tar -cJf "$outdir/$name.tar.xz" . )
+  ( cd "$outdir" && shasum -a 256 "$name.tar.xz" > "$name.tar.xz.sha256" )
+  echo "==> $outdir/$name.tar.xz (+ .sha256)"
 }
 
 case "${1:-}" in
   source)  [ $# -ge 2 ] || { echo "usage: $0 source <wine_src> [cache_dir]" >&2; exit 2; }; cmd_source "$2" "${3:-}" ;;
+  bridge)  [ $# -eq 4 ] || { echo "usage: $0 bridge <install_dir> <arm64.so> <out_dir>" >&2; exit 2; }; cmd_bridge "$2" "$3" "$4" ;;
   install) [ $# -eq 3 ] || { echo "usage: $0 install <wine_src> <install_dir>" >&2; exit 2; }; cmd_install "$2" "$3" ;;
   arm64)   [ $# -eq 3 ] || { echo "usage: $0 arm64 <wine_build_dir> <out.so>" >&2; exit 2; }; cmd_arm64 "$2" "$3" ;;
-  *) echo "usage: $0 source|install|arm64 ..." >&2; exit 2 ;;
+  *) echo "usage: $0 source|install|arm64|bridge ..." >&2; exit 2 ;;
 esac

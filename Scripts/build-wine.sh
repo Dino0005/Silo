@@ -149,6 +149,8 @@ $ARCH /usr/bin/make -j"$(sysctl -n hw.ncpu)"
 $ARCH /usr/bin/make install
 rm -f "$WORK/lib64"
 "$ROOT/Scripts/add-lsteamclient.sh" install "$WORK/$WINE_SRC" "$WORK/install"
+# The same unix half for arm64 (an ARM64 Wine's Steam bridge), packaged after signing (see below).
+"$ROOT/Scripts/add-lsteamclient.sh" arm64 "$WORK/build" "$WORK/lsteamclient-arm64.so"
 
 echo "==> Build the steamwebhelper wrapper (forces CEF --in-process-gpu + software GL so Steam's UI paints)"
 mkdir -p "$WORK/install/share/silo"
@@ -181,9 +183,11 @@ if [ -e "$WORK/install/bin/wine" ] && [ ! -e "$WORK/install/bin/wine64" ]; then
 fi
 ( cd "$WORK/install" && tar -cJf "$ROOT/dist/wine.tar.xz" . )
 ( cd "$ROOT/dist" && shasum -a 256 wine.tar.xz > wine.tar.xz.sha256 )   # app verifies this before extracting
-echo "Built: $ROOT/dist/wine.tar.xz (+ .sha256)"
+# The ARM64 Wine's Steam bridge as its own asset (same files, layout of Silo's RuntimesARM64/.bridge).
+"$ROOT/Scripts/add-lsteamclient.sh" bridge "$WORK/install" "$WORK/lsteamclient-arm64.so" "$ROOT/dist"
+echo "Built: $ROOT/dist/wine.tar.xz + steam-bridge-arm64.tar.xz (+ .sha256)"
 echo
-echo "Publish BOTH as Release assets (NOT committed to git):"
-echo "  gh release create $TAG \"$ROOT/dist/wine.tar.xz\" \"$ROOT/dist/wine.tar.xz.sha256\" -t \"$TAG\" -n \"CrossOver Wine $VER (FOSS source build)\""
+echo "Publish ALL as Release assets (NOT committed to git):"
+echo "  gh release create $TAG \"$ROOT/dist/wine.tar.xz\" \"$ROOT/dist/wine.tar.xz.sha256\" \"$ROOT/dist/steam-bridge-arm64.tar.xz\" \"$ROOT/dist/steam-bridge-arm64.tar.xz.sha256\" -t \"$TAG\" -n \"CrossOver Wine $VER (FOSS source build)\""
 echo "or if the release already exists:"
-echo "  gh release upload $TAG \"$ROOT/dist/wine.tar.xz\" \"$ROOT/dist/wine.tar.xz.sha256\""
+echo "  gh release upload $TAG \"$ROOT/dist/wine.tar.xz\" \"$ROOT/dist/wine.tar.xz.sha256\" \"$ROOT/dist/steam-bridge-arm64.tar.xz\" \"$ROOT/dist/steam-bridge-arm64.tar.xz.sha256\""
