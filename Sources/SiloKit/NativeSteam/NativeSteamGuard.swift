@@ -103,6 +103,18 @@ public enum NativeSteamGuard {
         return date.timeIntervalSince(now.written) >= settle
     }
 
+    /// The restart after an update, run by a detached `/bin/sh` the guard leaves behind: take the agent out of launchd
+    /// and register it again from its plist. A plain exit (launchd's `KeepAlive` respawn) or `launchctl kickstart -k`
+    /// starts the new ad-hoc binary against what launchd kept from the old one, and macOS kills it ("Code Signature
+    /// Invalid / Launch Constraint Violation" report and the "can run in background" notice); the second try, 10 s
+    /// later, works. Measured 2026-12-23 with three installs: the same cdhash restarts clean; a new cdhash crashes on
+    /// both exit and kickstart, and starts clean after `bootout` + `bootstrap`. The 1 s pause lets the guard log first.
+    public static func reloadArguments(uid: uid_t, plist: URL) -> [String] {
+        let target = "gui/\(uid)/\(label)"
+        return ["-c", #"sleep 1; /bin/launchctl bootout "$1"; /bin/launchctl bootstrap "$2" "$3""#, "sh",
+                target, "gui/\(uid)", plist.path]
+    }
+
     /// Decides, from successive "is Steam running" samples, when to protect: on the first sample with Steam
     /// closed (the guard just started) and on every running → closed edge. Never while Steam runs.
     public struct Watch: Sendable {
