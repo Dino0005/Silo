@@ -8,7 +8,8 @@ to do.
 - **No more crash report after every update.** After an update, Silo's native-Steam guard restarts with the new
   version, and macOS used to kill that restart (“Launch Constraint Violation”, with a crash report and often the
   “can run in the background” notice) before launchd brought the guard back. The guard now registers itself again with
-  macOS, which starts the new version cleanly.
+  macOS, which starts the new version cleanly. The fix lives in the guard that is already running, so it takes
+  effect from the next update: updating from 0.8.7 to 0.8.8 can still show the crash report one last time.
 
 ## Known issues
 
