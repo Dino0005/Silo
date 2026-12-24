@@ -733,7 +733,11 @@ public struct SteamBottle: Sendable {
                             altLoaderSocket: URL? = nil, arm64: ARM64Launch? = nil) async throws -> Int32 {
         guard let wine else { throw BottleError.wineNotConfigured }
         let geometry = desktopGeometry.flatMap { $0.isEmpty ? nil : $0 } ?? Self.desktopGeometry
-        let args = ["explorer", "/desktop=Silo,\(geometry)", exe.path]
+        // On an ARM64 Wine the client runs rootless, as CrossOver runs Steam: its own `winemac.drv` paints CEF without
+        // a virtual desktop, and a game started from Silo next to a client in one (measured 2026-12-24, Spider-Man on
+        // CrossOver Preview 41531) came up as an ordinary window pushed under the menu bar — no full screen, the
+        // Window menu's full-screen items disabled — while the same game without that client went full screen.
+        let args = (arm64 == nil ? ["explorer", "/desktop=Silo,\(geometry)"] : []) + [exe.path]
             + Self.cefRenderArgs
         var env = steamEnvironment(wine: wine)
         if let altLoaderSocket {

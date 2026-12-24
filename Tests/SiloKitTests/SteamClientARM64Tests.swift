@@ -171,7 +171,8 @@ struct SteamClientARM64Tests {
             _ = try await bottle.launchSteam(wine: wine, arm64: client.launch)
             let spawn = try #require(fake.lastInvocation)
             #expect(spawn.executable == client.loader)
-            #expect(spawn.arguments.contains(bottle.steamExecutable.path))
+            #expect(spawn.arguments.first == bottle.steamExecutable.path)   // rootless: no `explorer /desktop=`
+            #expect(!spawn.arguments.contains("explorer"))
             #expect(spawn.environment["WINEPREFIX"] == client.prefix.path)
             #expect(spawn.environment["CX_X86_EMULATOR"] == emulator.cxValue)
             #expect(spawn.environment["WINEDLLOVERRIDES"] == Silo.winePrefixInitOverrides)
@@ -190,6 +191,7 @@ struct SteamClientARM64Tests {
         _ = try await SteamBottle(runner: fake, paths: paths).launchSteam(wine: wine)
         let spawn = try #require(fake.lastInvocation)
         #expect(spawn.executable == wine)
+        #expect(Array(spawn.arguments.prefix(2)) == ["explorer", "/desktop=Silo,\(SteamBottle.desktopGeometry)"])
         #expect(spawn.environment["CX_X86_EMULATOR"] == nil)
         #expect(spawn.environment["WINEDLLOVERRIDES"] == nil)
         #expect(fake.fourKPagesSpawns == 0)
