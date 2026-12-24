@@ -194,6 +194,7 @@ public final class AppEnvironment {
         }
         // Settings → Steam bottle → Launch follows the same choice as the Library's Open Steam.
         steamBottleVM.arm64Session = { [weak gameLibrary] in gameLibrary?.arm64Session }
+        steamBottleVM.arm64Chosen = { [weak gameLibrary] in gameLibrary?.steamARM64Chosen == true }
         // "Use Steam for macOS in Silo": read at each click, and only while Steam for macOS itself is on.
         let macSteamSetup = NativeSteamSetup(paths: paths)
         gameLibrary.macSteamRoute = {

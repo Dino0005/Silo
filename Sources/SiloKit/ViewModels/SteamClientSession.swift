@@ -9,7 +9,8 @@ import Foundation
 @MainActor
 @Observable
 public final class SteamClientSession {
-    private let bottle: SteamBottle
+    /// The bottle this client runs in (`SteamBottleViewModel.setUp` provisions it).
+    let bottle: SteamBottle
     private let orchestrator: LaunchOrchestrator
     private var wineBinary: URL?
 
@@ -215,7 +216,7 @@ public final class SteamClientSession {
         onProgress(.downloading)
         bottle.resetLog()   // so `committed` reflects THIS run, not a stale marker from a prior setup
         var elapsed = 0.0
-        var pid = try? await bottle.launchForUpdate(wine: wine)
+        var pid = try? await bottle.launchForUpdate(wine: wine, arm64: arm64?.launch)
         var relaunches = 0
         while elapsed < warmUpTimeout {
             try? await Task.sleep(for: .seconds(warmUpPollInterval))
@@ -243,7 +244,7 @@ public final class SteamClientSession {
                 guard relaunches < warmUpMaxRelaunches else { break }
                 relaunches += 1
                 try? await Task.sleep(for: .seconds(3))
-                pid = try? await bottle.launchForUpdate(wine: wine)
+                pid = try? await bottle.launchForUpdate(wine: wine, arm64: arm64?.launch)
             }
         }
         // Failsafe / exhausted — best-effort. Shut down whatever's running; a partial download resumes on the
@@ -286,7 +287,7 @@ public final class SteamClientSession {
         let baseline = bottle.webHelpers().count
         // Ensure a client is up creating cef.win64 (if the updater already re-exec'd one, single-instance
         // forwarding just makes this exit — the running client is what matters, so we don't track the pid).
-        _ = try? await bottle.launchForUpdate(wine: wine)
+        _ = try? await bottle.launchForUpdate(wine: wine, arm64: arm64?.launch)
         var lastCount = baseline, stableFor = 0.0, elapsed = 0.0
         while elapsed < warmUpBringUpTimeout {
             try? await Task.sleep(for: .seconds(warmUpPollInterval)); elapsed += warmUpPollInterval
@@ -471,6 +472,24 @@ public final class SteamClientSession {
         }
     }
 
+    /// Setup on the ARM64 Wine (`SteamBottleViewModel.setUp`): the bottle from the Intel one when there is one to clone
+    /// (login and client come along), else left for setup to create from scratch; then the client's "Steam" copy of
+    /// the Wine, whose `bin/wine64` the setup steps run. nil for an Intel bottle's session.
+    func prepareARM64Setup() async throws -> URL? {
+        guard let arm64 else { return nil }
+        if let cloner {
+            do {
+                if try await arm64.ensureBottle(cloner: cloner) { appendLogNote("bottle cloned from the Intel Steam bottle") }
+            } catch SteamClientARM64.Failure.noBottleToClone {
+                appendLogNote("no Intel Steam bottle to clone: bottle created on \(arm64.runtime)")
+            }
+        }
+        let steamExe = bottle.steamExecutable
+        let wine = try await Task.detached(priority: .userInitiated) { try arm64.prepareWine(steamExe: steamExe) }.value
+        wineBinary = wine
+        return wine
+    }
+
     private func appendLogNote(_ line: String) {
         pendingLogNote = pendingLogNote.map { $0 + "; " + line } ?? line
     }
@@ -478,7 +497,7 @@ public final class SteamClientSession {
     static func message(for failure: SteamClientARM64.Failure) -> String {
         switch failure {
         case .noBottleToClone:
-            String(localized: "Set up Windows Steam first (Settings → Steam): the ARM64 Wine's Steam starts from a copy of that bottle.")
+            String(localized: "Set up Windows Steam first: Settings → Steam → Bottle setup.")
         case .intelBottleRunning:
             String(localized: "Windows Steam is running on the Intel Wine. Quit it first: the ARM64 Wine's Steam starts from a copy of that bottle.")
         case .stepFailed(let step, let status):

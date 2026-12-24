@@ -92,7 +92,9 @@ public struct SteamBottle: Sendable {
     /// done" — the warm-up ALSO waits for `isUpdateCommitted()` before shutting Steam down, or the
     /// incomplete update rolls back.
     var isClientFullyDownloaded: Bool {
-        Self.hasWarmedClient(paths: paths, fileManager: fileManager)
+        // This bottle's own client dir — the ARM64 bottle's too (it once read the Intel bottle's, so a warmed Intel
+        // client made a fresh ARM64 setup skip its warm-up).
+        Self.hasWarmedClient(clientDir: clientDir, fileManager: fileManager)
     }
 
     /// Whether the bottle has a WARMED Steam client on disk — steamui.dll AND a CEF steamwebhelper.exe —
@@ -104,9 +106,13 @@ public struct SteamBottle: Sendable {
         paths: AppPaths, kind: AppPaths.SteamBottleKind = .standard,
         fileManager: FileManager = .default
     ) -> Bool {
-        let client = paths.steamBottleClientDir(kind)
+        hasWarmedClient(clientDir: paths.steamBottleClientDir(kind), fileManager: fileManager)
+    }
+
+    /// `hasWarmedClient` for the Steam client in `clientDir` (`…/Program Files (x86)/Steam`).
+    static func hasWarmedClient(clientDir client: URL, fileManager: FileManager = .default) -> Bool {
         guard fileManager.fileExists(atPath: client.appendingPathComponent("steamui.dll").path) else { return false }
-        let cef = paths.steamBottleCEFDir(kind)
+        let cef = client.appendingPathComponent("bin/cef")
         let dirs = (try? fileManager.contentsOfDirectory(at: cef, includingPropertiesForKeys: nil)) ?? []
         return dirs.contains { fileManager.fileExists(atPath: $0.appendingPathComponent("steamwebhelper.exe").path) }
     }
@@ -827,14 +833,25 @@ public struct SteamBottle: Sendable {
     ///   UI and pops the "failed to load steamui.dll" FATAL dialog before quitting. Dropping them lets Steam
     ///   verify → download → repair → install in ONE clean launch, no dialog.
     /// The download needs no window; Steam still registers its `ActiveProcess` pid regardless.
+    /// On an ARM64 Wine (`arm64`) it starts the way `launchSteam` does there: from the "Steam" copy's loader, under
+    /// the client's x86 emulator.
     @discardableResult
-    func launchForUpdate(wine: URL?) async throws -> Int32 {
+    func launchForUpdate(wine: URL?, arm64: ARM64Launch? = nil) async throws -> Int32 {
         guard let wine else { throw BottleError.wineNotConfigured }
         let args = [exe.path] + Self.cefRenderArgs.filter { $0 != "-noverifyfiles" && $0 != "-norepairfiles" }
+        var env = steamEnvironment(wine: wine)
+        if let arm64 {
+            if let value = arm64.emulator.cxValue { env["CX_X86_EMULATOR"] = value }
+            env["WINEDLLOVERRIDES"] = Silo.winePrefixInitOverrides
+            if arm64.emulator.needs4KPages {
+                return try await runner.spawnDetached4KPages(
+                    executable: arm64.loader, arguments: args,
+                    environment: env, currentDirectory: clientDir, logURL: log)
+            }
+        }
         return try await runner.spawnDetached(
-            executable: wine, arguments: args,
-            environment: steamEnvironment(wine: wine),
-            currentDirectory: clientDir, logURL: log)
+            executable: arm64?.loader ?? wine, arguments: args,
+            environment: env, currentDirectory: clientDir, logURL: log)
     }
 
     /// Force-kill every Steam process in this bottle (`wine taskkill /F` on steamwebhelper.exe + steam.exe).

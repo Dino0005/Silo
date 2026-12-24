@@ -621,7 +621,8 @@
 "Launched %@ on the ARM64 Wine, without the Media Foundation bottle (not available there yet)." = "%@ avviato sul Wine ARM64, senza la bottiglia Media Foundation (lì non è ancora disponibile).";
 "Windows Steam is running on the Intel Wine. Quit it first to open it on the ARM64 Wine." = "Steam per Windows è aperto sul Wine Intel. Chiudilo prima di aprirlo sul Wine ARM64.";
 "Starting Steam on the ARM64 Wine…" = "Avvio di Steam sul Wine ARM64…";
-"Set up Windows Steam first (Settings → Steam): the ARM64 Wine's Steam starts from a copy of that bottle." = "Configura prima Steam per Windows (Impostazioni → Steam): lo Steam del Wine ARM64 parte da una copia di quella bottiglia.";
+"Set up Windows Steam first: Settings → Steam → Bottle setup." = "Configura prima Steam per Windows: Impostazioni → Steam → Configurazione della bottiglia.";
+"Windows Steam is running on the Intel Wine. Quit it first to set up Steam on the ARM64 Wine." = "Steam per Windows è aperto sul Wine Intel. Chiudilo prima di configurare Steam sul Wine ARM64.";
 "Windows Steam is running on the Intel Wine. Quit it first: the ARM64 Wine's Steam starts from a copy of that bottle." = "Steam per Windows è aperto sul Wine Intel. Chiudilo prima: lo Steam del Wine ARM64 parte da una copia di quella bottiglia.";
 "Preparing the ARM64 Wine's Steam bottle failed (%@, exit %d)." = "Preparazione della bottiglia Steam del Wine ARM64 non riuscita (%@, uscita %d).";
 "Used only by the games, and the Windows Steam client, set to it in their settings." = "Usato solo dai giochi, e dallo Steam per Windows, che lo hanno scelto nelle loro impostazioni.";

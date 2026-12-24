@@ -150,6 +150,9 @@ public final class GameLibraryViewModel {
 
     /// The ARM64 Wine's Steam client, when Settings → Steam chose one (`BackendConfig.steamARM64Runtime`) and that
     /// Wine is still installed. Kept while the choice is unchanged, so a launch in flight keeps its session.
+    /// Whether Settings → Steam chose an ARM64 Wine for Windows Steam (the config alone — no session is made).
+    var steamARM64Chosen: Bool { backend.steamARM64Runtime != nil }
+
     var arm64Session: SteamClientSession? {
         guard let runtime = backend.steamARM64Runtime, let make = makeARM64Session,
               FileManager.default.fileExists(atPath: paths.runtimesARM64Dir.appendingPathComponent(runtime).path)

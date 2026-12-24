@@ -39,6 +39,13 @@ struct SteamClientARM64SessionTests {
                 cloner: BottleCloner(runner: fake), orchestrator: orchestrator)
             arm.readinessTimeout = 0
             arm.updateWatchInterval = 0
+            // Setup's warm-up collapsed, as in SteamBottleViewModelTests.
+            arm.warmUpPollInterval = 0.001
+            arm.warmUpTimeout = 0.005
+            arm.warmUpMaxRelaunches = 0
+            arm.warmUpBringUpTimeout = 0.005
+            arm.warmUpCefSettleSeconds = 0.002
+            arm.warmUpForceQuitSettle = 0
             return arm
         }
         return Fixture(vm: vm, fake: fake, paths: paths, intel: session)
@@ -123,5 +130,90 @@ struct SteamClientARM64SessionTests {
         #expect(spawn.detached)
         #expect(spawn.executable == arm.loader)
         #expect(!f.fake.invocations.contains { $0.detached && $0.executable.path == "/w/wine64" })
+    }
+
+    /// Settings → Steam's bottle controls wired to the Library's ARM64 choice, as AppEnvironment does.
+    private func settings(_ f: Fixture) -> SteamBottleViewModel {
+        let settings = SteamBottleViewModel(bottle: SteamBottle(runner: f.fake, paths: f.paths), session: f.intel)
+        let vm = f.vm
+        settings.arm64Session = { vm.arm64Session }
+        settings.arm64Chosen = { vm.steamARM64Chosen }
+        return settings
+    }
+
+    @Test("Set up on ARM64 without an Intel bottle: a new bottle on the ARM64 Wine, the xtajit key before any installer")
+    func setUpFromScratch() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        try installRuntime(tmp)
+        let f = make(tmp)
+        let settings = settings(f)
+        let arm = try #require(f.vm.arm64Session?.arm64)
+        #expect(settings.canSetUp)   // no Intel Wine needed
+        FakeURLProtocol.stub(Silo.steamInstallerURL.absoluteString, data: Data("installer".utf8))
+        f.paths.createComponentMarkers(in: arm.prefix)
+        let paths = f.paths
+        f.fake.onRun = { inv in
+            if inv.arguments.first?.hasSuffix("SteamSetup.exe") == true { paths.createWarmedSteamClient(in: arm.prefix) }
+        }
+
+        await settings.setUp()
+
+        let calls = f.fake.invocations
+        #expect(!calls.contains { $0.arguments.first == "-Rc" })   // nothing to clone
+        let boot = try #require(calls.firstIndex { $0.arguments == ["wineboot", "--init"] })
+        #expect(calls[boot].executable == arm.wine)
+        #expect(calls[boot].environment["WINEPREFIX"] == arm.prefix.path)
+        let key = try #require(calls.firstIndex { $0.arguments.starts(with: ["reg", "add"]) && $0.arguments.contains("xtajit.dll") })
+        let steam = try #require(calls.firstIndex { $0.arguments.first?.hasSuffix("SteamSetup.exe") == true })
+        #expect(boot < key && key < steam)
+        #expect(calls[steam].executable == arm.wine)
+        #expect(settings.status.contains("Steam is ready"))
+        #expect(settings.steamInstalled)
+        #expect(!fm.fileExists(atPath: f.paths.steamBottle.path))   // the Intel bottle was never made
+        #expect(!calls.contains { $0.executable.path == "/w/wine64" })
+    }
+
+    @Test("Set up on ARM64 with an Intel bottle clones it first, then finishes what's missing")
+    func setUpClonesTheIntelBottle() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        try installRuntime(tmp)
+        let f = make(tmp)
+        try fm.createDirectory(at: f.paths.steamBottle.appendingPathComponent("drive_c"), withIntermediateDirectories: true)
+        let settings = settings(f)
+        let arm = try #require(f.vm.arm64Session?.arm64)
+        FakeURLProtocol.stub(Silo.steamInstallerURL.absoluteString, data: Data("installer".utf8))
+
+        await settings.setUp()
+
+        #expect(f.fake.invocations.first?.arguments == ["-Rc", f.paths.steamBottle.path, arm.prefix.path])
+    }
+
+    @Test("The ARM64 bottle's warmed-client check reads its own client, not the Intel bottle's")
+    func warmedClientIsPerBottle() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let paths = AppPaths(supportDir: tmp.url.appendingPathComponent("Silo"))
+        let bottle = SteamBottle(runner: FakeProcessRunner(), paths: paths, arm64Runtime: "cx-27")
+        paths.createWarmedSteamClient()
+        #expect(!bottle.isClientFullyDownloaded)
+        paths.createWarmedSteamClient(in: bottle.prefix)
+        #expect(bottle.isClientFullyDownloaded)
+    }
+
+    @Test("Setup's warm-up on ARM64 starts Steam from the loader, under the client's emulator")
+    func warmUpLaunchOnARM64() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let paths = AppPaths(supportDir: tmp.url.appendingPathComponent("Silo"))
+        let fake = FakeProcessRunner()
+        let bottle = SteamBottle(runner: fake, paths: paths, arm64Runtime: "cx-27")
+        let loader = URL(fileURLWithPath: "/rt/Steam.app/Contents/MacOS/wine")
+
+        try await bottle.launchForUpdate(wine: URL(fileURLWithPath: "/rt/bin/wine64"),
+                                         arm64: .init(loader: loader, emulator: .crossArch))
+
+        let spawn = try #require(fake.invocations.last)
+        #expect(spawn.executable == loader)
+        #expect(spawn.arguments.first == bottle.steamExecutable.path)
+        #expect(spawn.environment["CX_X86_EMULATOR"] == "crossarch")
+        #expect(fake.fourKPagesSpawns == 1)
     }
 }
