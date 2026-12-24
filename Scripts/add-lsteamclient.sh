@@ -125,7 +125,9 @@ cmd_arm64() {
   out="$2"
   [ -f "$build/compile_commands.json" ] || { echo "ERROR: no compile_commands.json in $build — run configure first" >&2; exit 1; }
   work="$(mktemp -d "${TMPDIR:-/tmp}/lsc-arm64.XXXXXX")"
-  trap 'rm -rf "$work"' EXIT
+  # The path is expanded now: the trap runs at exit, after this function's locals are gone (with `set -u` a
+  # deferred "$work" is an unbound variable there, and the script then exits 1 although the build succeeded).
+  trap "rm -rf '$work'" EXIT
   mkdir -p "$work/obj"
 
   cat > "$work/ntdll_stub.c" <<'EOF'
@@ -191,7 +193,7 @@ cmd_bridge() {
   so="$2"
   mkdir -p "$3"; outdir="$(cd "$3" && pwd)"
   stage="$(mktemp -d "${TMPDIR:-/tmp}/lsc-bridge.XXXXXX")"
-  trap 'rm -rf "$stage"' EXIT
+  trap "rm -rf '$stage'" EXIT   # expanded now, as in cmd_arm64
   mkdir -p "$stage/x86_64-windows" "$stage/i386-windows" "$stage/aarch64-unix"
   cp "$install/share/silo/native-steam/steam.exe" "$stage/steam.exe"
   cp "$install/lib/wine/x86_64-windows/lsteamclient.dll" "$stage/x86_64-windows/"
