@@ -231,4 +231,51 @@ struct SteamClientARM64SessionTests {
         await other.vm.refreshSteamInstalled()
         #expect(!other.vm.steamInstalled)
     }
+
+    @Test("Setup's warm-up on ARM64 stops the hung bootstrapper after each update and starts Steam again, until steam.exe is 64-bit")
+    func warmUpRestartsAfterEachUpdate() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        try installRuntime(tmp)
+        let f = make(tmp)
+        let session = try #require(f.vm.arm64Session)
+        let arm = try #require(session.arm64)
+        session.warmUpTimeout = 5
+        let bottle = session.bottle
+        let paths = f.paths
+        let client = SteamBottle.arm64ClientDir(paths: paths, runtime: "cx-27")
+        try fm.createDirectory(at: client, withIntermediateDirectories: true)
+        try PEFixture.header(machine: 0x014c).write(to: bottle.steamExecutable)   // the 32-bit bootstrapper
+        let starts = LockedBox(0)
+        f.fake.onRun = { inv in
+            guard inv.detached else { return }
+            starts.set(starts.value + 1)
+            // Each start updates and commits: the win32 client first, then the win64 one with a 64-bit steam.exe.
+            paths.createWarmedSteamClient(in: paths.steamBottleARM64(runtime: "cx-27"))
+            if starts.value == 1 { try? PEFixture.header(machine: 0x014c).write(to: bottle.steamExecutable) }
+            else { try? PEFixture.header(machine: 0x8664).write(to: bottle.steamExecutable) }
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+            let line = "[\(formatter.string(from: Date().addingTimeInterval(10)))] Committing NTFS transaction\n"
+            try? FileManager.default.createDirectory(at: bottle.bootstrapLog.deletingLastPathComponent(),
+                                                     withIntermediateDirectories: true)
+            try? line.write(to: bottle.bootstrapLog, atomically: true, encoding: .utf8)
+        }
+        await session.warmUpUpdate { _ in }
+
+        #expect(starts.value == 2)
+        let stops = f.fake.invocations.filter { $0.arguments == ["-k"] }
+        #expect(stops.count == 2)
+        #expect(stops.allSatisfy { $0.environment["WINEPREFIX"] == arm.prefix.path })
+    }
+
+    @Test("Show in Finder selects the bottle, else the nearest folder of it that exists")
+    func finderTarget() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let root = tmp.url.appendingPathComponent("Silo/SteamBottleARM64")
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        #expect(SteamBottleViewModel.finderTarget(for: root.appendingPathComponent("cx-27")).path == root.path)
+        try fm.createDirectory(at: root.appendingPathComponent("cx-27"), withIntermediateDirectories: true)
+        #expect(SteamBottleViewModel.finderTarget(for: root.appendingPathComponent("cx-27")).lastPathComponent == "cx-27")
+    }
 }

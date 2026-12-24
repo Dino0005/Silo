@@ -82,6 +82,8 @@ public struct SteamBottle: Sendable {
 
     /// The bottle's Wine prefix.
     public var prefix: URL { prefixDir }
+    /// The bottle's client log (Settings → Bottle log).
+    public var logURL: URL { log }
 
     /// Steam is installed in the bottle once `steam.exe` exists.
     public var isSteamInstalled: Bool { fileManager.fileExists(atPath: exe.path) }
@@ -891,6 +893,16 @@ public struct SteamBottle: Sendable {
             _ = try? await runner.run(
                 executable: wine, arguments: ["taskkill", "/F", "/IM", image],
                 environment: steamEnvironment(wine: wine), currentDirectory: clientDir)
+        }
+    }
+
+    /// Stop every process in the bottle (`wineserver -k`) and wait for its wineserver to exit (`-w`) — for a client
+    /// `taskkill` can't reach: the ARM64 Wine's hung bootstrapper (`SteamClientSession.warmUpUpdate`).
+    func stopWineServer(wine: URL) async {
+        let server = WineRuntimeLayout(wineBinary: wine).wineserver
+        for argument in ["-k", "-w"] {
+            _ = try? await runner.run(executable: server, arguments: [argument], environment: steamEnvironment(wine: wine),
+                                      currentDirectory: prefixDir)
         }
     }
 

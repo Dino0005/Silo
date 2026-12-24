@@ -85,8 +85,12 @@ public final class SteamBottleViewModel {
                 status = "Set up Wine first."; return
             }
             // Step 3: download the Steam installer up front so a network failure surfaces before booting.
-            status = "Downloading Steam…"
-            _ = try await bottle.downloadSteamInstaller()
+            // Not when Steam is already there: the installer only runs for a missing client (and is deleted once it
+            // has), so a re-run of Set up downloaded it again for nothing and left it in the bottle.
+            if !bottle.isSteamInstalled {
+                status = "Downloading Steam…"
+                _ = try await bottle.downloadSteamInstaller()
+            }
             // Step 4: create the bottle.
             status = "Creating bottle…"
             try await bottle.provision(wine: wine)
@@ -215,6 +219,18 @@ public final class SteamBottleViewModel {
     /// The ARM64 Wine's Steam client when Settings chose one (`GameLibraryViewModel.arm64Session`); AppEnvironment
     /// wires it. nil = the Intel bottle's client.
     var arm64Session: @MainActor () -> SteamClientSession? = { nil }
+    /// The bottle Settings → Steam acts on: the ARM64 Wine's when one is chosen. For button actions, not view bodies
+    /// (`arm64Session` makes and caches a session).
+    public var actingBottle: SteamBottle { (arm64Session() ?? session).bottle }
+
+    /// What Show in Finder selects: the bottle, else the nearest folder of it that exists (a bottle not set up yet —
+    /// selecting a missing folder did nothing at all). Pure.
+    nonisolated static func finderTarget(for prefix: URL, fileManager: FileManager = .default) -> URL {
+        var url = prefix
+        while !fileManager.fileExists(atPath: url.path), url.pathComponents.count > 1 { url.deleteLastPathComponent() }
+        return url
+    }
+
     /// Whether Settings chose an ARM64 Wine for Windows Steam — read by `canSetUp` in view bodies, so it only reads
     /// the config (`arm64Session` makes and caches a session). AppEnvironment wires it.
     var arm64Chosen: @MainActor () -> Bool = { false }

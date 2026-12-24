@@ -145,7 +145,7 @@ struct GeneralSettingsView: View {
         Section {
             SteamBottleControls(
                 bottle: env.steamBottleVM,
-                logWindowTitle: "Steam Bottle — Log", logURL: env.paths.steamBottleLog)
+                logWindowTitle: "Steam Bottle — Log")
             if !env.runtime.installedARM64.isEmpty { steamARM64Rows }
         } header: {
             Text("Steam bottle")
@@ -351,7 +351,6 @@ struct SteamBottleControls: View {
     let bottle: SteamBottleViewModel
     /// Title of the log window — kept distinct so open log windows are identifiable.
     let logWindowTitle: String
-    let logURL: URL
 
     var body: some View {
         // Each row as in System Settings: what it is and what it does on the left, a short button on the right.
@@ -378,7 +377,7 @@ struct SteamBottleControls: View {
         }
         LabeledContent {
             Button("Open") {
-                openWindow(id: LogTarget.windowID, value: LogTarget(title: logWindowTitle, url: logURL))
+                openWindow(id: LogTarget.windowID, value: LogTarget(title: logWindowTitle, url: bottle.actingBottle.logURL))
             }
         } label: {
             Text("Bottle log")
@@ -415,7 +414,8 @@ struct SteamBottleControls: View {
         }
         LabeledContent {
             Button("Show in Finder") {
-                NSWorkspace.shared.activateFileViewerSelecting([env.paths.steamBottle])
+                // The bottle Settings acts on (the ARM64 Wine's when chosen), as the buttons above.
+                NSWorkspace.shared.activateFileViewerSelecting([SteamBottleViewModel.finderTarget(for: bottle.actingBottle.prefix)])
             }
         } label: {
             Text("Bottle folder")

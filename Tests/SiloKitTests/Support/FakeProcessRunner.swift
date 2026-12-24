@@ -78,7 +78,7 @@ final class FakeProcessRunner: ProcessRunning, @unchecked Sendable {
         // Simulate Steam teardown: `steam.exe -shutdown` and `taskkill /F` kill the running (spawned) Steam
         // processes, mirroring the real runner. Without this the warm-up's post-download shutdown/force-quit
         // would wait out its full failsafe against fake PIDs that never die (a 25s+ per-test hang).
-        let killsSpawned = arguments.contains("-shutdown") || arguments.first == "taskkill"
+        let killsSpawned = arguments.contains("-shutdown") || arguments.first == "taskkill" || arguments == ["-k"]
         let (hook, result): (((Invocation) -> Void)?, ProcessResult) =
             lock.withLock {
                 _invocations.append(invocation)

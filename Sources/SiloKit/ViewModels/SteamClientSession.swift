@@ -204,6 +204,7 @@ public final class SteamClientSession {
     var warmUpCefSettleSeconds: Double = 6       // CEF dir set unchanged this long ⇒ client finished creating them
     var warmUpBringUpTimeout: Double = 90        // cap on the post-download client bring-up
     var warmUpForceQuitSettle: Double = 2        // pause after force-quit for the wineserver to reap the procs
+    var warmUpMaxUpdateRounds = 3                // ARM64: Steam restarts Silo does after an update (see warmUpUpdate)
 
     func warmUpUpdate(onProgress: @escaping @MainActor (WarmUpPhase) -> Void) async {
         guard let wine = wineBinary, !bottle.isClientFullyDownloaded else { return }
@@ -215,7 +216,8 @@ public final class SteamClientSession {
         try? await Task.sleep(for: .seconds(warmUpForceQuitSettle))
         onProgress(.downloading)
         bottle.resetLog()   // so `committed` reflects THIS run, not a stale marker from a prior setup
-        let started = Date()
+        var started = Date()
+        var updateRounds = 0
         var elapsed = 0.0
         var pid = try? await bottle.launchForUpdate(wine: wine, arm64: arm64?.launch)
         var relaunches = 0
@@ -229,6 +231,23 @@ public final class SteamClientSession {
             // whole download→install→commit; the files appear mid-download, so their presence alone lies).
             if bottle.isUpdateCommitted(since: started) && bottle.isClientFullyDownloaded {
                 onProgress(.finishing)
+                // On an ARM64 Wine the 32-bit bootstrapper never gets past "Update complete, starting Steam": it
+                // hangs restarting itself (measured 2026-12-24, a fresh bottle on CrossOver Preview 41531, both
+                // times — after the win32 client, then after the win64 one, which brings a 64-bit steam.exe).
+                // So Silo stops the bottle and starts Steam again itself, once per update, until steam.exe is no
+                // longer the 32-bit bootstrapper; the third start reached the login. No CEF bring-up: that is for
+                // Silo's webhelper wrapper, and an ARM64 Wine runs Steam's own webhelper.
+                if arm64 != nil {
+                    await bottle.stopWineServer(wine: wine)
+                    try? await Task.sleep(for: .seconds(warmUpForceQuitSettle))
+                    guard WindowsExecutable.is32Bit(bottle.steamExecutable), updateRounds < warmUpMaxUpdateRounds
+                    else { return }
+                    updateRounds += 1
+                    started = Date()
+                    bottle.resetLog()
+                    pid = try? await bottle.launchForUpdate(wine: wine, arm64: arm64?.launch)
+                    continue
+                }
                 // The download is committed, but the client creates its runtime CEF dir (e.g. cef.win64 —
                 // the one Steam's login UI actually uses) only on its FIRST full run, a beat AFTER the
                 // update. Shutting down + wrapping now would miss it, so the webhelper Steam runs stays
