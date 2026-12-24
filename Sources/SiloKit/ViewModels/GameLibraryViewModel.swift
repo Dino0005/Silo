@@ -645,8 +645,9 @@ public final class GameLibraryViewModel {
     /// `play` with Windows Steam on an ARM64 Wine: the game in that client's bottle (`SteamClientARM64`), on the same
     /// Wine, from its own copy of the Wine's `wine.app` (its name and icon in the Dock, as for a manual game on it).
     /// The Wine picks its own arm64 D3DMetal or DXMT (`CX_GRAPHICS_BACKEND`), 32-bit DXMT included; Valve's client
-    /// in the bottle serves Steamworks, so no bridge is staged. Not here (yet): the Media Foundation bottle, the
-    /// learned DXMT hint (learned on the Intel Wine — Automatic is the pure forward choice), a per-game emulator.
+    /// in the bottle serves Steamworks, so no bridge is staged. The x86 emulator is the game's (its settings), else the
+    /// client's. Not here (yet): the Media Foundation bottle, the learned DXMT hint (learned on the Intel Wine —
+    /// Automatic is the pure forward choice).
     private func playWithARM64Steam(_ game: SteamApp, config: GameConfig, session arm: SteamClientSession,
                                     runtime: String) async {
         // One account, one client: never beside the Intel bottle's.
@@ -695,7 +696,8 @@ public final class GameLibraryViewModel {
             setStatus(String(localized: "\(game.name) needs Steam, which couldn't start\(why)."))
             return
         }
-        let launch = SteamClientARM64.gameLaunch(graphics: chosen, emulator: client.emulator, is32Bit: is32)
+        let launch = SteamClientARM64.gameLaunch(graphics: chosen, gameEmulator: config.x86Emulator,
+                                                 clientEmulator: client.emulator, is32Bit: is32)
         var launchConfig = config
         launchConfig.envFlags.extra.merge(launch.environment) { $1 }
         do {

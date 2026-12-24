@@ -132,6 +132,28 @@ struct GameSettingsSheet: View {
                 }
             }
 
+            // Windows Steam on an ARM64 Wine (Settings → General): Silo's Play runs the game there, on the emulator chosen
+            // here, else Steam's. Shown unless the Wine section above already offers the same picker.
+            if let steamWine = env.backendSettings.config.steamARM64Runtime,
+               env.runtime.installedARM64.contains(steamWine),
+               !(NativeSteamSetup(paths: env.paths).isEnabled
+                 && vm.config.wineRuntimeName.map(env.runtime.installedARM64.contains) == true) {
+                let steamEmulator = env.backendSettings.config.steamARM64Emulator ?? .fex
+                let emulator = Binding(get: { vm.config.x86Emulator ?? steamEmulator },
+                                       set: { vm.config.x86Emulator = $0 })
+                Section {
+                    Picker("x86 emulator", selection: emulator) {
+                        ForEach(X86Emulator.allCases) { Text(verbatim: $0.displayName).tag($0) }
+                    }
+                    .gamepadOption("x86 emulator", selection: emulator, choices: X86Emulator.allCases)
+                } header: {
+                    Text("Windows Steam on ARM64")
+                } footer: {
+                    Text("Windows Steam runs on an ARM64 Wine, so Silo starts this game there, translated by this x86 emulator (by default the one set for Windows Steam). 32-bit games always use FEX. Takes effect next launch.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+
             // Silo's own Play always starts a Steam game in its Windows Steam bottle, on MSync; only Steam for
             // macOS honours the choice.
             PerformanceFlagsSection(flags: $vm.config.envFlags, graphics: vm.config.graphics,

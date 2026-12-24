@@ -208,17 +208,29 @@ struct SteamClientARM64Tests {
         #expect(dir != client.appDirectory)
     }
 
-    @Test("A game's launch: the Wine's backend, the client's emulator; a 32-bit game always on FEX")
+    @Test("A game's launch: the Wine's backend; the game's emulator, else the client's; a 32-bit game always on FEX")
     func gameLaunch() {
-        let gptkFEX = SteamClientARM64.gameLaunch(graphics: .gptk, emulator: .fex, is32Bit: false)
+        let gptkFEX = SteamClientARM64.gameLaunch(graphics: .gptk, gameEmulator: nil, clientEmulator: .fex, is32Bit: false)
         #expect(gptkFEX.environment == ["CX_GRAPHICS_BACKEND": "d3dmetal"])
         #expect(!gptkFEX.fourKPages)
 
-        let dxmtCross = SteamClientARM64.gameLaunch(graphics: .dxmt, emulator: .crossArch, is32Bit: false)
+        let dxmtCross = SteamClientARM64.gameLaunch(graphics: .dxmt, gameEmulator: nil, clientEmulator: .crossArch,
+                                                    is32Bit: false)
         #expect(dxmtCross.environment == ["CX_GRAPHICS_BACKEND": "dxmt", "CX_X86_EMULATOR": "crossarch"])
         #expect(dxmtCross.fourKPages)
 
-        let old = SteamClientARM64.gameLaunch(graphics: .dxmt, emulator: .crossArch, is32Bit: true)
+        // RE9: CrossArchitecture in its settings, the client on FEX.
+        let game = SteamClientARM64.gameLaunch(graphics: .gptk, gameEmulator: .crossArch, clientEmulator: .fex,
+                                               is32Bit: false)
+        #expect(game.environment["CX_X86_EMULATOR"] == "crossarch")
+        #expect(game.fourKPages)
+        let gameFEX = SteamClientARM64.gameLaunch(graphics: .gptk, gameEmulator: .fex, clientEmulator: .crossArch,
+                                                  is32Bit: false)
+        #expect(gameFEX.environment["CX_X86_EMULATOR"] == nil)
+        #expect(!gameFEX.fourKPages)
+
+        let old = SteamClientARM64.gameLaunch(graphics: .dxmt, gameEmulator: .crossArch, clientEmulator: .crossArch,
+                                              is32Bit: true)
         #expect(old.environment == ["CX_GRAPHICS_BACKEND": "dxmt"])
         #expect(!old.fourKPages)
     }

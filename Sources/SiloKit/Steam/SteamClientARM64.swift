@@ -128,12 +128,14 @@ public struct SteamClientARM64: Sendable {
     static func gameID(_ appID: Int) -> String { "winsteam-\(appID)" }
 
     /// What a game started with this client adds to its launch: the Wine's graphics backend (`CX_GRAPHICS_BACKEND`,
-    /// the Wine picks its own modules) and the client's x86 emulator. A 32-bit game always runs on FEX, whatever the
+    /// the Wine picks its own modules) and the x86 emulator — the game's own when its settings chose one (RE9 needs
+    /// CrossArchitecture: on FEX it died at start, "nested exception on signal stack", 2026-12-24), else the
+    /// client's. A 32-bit game always runs on FEX, whatever the
     /// choice — CrossArchitecture translates x86_64 only (measured 2026-12-23: the client's 32-bit Steam Client
     /// Service loads `libwow64fex.so` under CrossArchitecture too) — so it needs no 4 KB pages.
-    static func gameLaunch(graphics: GraphicsBackend, emulator: X86Emulator, is32Bit: Bool)
-        -> (environment: [String: String], fourKPages: Bool) {
-        let emulator = is32Bit ? X86Emulator.fex : emulator
+    static func gameLaunch(graphics: GraphicsBackend, gameEmulator: X86Emulator?, clientEmulator: X86Emulator,
+                           is32Bit: Bool) -> (environment: [String: String], fourKPages: Bool) {
+        let emulator = is32Bit ? X86Emulator.fex : gameEmulator ?? clientEmulator
         var environment = ["CX_GRAPHICS_BACKEND": BackendConfig.arm64GraphicsBackend(graphics)]
         if let value = emulator.cxValue { environment["CX_X86_EMULATOR"] = value }
         return (environment, emulator.needs4KPages)
