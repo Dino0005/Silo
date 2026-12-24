@@ -129,9 +129,31 @@ public struct SteamBottle: Sendable {
     /// after downloading, extracting, and committing the NTFS transaction (verified in a real run) — that's
     /// the definitive "the client is installed" signal the warm-up waits for before shutting Steam down;
     /// interrupting any EARLIER rolls the half-applied update all the way back.
-    func isUpdateCommitted() -> Bool {
-        guard let text = try? String(contentsOf: log, encoding: .utf8) else { return false }
-        return text.contains("Update complete")
+    ///
+    /// `Update complete` is English only, though: an Italian client logs "Aggiornamento completato" there, so on a Mac
+    /// set to Italian the warm-up waited out its 20 minutes over a committed client (measured 2026-12-24, a fresh
+    /// ARM64 bottle — and the console copy in Silo's log had stopped mid-download anyway). Steam's own
+    /// `bootstrap_log.txt` is read too, for its `Committing NTFS transaction` line — English in every language (see
+    /// `lastUpdateRestart`) — when dated from `since` on: that file outlives every run.
+    func isUpdateCommitted(since start: Date? = nil) -> Bool {
+        if let text = try? String(contentsOf: log, encoding: .utf8), text.contains("Update complete") { return true }
+        guard let start, let text = try? String(contentsOf: bootstrapLog, encoding: .utf8),
+              let commit = Self.lastCommit(bootstrapLog: text) else { return false }
+        return commit >= start.addingTimeInterval(-5)   // the log's times are whole seconds
+    }
+
+    /// Pure: when Steam last committed a client update, from its bootstrap log; nil without one.
+    static func lastCommit(bootstrapLog text: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        var commit: Date?
+        for line in text.split(whereSeparator: \.isNewline) where line.contains("Committing NTFS transaction") {
+            guard line.hasPrefix("["), line.count > 21,
+                  let date = formatter.date(from: String(line.dropFirst().prefix(19))) else { continue }
+            commit = date
+        }
+        return commit
     }
 
     // MARK: - Provision + install

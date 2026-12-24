@@ -215,6 +215,7 @@ public final class SteamClientSession {
         try? await Task.sleep(for: .seconds(warmUpForceQuitSettle))
         onProgress(.downloading)
         bottle.resetLog()   // so `committed` reflects THIS run, not a stale marker from a prior setup
+        let started = Date()
         var elapsed = 0.0
         var pid = try? await bottle.launchForUpdate(wine: wine, arm64: arm64?.launch)
         var relaunches = 0
@@ -226,7 +227,7 @@ public final class SteamClientSession {
             // complete"). Only now is it safe to shut Steam down — earlier interrupts a half-applied update
             // and Steam rolls it all back. This is the ONE reliable "done" signal (a single launch does the
             // whole download→install→commit; the files appear mid-download, so their presence alone lies).
-            if bottle.isUpdateCommitted() && bottle.isClientFullyDownloaded {
+            if bottle.isUpdateCommitted(since: started) && bottle.isClientFullyDownloaded {
                 onProgress(.finishing)
                 // The download is committed, but the client creates its runtime CEF dir (e.g. cef.win64 —
                 // the one Steam's login UI actually uses) only on its FIRST full run, a beat AFTER the
