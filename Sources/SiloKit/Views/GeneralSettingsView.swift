@@ -152,7 +152,7 @@ struct GeneralSettingsView: View {
         }
     }
 
-    /// Windows Steam on an imported ARM64 Wine (experimental): "Open Steam" starts the client in a bottle of its own
+    /// Windows Steam on an imported ARM64 Wine (experimental): "Open Steam" and Play start the client in a bottle of its own
     /// for that Wine, copied from the Intel one the first time (`SteamClientARM64`).
     @ViewBuilder private var steamARM64Rows: some View {
         Picker(selection: Binding(
@@ -167,7 +167,7 @@ struct GeneralSettingsView: View {
             }
         } label: {
             Text("Windows Steam's Wine")
-            SettingsDescription("An ARM64 Wine runs Windows Steam in a bottle of its own, copied from this one the first time (sign-in included); this bottle stays as it is. Games started from Windows Steam still run on the default Wine, so quit Steam on the ARM64 Wine before playing them from Silo.")
+            SettingsDescription("An ARM64 Wine runs Windows Steam in a bottle of its own, copied from this one the first time (sign-in included); this bottle stays as it is. Silo then starts Windows Steam games there too, on the same Wine and x86 emulator (32-bit games always on FEX).")
         }
         if let name = env.backendSettings.config.steamARM64Runtime, env.runtime.installedARM64.contains(name) {
             Picker("x86 emulator", selection: Binding(

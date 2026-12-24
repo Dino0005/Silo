@@ -116,6 +116,29 @@ public struct SteamClientARM64: Sendable {
         return done
     }
 
+    // MARK: - Games started with this client
+
+    /// The copy of the Wine a Steam game started with this client runs from (`ARM64GameApp`, named after the game).
+    /// Not the `steam-<appID>` copy a launch from Steam for macOS uses: that one carries lsteamclient staged as a
+    /// builtin `steamclient64` (`NativeSteamARM64.stageBridge`), and here the game has to load Valve's client.
+    public func gameDirectory(appID: Int) -> URL {
+        ARM64GameApp.directory(runtimesARM64Dir: paths.runtimesARM64Dir, runtime: runtime, gameID: Self.gameID(appID))
+    }
+
+    static func gameID(_ appID: Int) -> String { "winsteam-\(appID)" }
+
+    /// What a game started with this client adds to its launch: the Wine's graphics backend (`CX_GRAPHICS_BACKEND`,
+    /// the Wine picks its own modules) and the client's x86 emulator. A 32-bit game always runs on FEX, whatever the
+    /// choice — CrossArchitecture translates x86_64 only (measured 2026-12-23: the client's 32-bit Steam Client
+    /// Service loads `libwow64fex.so` under CrossArchitecture too) — so it needs no 4 KB pages.
+    static func gameLaunch(graphics: GraphicsBackend, emulator: X86Emulator, is32Bit: Bool)
+        -> (environment: [String: String], fourKPages: Bool) {
+        let emulator = is32Bit ? X86Emulator.fex : emulator
+        var environment = ["CX_GRAPHICS_BACKEND": BackendConfig.arm64GraphicsBackend(graphics)]
+        if let value = emulator.cxValue { environment["CX_X86_EMULATOR"] = value }
+        return (environment, emulator.needs4KPages)
+    }
+
     /// How `SteamBottle.launchSteam` starts the client from the "Steam" copy.
     public var launch: SteamBottle.ARM64Launch { SteamBottle.ARM64Launch(loader: loader, emulator: emulator) }
 

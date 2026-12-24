@@ -194,4 +194,30 @@ struct SteamClientARM64Tests {
         #expect(spawn.environment["WINEDLLOVERRIDES"] == nil)
         #expect(fake.fourKPagesSpawns == 0)
     }
+
+    @Test("A game started with this client: its own Wine copy, apart from the Steam-for-macOS one")
+    func gameCopy() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (client, paths) = client(tmp, FakeProcessRunner())
+        let dir = client.gameDirectory(appID: 3764200)
+        #expect(dir.path.hasPrefix(paths.runtimesARM64Dir.appendingPathComponent(".games/cx-27").path))
+        #expect(dir.lastPathComponent == "winsteam-3764200")
+        #expect(dir.lastPathComponent != NativeSteamARM64.gameID(3764200))
+        #expect(dir != client.appDirectory)
+    }
+
+    @Test("A game's launch: the Wine's backend, the client's emulator; a 32-bit game always on FEX")
+    func gameLaunch() {
+        let gptkFEX = SteamClientARM64.gameLaunch(graphics: .gptk, emulator: .fex, is32Bit: false)
+        #expect(gptkFEX.environment == ["CX_GRAPHICS_BACKEND": "d3dmetal"])
+        #expect(!gptkFEX.fourKPages)
+
+        let dxmtCross = SteamClientARM64.gameLaunch(graphics: .dxmt, emulator: .crossArch, is32Bit: false)
+        #expect(dxmtCross.environment == ["CX_GRAPHICS_BACKEND": "dxmt", "CX_X86_EMULATOR": "crossarch"])
+        #expect(dxmtCross.fourKPages)
+
+        let old = SteamClientARM64.gameLaunch(graphics: .dxmt, emulator: .crossArch, is32Bit: true)
+        #expect(old.environment == ["CX_GRAPHICS_BACKEND": "dxmt"])
+        #expect(!old.fourKPages)
+    }
 }

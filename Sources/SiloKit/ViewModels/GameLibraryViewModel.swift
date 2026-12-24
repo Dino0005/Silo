@@ -162,12 +162,6 @@ public final class GameLibraryViewModel {
         return session
     }
 
-    /// Shown when a Steam game is played while the ARM64 Wine's Steam is open: games from Windows Steam still run in
-    /// the Intel bottle, whose client can't be signed in at the same time.
-    static var arm64SteamOpenMessage: String {
-        String(localized: "Windows Steam is open on the ARM64 Wine. Quit it to play Windows Steam games from Silo: they still run on the Intel Wine.")
-    }
-
     /// True while a bottles-location move is in progress (AppEnvironment wires this to `bottles.busy`).
     /// Launches are refused then — the move copies the prefixes off-volume and deletes the originals, so
     /// launching into the old root would orphan the process onto deleted files and corrupt the copy.
@@ -496,6 +490,12 @@ public final class GameLibraryViewModel {
             return
         }
         let config = await configStore.load().config(for: game.appID)
+        // With Windows Steam on an ARM64 Wine (Settings → Steam), its games run there too: Steamworks is
+        // prefix-scoped, so a game has to share the bottle — and so the Wine — of the client it talks to.
+        if let arm = arm64Session, let runtime = backend.steamARM64Runtime {
+            await playWithARM64Steam(game, config: config, session: arm, runtime: runtime)
+            return
+        }
         let cfg = backend
         let dxmtConfigured = backend.libDir(for: .dxmt) != nil
         // Resolve the exe ONCE off-main (the install-dir scan can be a large walk) and read its bitness; pick
@@ -519,10 +519,6 @@ public final class GameLibraryViewModel {
             name: game.name, choice: config.graphics, chosen: chosen,
             is32: is32, dxmtConfigured: dxmtConfigured, dxmtSupports32Bit: cfg.dxmtSupports32Bit) {
             setStatus(refusal)
-            return
-        }
-        if arm64Session?.isRunning == true {
-            setStatus(Self.arm64SteamOpenMessage, actionable: true)
             return
         }
         do {
@@ -644,6 +640,88 @@ public final class GameLibraryViewModel {
         } catch {
             setStatus(String(localized: "\(game.name): \(Self.resolveMessage(error))"))
         }
+    }
+
+    /// `play` with Windows Steam on an ARM64 Wine: the game in that client's bottle (`SteamClientARM64`), on the same
+    /// Wine, from its own copy of the Wine's `wine.app` (its name and icon in the Dock, as for a manual game on it).
+    /// The Wine picks its own arm64 D3DMetal or DXMT (`CX_GRAPHICS_BACKEND`), 32-bit DXMT included; Valve's client
+    /// in the bottle serves Steamworks, so no bridge is staged. Not here (yet): the Media Foundation bottle, the
+    /// learned DXMT hint (learned on the Intel Wine — Automatic is the pure forward choice), a per-game emulator.
+    private func playWithARM64Steam(_ game: SteamApp, config: GameConfig, session arm: SteamClientSession,
+                                    runtime: String) async {
+        // One account, one client: never beside the Intel bottle's.
+        if session.isRunning || mfSession.isRunning {
+            setStatus(String(localized: "Windows Steam is running on the Intel Wine. Quit it first to play on the ARM64 Wine."),
+                      actionable: true)
+            return
+        }
+        let client = SteamClientARM64(runtime: runtime, emulator: backend.steamARM64Emulator ?? .fex,
+                                      paths: paths, runner: SystemProcessRunner())
+        let (exe, is32): (URL?, Bool) = await Task.detached { [orchestrator] in
+            let exe = orchestrator.resolvedExecutable(app: game, config: config)
+            return (exe, exe.map { WindowsExecutable.is32Bit($0) } ?? false)
+        }.value
+        let chosen = BackendChooser.choose(config.graphics, is32Bit: is32)
+        if let refusal = Self.bitnessRefusal(
+            name: game.name, choice: config.graphics, chosen: chosen,
+            is32: is32, dxmtConfigured: true, dxmtSupports32Bit: true) {
+            setStatus(refusal)
+            return
+        }
+        guard let exe else {
+            setStatus(String(localized: "\(game.name): \(Self.resolveMessage(LaunchOrchestrator.LaunchError.executableNotFound(game.installURL)))"))
+            return
+        }
+        // The game's copy of the Wine, made (or brought up to date with the Wine) off-main.
+        let runtimeRoot = client.runtimeRoot, gameDir = client.gameDirectory(appID: game.appID), name = game.name
+        let wine: URL
+        do {
+            wine = try await Task.detached(priority: .userInitiated) {
+                try CrossOverWineImporter.adaptARM64Layout(runtimeRoot)
+                let icon = (try? Data(contentsOf: exe, options: .mappedIfSafe)).flatMap(PEIcon.icoData(fromExecutable:))
+                return try ARM64GameApp.prepare(runtimeRoot: runtimeRoot, at: gameDir, name: name,
+                                                id: String(game.appID), iconICO: icon)
+            }.value
+        } catch {
+            setStatus(String(localized:
+                "Couldn't prepare \(game.name)'s ARM64 Wine: \((error as NSError).localizedDescription)"))
+            return
+        }
+        if !arm.isRunning || arm.isLaunching {
+            setStatus(String(localized: "Starting Steam for \(game.name)…"), sticky: true)
+        }
+        guard await arm.ensureReadyForGame() else {
+            let why = arm.launchError.map { ": \($0)" } ?? ""
+            setStatus(String(localized: "\(game.name) needs Steam, which couldn't start\(why)."))
+            return
+        }
+        let launch = SteamClientARM64.gameLaunch(graphics: chosen, emulator: client.emulator, is32Bit: is32)
+        var launchConfig = config
+        launchConfig.envFlags.extra.merge(launch.environment) { $1 }
+        do {
+            try await orchestrator.launchInBottle(
+                app: game, config: launchConfig, backend: backend.usingARM64Wine(name: runtime, binary: wine),
+                graphics: chosen, wine: wine, prefix: client.prefix,
+                logURL: paths.log(forAppID: game.appID), gameExe: exe,
+                spawnExecutable: ARM64GameApp.loader(in: gameDir), fourKPages: launch.fourKPages)
+        } catch {
+            setStatus(String(localized: "\(game.name): \(Self.resolveMessage(error))"))
+            return
+        }
+        let now = Date()
+        if (try? await configStore.updateGame(appID: game.appID, {
+            $0.lastPlayed = now
+            $0.executableIs32Bit = is32
+        })) != nil {
+            steamLastPlayed[game.appID] = now
+            setStatus(config.envFlags.mediaFoundationNative
+                ? String(localized: "Launched \(game.name) on the ARM64 Wine, without the Media Foundation bottle (not available there yet).")
+                : String(localized: "Launched \(game.name)."))
+        } else {
+            setStatus(String(localized: "Launched \(game.name) — play date not saved."))
+        }
+        watchGraphics(gameID(game), log: paths.log(forAppID: game.appID), name: game.name,
+                      backend: chosen, exe: exe, autoLearnAppID: nil)
     }
 
     /// Open `winecfg` for the Steam bottle prefix (prefix-wide, so not per-game).
