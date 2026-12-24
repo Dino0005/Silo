@@ -278,4 +278,24 @@ struct SteamClientARM64SessionTests {
         try fm.createDirectory(at: root.appendingPathComponent("cx-27"), withIntermediateDirectories: true)
         #expect(SteamBottleViewModel.finderTarget(for: root.appendingPathComponent("cx-27")).lastPathComponent == "cx-27")
     }
+
+    @Test("Repair opens its Wine tools in the ARM64 client's bottle, with the client's copy of the Wine")
+    func repairToolsFollowTheChoice() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let f = make(tmp, arm64Runtime: nil)
+        #expect(await settings(f).arm64ToolTarget() == nil)   // the Intel bottle: AppEnvironment resolves it
+        try installRuntime(tmp)
+        let g = make(tmp)
+        let settings = settings(g)
+        let arm = try #require(g.vm.arm64Session?.arm64)
+        let target = try #require(await settings.arm64ToolTarget())
+        #expect(target.prefix == arm.prefix)
+        #expect(target.wine == arm.wine)
+        #expect(fm.fileExists(atPath: arm.loader.path))   // the copy was made
+        // Enabled without an Intel Wine once the ARM64 client is set up.
+        #expect(!settings.canOpenWineTools)
+        g.paths.createWarmedSteamClient(in: arm.prefix)
+        await settings.refreshInstalled()
+        #expect(settings.canOpenWineTools)
+    }
 }

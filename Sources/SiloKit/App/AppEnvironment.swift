@@ -752,6 +752,11 @@ public final class AppEnvironment {
     public func openWineTool(
         _ tool: String, arguments: [String] = [], mediaFoundation: Bool = false
     ) async {
+        // With an ARM64 Wine chosen for Windows Steam, Settings → Steam acts on that client's bottle — Repair too.
+        if !mediaFoundation, let arm64 = await steamBottleVM.arm64ToolTarget() {
+            await orchestrator.runWineTool(tool, arguments: arguments, prefix: arm64.prefix, wine: arm64.wine)
+            return
+        }
         guard let ctx = try? BottleResolver(paths: paths)
             .steamTool(config: backendSettings.config, mediaFoundation: mediaFoundation) else { return }
         await orchestrator.runWineTool(tool, arguments: arguments,

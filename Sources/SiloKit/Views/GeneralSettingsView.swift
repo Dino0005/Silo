@@ -407,7 +407,7 @@ struct SteamBottleControls: View {
                 }
             }
             .fixedSize()
-            .disabled(env.wineBinary == nil || !bottle.steamInstalled)
+            .disabled(!bottle.canOpenWineTools)
         } label: {
             Text("Repair")
             SettingsDescription("Settings panels opened inside the bottle: Wine's configuration, the Windows registry, the Control Panel, and the game controllers the bottle sees.")

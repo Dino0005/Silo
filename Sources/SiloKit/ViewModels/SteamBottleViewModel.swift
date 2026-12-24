@@ -231,6 +231,21 @@ public final class SteamBottleViewModel {
         return url
     }
 
+    /// Where Settings → Steam → Repair opens its Wine tools when an ARM64 Wine is chosen for Windows Steam: that
+    /// client's bottle, run by its "Steam" copy of the Wine (made first when the client hasn't started yet). nil for
+    /// the Intel bottle — `AppEnvironment.openWineTool` resolves that one.
+    func arm64ToolTarget() async -> (prefix: URL, wine: URL)? {
+        guard let target = arm64Session(), let client = target.arm64 else { return nil }
+        let steamExe = target.bottle.steamExecutable
+        guard let wine = try? await Task.detached(priority: .userInitiated, operation: {
+            try client.prepareWine(steamExe: steamExe)
+        }).value else { return nil }
+        return (client.prefix, wine)
+    }
+
+    /// Whether Repair's Wine tools have a bottle to open on: a set-up client, and a Wine to run them.
+    public var canOpenWineTools: Bool { steamInstalled && (wineBinary != nil || arm64Chosen()) }
+
     /// Whether Settings chose an ARM64 Wine for Windows Steam — read by `canSetUp` in view bodies, so it only reads
     /// the config (`arm64Session` makes and caches a session). AppEnvironment wires it.
     var arm64Chosen: @MainActor () -> Bool = { false }
