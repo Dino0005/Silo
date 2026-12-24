@@ -32,6 +32,37 @@ public actor RuntimeManager {
         /// The release name/tag couldn't be reduced to a safe single path component (path-traversal
         /// attempt, e.g. a release literally named `../../evil`). See `safeRuntimeComponent`.
         case unsafeRuntimeName(String)
+        /// A bottle made for the Wine being removed is running (its wineserver is up): nothing was removed.
+        case bottleInUse(String)
+    }
+
+    /// The bottles that exist only for the Wine `name`, so they go with it: Windows Steam's bottle on that ARM64 Wine
+    /// (`steamBottleARM64`), the bottle of games launched from Steam for macOS on it (`NativeSteamARM64`), and every
+    /// manual game's own copy for it (`<id>@<name>`). Left behind, they were never opened again — the 41428 Preview's
+    /// came to 9 GB (2026-12-24). A bottle shared across Wines (the Steam bottle, a manual game's own) is never here.
+    static func bottles(ofWine name: String, paths: AppPaths, fileManager: FileManager = .default) -> [URL] {
+        let manual = ((try? fileManager.contentsOfDirectory(atPath: paths.manualBottlesDir.path)) ?? [])
+            .filter { $0.hasSuffix("@\(name)") }
+            .sorted()
+            .map { paths.manualBottlesDir.appendingPathComponent($0, isDirectory: true) }
+        let steam = [paths.steamBottleARM64(runtime: name),
+                     paths.bottlesRoot.appendingPathComponent("SteamNativeARM64/\(name)", isDirectory: true)]
+        return (steam + manual).filter { fileManager.fileExists(atPath: $0.path) }
+    }
+
+    /// `bottles(ofWine:)` for this manager's paths.
+    public func bottlesOwned(byWine name: String) -> [URL] {
+        guard let safe = Self.safeRuntimeComponent(name) else { return [] }
+        return Self.bottles(ofWine: safe, paths: paths, fileManager: fileManager)
+    }
+
+    /// Delete `bottles(ofWine:)` — all or none: refused while any of them runs.
+    private func removeBottles(ofWine name: String) throws {
+        let bottles = Self.bottles(ofWine: name, paths: paths, fileManager: fileManager)
+        if let live = bottles.first(where: { WineServerProbe.isLive(prefix: $0, fileManager: fileManager) }) {
+            throw RuntimeError.bottleInUse(live.lastPathComponent)
+        }
+        for bottle in bottles { try fileManager.removeItem(at: bottle) }
     }
 
     /// A release tag is a flat label, never a path. Reduce it to a single safe path component
@@ -59,11 +90,12 @@ public actor RuntimeManager {
         return names.filter { !$0.hasPrefix(".") }.sorted(by: >)
     }
 
-    /// Remove an imported ARM64 Wine and the per-game copies derived from it (`.games/<name>`, a clone of the
-    /// Wine per game — dead weight once the Wine is gone). Bottles are left alone, as for an Intel Wine: they hold
-    /// game data.
+    /// Remove an imported ARM64 Wine, the per-game copies derived from it (`.games/<name>`, a clone of the Wine per
+    /// game — dead weight once the Wine is gone) and the bottles made only for it (`bottles(ofWine:)`; the caller
+    /// asks first, they hold that Wine's Steam sign-in and the saves of games played there).
     public func removeARM64(name: String) throws {
         let safe = try Self.requireSafeComponent(name)
+        try removeBottles(ofWine: safe)
         let dir = paths.runtimesARM64Dir.appendingPathComponent(safe, isDirectory: true)
         if fileManager.fileExists(atPath: dir.path) { try fileManager.removeItem(at: dir) }
         let copies = paths.runtimesARM64Dir.appendingPathComponent(".games", isDirectory: true)
@@ -373,6 +405,8 @@ public actor RuntimeManager {
     /// untouched, so a clone whose base was removed can never be re-adopted — leaving it behind is
     /// permanent dead weight. (A launch re-derives a fresh clone from whatever base is current.)
     public func remove(name: String) throws {
+        // A manual game's own copy for this Wine (`bottles(ofWine:)`) goes with it — an Intel Wine has no other.
+        try removeBottles(ofWine: try Self.requireSafeComponent(name))
         let dir = paths.runtimesDir.appendingPathComponent(name, isDirectory: true)
         if fileManager.fileExists(atPath: dir.path) { try fileManager.removeItem(at: dir) }
         for backend in GraphicsBackend.allCases where backend != .gptk {

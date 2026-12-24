@@ -32,6 +32,8 @@ extension RuntimeManager.RuntimeError: LocalizedError {
             String(localized: "The download has no published checksum, so it wasn't installed.")
         case .unsafeRuntimeName(let name):
             String(localized: "\"\(name)\" isn't a usable runtime name.")
+        case .bottleInUse(let bottle):
+            String(localized: "The bottle \(bottle) is running. Quit what runs in it, then remove the Wine again.")
         }
     }
 }

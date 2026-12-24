@@ -44,6 +44,7 @@ struct RuntimeInstallRow: View {
 struct RuntimeInstalledSection: View {
     let title: LocalizedStringKey
     @Bindable var vm: RuntimeViewModel
+    @ViewState private var removal: WineRemoval?
 
     var body: some View {
         Section(title) {
@@ -58,9 +59,50 @@ struct RuntimeInstalledSection: View {
                         isDefault: vm.isDefault(install),
                         canSetDefault: install.isUsable,
                         onSetDefault: { vm.setDefault(install) },
-                        onRemove: { Task { await vm.remove(install) } })
+                        onRemove: {
+                            Task {
+                                removal = await WineRemoval.ask(vm: vm, name: install.name, title: install.displayName) {
+                                    await vm.remove(install)
+                                }
+                            }
+                        })
                 }
             }
+        }
+        .wineRemovalConfirmation($removal)
+    }
+}
+
+/// A Wine removal waiting for the user's answer: the bottles made only for that Wine go with it
+/// (`RuntimeManager.bottles(ofWine:)`), and they hold saves and Steam's sign-in.
+struct WineRemoval: Identifiable {
+    let id = UUID()
+    let title: String
+    let bottles: [String]
+    let perform: @MainActor () async -> Void
+
+    /// Removes at once when the Wine has no bottles of its own (as before); otherwise returns the question to ask.
+    @MainActor
+    static func ask(vm: RuntimeViewModel, name: String, title: String,
+                    perform: @escaping @MainActor () async -> Void) async -> WineRemoval? {
+        let bottles = await vm.bottlesRemoved(with: name)
+        guard !bottles.isEmpty else { await perform(); return nil }
+        return WineRemoval(title: title, bottles: bottles, perform: perform)
+    }
+}
+
+extension View {
+    /// The question before a `WineRemoval`.
+    func wineRemovalConfirmation(_ removal: Binding<WineRemoval?>) -> some View {
+        // `presenting:` so the button gets the removal: SwiftUI clears the binding before a button's action runs.
+        confirmationDialog(Text("Remove \(removal.wrappedValue?.title ?? "")?"),
+                           isPresented: Binding(get: { removal.wrappedValue != nil },
+                                                set: { if !$0 { removal.wrappedValue = nil } }),
+                           titleVisibility: .visible, presenting: removal.wrappedValue) { pending in
+            Button("Remove", role: .destructive) { Task { await pending.perform() } }
+            Button("Cancel", role: .cancel) {}
+        } message: { pending in
+            Text("These bottles were made for this Wine and are deleted with it, together with the saves of the games played there:\n\(pending.bottles.joined(separator: "\n"))")
         }
     }
 }

@@ -631,3 +631,11 @@
 
 "Windows Steam on ARM64" = "Steam per Windows su ARM64";
 "Windows Steam runs on an ARM64 Wine, so Silo starts this game there, translated by this x86 emulator (by default the one set for Windows Steam). 32-bit games always use FEX. Takes effect next launch." = "Steam per Windows gira su un Wine ARM64, quindi Silo avvia lì questo gioco, tradotto da questo emulatore x86 (di norma quello impostato per Steam per Windows). I giochi a 32 bit usano sempre FEX. Vale dal prossimo avvio.";
+
+/* Removing a Wine deletes the bottles made only for it */
+"Windows Steam, with its sign-in" = "Steam per Windows, con il suo accesso";
+"The games started from Steam for macOS" = "I giochi avviati da Steam per macOS";
+"%@, its copy for this Wine" = "%@, la sua copia per questo Wine";
+"A manual game's copy for this Wine" = "La copia di un gioco aggiunto a mano per questo Wine";
+"The bottle %@ is running. Quit what runs in it, then remove the Wine again." = "La bottiglia %@ è in uso. Chiudi quello che ci gira, poi rimuovi di nuovo il Wine.";
+"These bottles were made for this Wine and are deleted with it, together with the saves of the games played there:\n%@" = "Queste bottiglie sono state create per questo Wine e vengono eliminate con lui, insieme ai salvataggi dei giochi usati lì:\n%@";

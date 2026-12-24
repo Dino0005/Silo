@@ -284,6 +284,29 @@ public final class RuntimeViewModel {
         }
     }
 
+    /// A manual game's name by id (AppEnvironment wires it), for the question before a removal.
+    public var manualGameName: (@MainActor (UUID) -> String?)?
+
+    /// What removing the Wine `name` also deletes (`RuntimeManager.bottles(ofWine:)`), one line per bottle; empty when
+    /// nothing — then the Wine goes without a question, as before.
+    public func bottlesRemoved(with name: String) async -> [String] {
+        let bottles = await manager.bottlesOwned(byWine: name)
+        return bottles.map { Self.describe(bottle: $0, gameName: manualGameName) }
+    }
+
+    /// Pure: how the removal question names a bottle.
+    static func describe(bottle: URL, gameName: (@MainActor (UUID) -> String?)?) -> String {
+        switch bottle.deletingLastPathComponent().lastPathComponent {
+        case "SteamBottleARM64": return String(localized: "Windows Steam, with its sign-in")
+        case "SteamNativeARM64": return String(localized: "The games started from Steam for macOS")
+        default:
+            let id = bottle.lastPathComponent.split(separator: "@").first.flatMap { UUID(uuidString: String($0)) }
+            let name = id.flatMap { gameName?($0) }
+            return name.map { String(localized: "\($0), its copy for this Wine") }
+                ?? String(localized: "A manual game's copy for this Wine")
+        }
+    }
+
     /// What is still set to an ARM64 Wine (`ARM64RuntimeUsage`) — wired by the app; nil = nothing checks.
     public var arm64Users: (@MainActor (String) async -> [String])?
 

@@ -226,6 +226,7 @@ public final class AppEnvironment {
         // fail with a dangling path, and onboarding would keep showing the step "Done".
         runtime.onDefaultRemoved = { [weak self] in Task { await self?.backendSettings.clearWineDefault() } }
         // An ARM64 Wine still set for a game or the Windows Steam client can't be removed (their launch would fail).
+        runtime.manualGameName = { [weak self] id in self?.gameLibrary.manualGames.first { $0.id == id }?.name }
         runtime.arm64Users = { [weak self] name in
             guard let self else { return [] }
             let state = await self.configStore.load()

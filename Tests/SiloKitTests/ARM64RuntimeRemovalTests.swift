@@ -63,4 +63,57 @@ struct ARM64RuntimeRemovalTests {
         }
         #expect(FileManager.default.fileExists(atPath: tmp.url.appendingPathComponent("Silo/keep.txt").path))
     }
+
+    @Test("Removing a Wine deletes the bottles made only for it, and keeps the shared ones and other Wines'")
+    func removesItsBottles() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let id = UUID()
+        try tmp.write("Silo/RuntimesARM64/\(arm64)/bin/wine", "x")
+        try tmp.write("Silo/SteamBottleARM64/\(arm64)/system.reg", "x")
+        try tmp.write("Silo/SteamBottleARM64/\(other)/system.reg", "x")
+        try tmp.write("Silo/SteamNativeARM64/\(arm64)/system.reg", "x")
+        try tmp.write("Silo/ManualBottles/\(id.uuidString)/system.reg", "x")
+        try tmp.write("Silo/ManualBottles/\(id.uuidString)@\(arm64)/system.reg", "x")
+        try tmp.write("Silo/ManualBottles/\(id.uuidString)@\(other)/system.reg", "x")
+        try tmp.write("Silo/ManualBottles/\(id.uuidString)@wine-crossover-27.0.0.41428/system.reg", "x")
+        try tmp.write("Silo/SteamBottle/system.reg", "x")
+        let paths = AppPaths(supportDir: tmp.url.appendingPathComponent("Silo"))
+        let manager = RuntimeManager(paths: paths, runner: FakeProcessRunner())
+
+        let owned = await manager.bottlesOwned(byWine: arm64).map(\.lastPathComponent)
+        #expect(owned == [arm64, arm64, "\(id.uuidString)@\(arm64)"])   // Windows Steam, Steam for macOS, the manual copy
+
+        try await manager.removeARM64(name: arm64)
+        let fm = FileManager.default
+        let root = tmp.url.appendingPathComponent("Silo")
+        for gone in ["SteamBottleARM64/\(arm64)", "SteamNativeARM64/\(arm64)", "ManualBottles/\(id.uuidString)@\(arm64)"] {
+            #expect(!fm.fileExists(atPath: root.appendingPathComponent(gone).path))
+        }
+        for kept in ["SteamBottleARM64/\(other)", "ManualBottles/\(id.uuidString)", "ManualBottles/\(id.uuidString)@\(other)",
+                     "ManualBottles/\(id.uuidString)@wine-crossover-27.0.0.41428", "SteamBottle"] {
+            #expect(fm.fileExists(atPath: root.appendingPathComponent(kept).path))
+        }
+
+        // An Intel Wine takes its manual copies along too.
+        try tmp.write("Silo/Runtimes/wine-crossover-27.0.0.41428/bin/wine64", "x")
+        try await manager.remove(name: "wine-crossover-27.0.0.41428")
+        #expect(!fm.fileExists(atPath: root.appendingPathComponent("ManualBottles/\(id.uuidString)@wine-crossover-27.0.0.41428").path))
+        #expect(fm.fileExists(atPath: root.appendingPathComponent("ManualBottles/\(id.uuidString)").path))
+    }
+
+    @MainActor
+    @Test("The removal question names each bottle: Windows Steam, Steam for macOS's games, a manual game by name")
+    func describesTheBottles() {
+        let id = UUID()
+        let names: @MainActor (UUID) -> String? = { $0 == id ? "Batman" : nil }
+        let root = URL(fileURLWithPath: "/s")
+        #expect(RuntimeViewModel.describe(bottle: root.appendingPathComponent("SteamBottleARM64/\(arm64)"), gameName: names)
+                == String(localized: "Windows Steam, with its sign-in"))
+        #expect(RuntimeViewModel.describe(bottle: root.appendingPathComponent("SteamNativeARM64/\(arm64)"), gameName: names)
+                == String(localized: "The games started from Steam for macOS"))
+        #expect(RuntimeViewModel.describe(bottle: root.appendingPathComponent("ManualBottles/\(id.uuidString)@\(arm64)"),
+                                          gameName: names).hasPrefix("Batman"))
+        #expect(RuntimeViewModel.describe(bottle: root.appendingPathComponent("ManualBottles/\(UUID().uuidString)@\(arm64)"),
+                                          gameName: names) == String(localized: "A manual game's copy for this Wine"))
+    }
 }

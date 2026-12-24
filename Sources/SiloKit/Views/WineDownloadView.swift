@@ -3,6 +3,7 @@ import SwiftUI
 /// The "Wine" tab: install the latest prebuilt Wine (from Silo's CI releases) and manage installs.
 struct WineDownloadView: View {
     @Environment(AppEnvironment.self) private var env
+    @ViewState private var removal: WineRemoval?
 
     var body: some View {
         @Bindable var vm = env.runtime
@@ -60,7 +61,11 @@ struct WineDownloadView: View {
                             Text(verbatim: name.replacingOccurrences(of: "-", with: " "))
                             Spacer()
                             Button(role: .destructive) {
-                                Task { await vm.removeARM64(name) }
+                                Task {
+                                    removal = await WineRemoval.ask(
+                                        vm: vm, name: name, title: name.replacingOccurrences(of: "-", with: " ")
+                                    ) { await vm.removeARM64(name) }
+                                }
                             } label: {
                                 Image(systemName: "trash")
                             }
@@ -78,6 +83,7 @@ struct WineDownloadView: View {
 
         }
         .formStyle(.grouped)
+        .wineRemovalConfirmation($removal)
         .settingsStatusBar(vm.statusMessage)
         .task { await vm.refresh() }
     }
