@@ -216,4 +216,19 @@ struct SteamClientARM64SessionTests {
         #expect(spawn.environment["CX_X86_EMULATOR"] == "crossarch")
         #expect(fake.fourKPagesSpawns == 1)
     }
+
+    @Test("Onboarding counts the chosen ARM64 Wine's Steam as ready, without an Intel bottle")
+    func onboardingSeesTheARM64Client() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let f = make(tmp)
+        await f.vm.refreshSteamInstalled()
+        #expect(!f.vm.steamInstalled)
+        f.paths.createWarmedSteamClient(in: f.paths.steamBottleARM64(runtime: "cx-27"))
+        await f.vm.refreshSteamInstalled()
+        #expect(f.vm.steamInstalled)
+        // Another runtime's bottle doesn't count.
+        let other = make(tmp, arm64Runtime: "cx-other")
+        await other.vm.refreshSteamInstalled()
+        #expect(!other.vm.steamInstalled)
+    }
 }

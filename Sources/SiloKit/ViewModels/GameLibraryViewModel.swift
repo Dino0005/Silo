@@ -212,9 +212,16 @@ public final class GameLibraryViewModel {
     /// Re-probe whether the bottle has a WARMED Steam client (off the main actor), updating the cache. Keys
     /// on `hasWarmedClient` (steamui.dll + a CEF webhelper), NOT the ~2 MB bootstrapper — so a failed
     /// first-run warm-up can't read as "ready" and let onboarding finish over a non-functional bottle.
+    ///
+    /// With an ARM64 Wine chosen for Windows Steam, that Wine's bottle counts too: set up from scratch there (no Intel
+    /// bottle), onboarding still asked for Set up over a client that was ready (2026-12-24).
     public func refreshSteamInstalled() async {
         let paths = self.paths
-        steamInstalled = await Task.detached { SteamBottle.hasWarmedClient(paths: paths) }.value
+        let arm64Client = backend.steamARM64Runtime.map { SteamBottle.arm64ClientDir(paths: paths, runtime: $0) }
+        steamInstalled = await Task.detached {
+            SteamBottle.hasWarmedClient(paths: paths)
+                || arm64Client.map { SteamBottle.hasWarmedClient(clientDir: $0) } == true
+        }.value
     }
 
     /// Search filter over the installed Steam games (already name-sorted by `DiscoveryEngine`).

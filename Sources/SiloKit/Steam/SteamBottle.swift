@@ -58,8 +58,12 @@ public struct SteamBottle: Sendable {
         arm64Runtime.map { paths.steamBottleARM64(runtime: $0) } ?? paths.steamBottleRoot(kind)
     }
     private var clientDir: URL {
-        arm64Runtime == nil ? paths.steamBottleClientDir(kind)
-            : prefixDir.appendingPathComponent("drive_c/Program Files (x86)/Steam", isDirectory: true)
+        arm64Runtime.map { Self.arm64ClientDir(paths: paths, runtime: $0) } ?? paths.steamBottleClientDir(kind)
+    }
+
+    /// The Steam client's folder in the ARM64 Wine's bottle (`AppPaths.steamBottleARM64(runtime:)`).
+    static func arm64ClientDir(paths: AppPaths, runtime: String) -> URL {
+        paths.steamBottleARM64(runtime: runtime).appendingPathComponent("drive_c/Program Files (x86)/Steam", isDirectory: true)
     }
     private var exe: URL { clientDir.appendingPathComponent("steam.exe") }
     private var cefDir: URL { clientDir.appendingPathComponent("bin/cef") }
