@@ -216,11 +216,11 @@ enum ARM64GameApp {
     }
 }
 
-/// Silo's own DXMT build for an ARM64 Wine (upstream DXMT with Silo's patches — the dark God of War with FSR 2 is
-/// fixed there by patches 0004/0005, which the DXMT CrossOver ships doesn't have). On trial since 2026-12-25: a game
-/// uses it when its extra environment sets `SILO_ARM64_OWN_DXMT=1` and the build is in `<RuntimesARM64>/.dxmt`.
+/// Silo's own DXMT build for an ARM64 Wine: upstream DXMT with Silo's patches as ARM64X dlls + an arm64 winemetal.so
+/// (`Scripts/build-dxmt-arm64.sh`, the release asset `dxmt-arm64.txz`), in `<RuntimesARM64>/.dxmt`. A game uses it on
+/// an ARM64 Wine when its settings choose it (`EnvFlags.arm64DXMT`, the default) and it is installed; its copy of the
+/// Wine then gets a `lib/dxmt` linking this build's architectures and the Wine's for the rest (`ARM64GameApp.prepare`).
 enum ARM64OwnDXMT {
-    static let flag = "SILO_ARM64_OWN_DXMT"
     static let requiredFiles = ["aarch64-windows/d3d11.dll", "aarch64-windows/dxgi.dll",
                                 "aarch64-windows/winemetal.dll", "aarch64-unix/winemetal.so"]
 
@@ -228,11 +228,15 @@ enum ARM64OwnDXMT {
         runtimesARM64Dir.appendingPathComponent(".dxmt", isDirectory: true)
     }
 
-    /// The build for a game whose flags ask for it, when it is complete; nil otherwise.
-    static func forGame(_ flags: EnvFlags, runtimesARM64Dir: URL, fileManager fm: FileManager = .default) -> URL? {
-        guard flags.extra[flag] == "1" else { return nil }
+    /// Whether the build is installed and complete.
+    static func isInstalled(runtimesARM64Dir: URL, fileManager fm: FileManager = .default) -> Bool {
         let dir = directory(runtimesARM64Dir: runtimesARM64Dir)
-        let complete = requiredFiles.allSatisfy { fm.fileExists(atPath: dir.appendingPathComponent($0).path) }
-        return complete ? dir : nil
+        return requiredFiles.allSatisfy { fm.fileExists(atPath: dir.appendingPathComponent($0).path) }
+    }
+
+    /// The build for a game whose settings choose it, when it is installed; nil = the Wine's own DXMT.
+    static func forGame(_ flags: EnvFlags, runtimesARM64Dir: URL, fileManager fm: FileManager = .default) -> URL? {
+        guard flags.arm64DXMT == .silo, isInstalled(runtimesARM64Dir: runtimesARM64Dir, fileManager: fm) else { return nil }
+        return directory(runtimesARM64Dir: runtimesARM64Dir)
     }
 }

@@ -685,13 +685,14 @@ public final class GameLibraryViewModel {
         }
         // The game's copy of the Wine, made (or brought up to date with the Wine) off-main.
         let runtimeRoot = client.runtimeRoot, gameDir = client.gameDirectory(appID: game.appID), name = game.name
+        let ownDXMT = ARM64OwnDXMT.forGame(config.envFlags, runtimesARM64Dir: paths.runtimesARM64Dir)
         let wine: URL
         do {
             wine = try await Task.detached(priority: .userInitiated) {
                 try CrossOverWineImporter.adaptARM64Layout(runtimeRoot)
                 let icon = (try? Data(contentsOf: exe, options: .mappedIfSafe)).flatMap(PEIcon.icoData(fromExecutable:))
                 return try ARM64GameApp.prepare(runtimeRoot: runtimeRoot, at: gameDir, name: name,
-                                                id: String(game.appID), iconICO: icon)
+                                                id: String(game.appID), iconICO: icon, ownDXMT: ownDXMT)
             }.value
         } catch {
             setStatus(String(localized:

@@ -30,6 +30,21 @@ struct GameSettingsSheet: View {
                                  installedARM64: env.runtime.installedARM64)
     }
 
+    /// Whether one of the game's launches runs on an ARM64 Wine: from Steam for macOS with an ARM64 Wine chosen for the
+    /// game, or Silo's Play while Windows Steam runs on an ARM64 Wine (Settings → General).
+    private func launchesOnARM64Wine(_ config: GameConfig) -> Bool {
+        Self.launchesOnARM64Wine(gameWine: config.wineRuntimeName,
+                                 macSteamEnabled: NativeSteamSetup(paths: env.paths).isEnabled,
+                                 windowsSteamWine: env.backendSettings.config.steamARM64Runtime,
+                                 installedARM64: env.runtime.installedARM64)
+    }
+    static func launchesOnARM64Wine(gameWine: String?, macSteamEnabled: Bool, windowsSteamWine: String?,
+                                    installedARM64: [String]) -> Bool {
+        let macSteamOnARM = macSteamEnabled && gameWine.map(installedARM64.contains) == true
+        let windowsSteamOnARM = windowsSteamWine.map(installedARM64.contains) == true
+        return macSteamOnARM || windowsSteamOnARM
+    }
+
     static func launchesOnIntelWine(gameWine: String?, macSteamEnabled: Bool, windowsSteamWine: String?,
                                     installedARM64: [String]) -> Bool {
         let macSteamOnIntel = macSteamEnabled && gameWine.map(installedARM64.contains) != true
@@ -168,6 +183,11 @@ struct GameSettingsSheet: View {
                     Text("Windows Steam runs on an ARM64 Wine, so Silo starts this game there, translated by this x86 emulator (by default the one set for Windows Steam). 32-bit games always use FEX. Takes effect next launch.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+            }
+
+            if vm.config.graphics == .dxmt, launchesOnARM64Wine(vm.config) {
+                ARM64DXMTSection(flags: $vm.config.envFlags, siloBuildInstalled:
+                    ARM64OwnDXMT.isInstalled(runtimesARM64Dir: env.paths.runtimesARM64Dir))
             }
 
             // Silo's own Play always starts a Steam game in its Windows Steam bottle, on MSync; only Steam for

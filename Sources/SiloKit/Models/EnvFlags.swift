@@ -47,6 +47,23 @@ public enum MetalBackendChoice: String, Codable, Sendable, CaseIterable, Identif
     }
 }
 
+/// Which DXMT a game uses on an imported ARM64 Wine when its graphics backend is DXMT: Silo's own build for arm64
+/// (`ARM64OwnDXMT` — the same DXMT tag and patches as Silo's Intel DXMT, e.g. God of War's right picture with FSR 2),
+/// or the one that comes with the Wine (CrossOver's). Silo's is the default; without it installed the game uses the
+/// Wine's.
+public enum ARM64DXMTChoice: String, Codable, Sendable, CaseIterable, Identifiable {
+    case silo
+    case wine
+
+    public var id: String { rawValue }
+    public var displayName: String {
+        switch self {
+        case .silo: "Silo's (with Silo's fixes)"
+        case .wine: "This Wine's (CrossOver)"
+        }
+    }
+}
+
 public struct EnvFlags: Codable, Sendable, Hashable {
     /// Sync primitive (`WINEMSYNC`/`WINEESYNC`). Defaults to `.msync` on Apple Silicon.
     public var syncMode: SyncMode
@@ -143,6 +160,8 @@ public struct EnvFlags: Codable, Sendable, Hashable {
     /// (Batman: Arkham Origins: 50-80 ms hitches and multi-second freezes, all gone). nil = Silo's default for the game
     /// (`NoExecFromExe.isOn`: on only for the games in `NoExecFromExe.defaultOnAppIDs`); offered for 32-bit games only.
     public var noExecFromExeOnly: Bool?
+    /// The DXMT of a DXMT game on an ARM64 Wine (`ARM64DXMTChoice`).
+    public var arm64DXMT: ARM64DXMTChoice
     /// Free-form extra environment variables — a config.json-only escape hatch (no UI). Merged last in
     /// `environment()`, so it overrides the flags above — EXCEPT the sync keys (`WINEMSYNC`/`WINEESYNC`),
     /// which `LaunchOrchestrator.makePlan` force-overrides afterward for shared-bottle co-residency.
@@ -169,6 +188,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         dualSenseLightbar: String = "",
         rosettaCPUFixes: Bool = true,
         noExecFromExeOnly: Bool? = nil,
+        arm64DXMT: ARM64DXMTChoice = .silo,
         extra: [String: String] = [:]
     ) {
         self.syncMode = syncMode
@@ -191,6 +211,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         self.dualSenseLightbar = dualSenseLightbar
         self.rosettaCPUFixes = rosettaCPUFixes
         self.noExecFromExeOnly = noExecFromExeOnly
+        self.arm64DXMT = arm64DXMT
         self.extra = extra
     }
 
@@ -251,7 +272,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         case syncMode, advertiseAVX, metalHUD, metalFX, dxr, metalBackend, mediaFoundationNative, depthFix
         case disableHidraw, spiderMan2Fix, unchartedFix, forzaHorizon6Fix, pipelineCache, extra
         case dualSenseBluetoothAsWired, dualSenseRumbleOnActuators, dualSenseAsXInput, dualSenseAsDualShock4, dualSenseLightbar
-        case rosettaCPUFixes, noExecFromExeOnly
+        case rosettaCPUFixes, noExecFromExeOnly, arm64DXMT
         case esync, msync   // legacy fields from configs written before the SyncMode enum
     }
 
@@ -289,6 +310,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         dualSenseLightbar = try c.decodeIfPresent(String.self, forKey: .dualSenseLightbar) ?? ""
         rosettaCPUFixes = try c.decodeIfPresent(Bool.self, forKey: .rosettaCPUFixes) ?? true
         noExecFromExeOnly = try c.decodeIfPresent(Bool.self, forKey: .noExecFromExeOnly)
+        arm64DXMT = (try c.decodeIfPresent(String.self, forKey: .arm64DXMT)).flatMap(ARM64DXMTChoice.init(rawValue:)) ?? .silo
         extra = try c.decodeIfPresent([String: String].self, forKey: .extra) ?? [:]
     }
 
@@ -314,6 +336,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         try c.encode(dualSenseLightbar, forKey: .dualSenseLightbar)
         try c.encode(rosettaCPUFixes, forKey: .rosettaCPUFixes)
         try c.encodeIfPresent(noExecFromExeOnly, forKey: .noExecFromExeOnly)
+        try c.encode(arm64DXMT, forKey: .arm64DXMT)
         try c.encode(extra, forKey: .extra)
     }
 }

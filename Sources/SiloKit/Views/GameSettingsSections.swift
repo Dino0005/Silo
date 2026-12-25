@@ -94,6 +94,31 @@ struct CopyProtectionSection: View {
     }
 }
 
+/// Which DXMT a DXMT game uses on an ARM64 Wine (`EnvFlags.arm64DXMT`, `ARM64OwnDXMT`), shared by both settings sheets
+/// and shown only when the game runs on an ARM64 Wine with DXMT chosen. Says so when Silo's build isn't installed.
+struct ARM64DXMTSection: View {
+    @Binding var flags: EnvFlags
+    let siloBuildInstalled: Bool
+
+    var body: some View {
+        Section {
+            Picker("DXMT", selection: $flags.arm64DXMT) {
+                ForEach(ARM64DXMTChoice.allCases) { Text(LocalizedStringKey($0.displayName)).tag($0) }
+            }
+            .gamepadOption("DXMT", selection: $flags.arm64DXMT, choices: ARM64DXMTChoice.allCases)
+            if flags.arm64DXMT == .silo, !siloBuildInstalled {
+                Text("Silo's DXMT for ARM64 isn't installed, so the game uses this Wine's for now.")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+        } header: {
+            Text("DXMT on ARM64")
+        } footer: {
+            Text("Silo's DXMT for ARM64 carries the same fixes as Silo's Intel DXMT (God of War's picture with FSR 2, among others). This Wine's is the one CrossOver ships with it. 32-bit games always use this Wine's. Takes effect next launch.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
 /// "DEP from the game's executable" (`EnvFlags.noExecFromExeOnly`, `NoExecFromExe`), shared by both settings sheets
 /// and offered for 32-bit games only. Shows Silo's default for the game until the user picks a side.
 struct NoExecFromExeSection: View {

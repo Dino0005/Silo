@@ -31,4 +31,20 @@ struct RosettaSectionVisibilityTests {
         #expect(GameSettingsSheet.launchesOnIntelWine(gameWine: arm[0], macSteamEnabled: true,
                                                       windowsSteamWine: arm[0], installedARM64: []))
     }
+
+    @Test("The ARM64 DXMT section shows when a launch of the game runs on an ARM64 Wine")
+    func arm64DXMTSectionVisibility() {
+        let arm = ["wine-crossover-arm64-27.0.0.41531"]
+        #expect(!GameSettingsSheet.launchesOnARM64Wine(gameWine: nil, macSteamEnabled: true, windowsSteamWine: nil,
+                                                      installedARM64: arm))
+        #expect(GameSettingsSheet.launchesOnARM64Wine(gameWine: arm[0], macSteamEnabled: true, windowsSteamWine: nil,
+                                                     installedARM64: arm))
+        #expect(!GameSettingsSheet.launchesOnARM64Wine(gameWine: arm[0], macSteamEnabled: false, windowsSteamWine: nil,
+                                                      installedARM64: arm))   // its Wine is only for Steam for macOS
+        #expect(GameSettingsSheet.launchesOnARM64Wine(gameWine: nil, macSteamEnabled: false, windowsSteamWine: arm[0],
+                                                     installedARM64: arm))
+        #expect(!GameSettingsSheet.launchesOnARM64Wine(gameWine: nil, macSteamEnabled: false, windowsSteamWine: arm[0],
+                                                      installedARM64: []))    // that Wine was removed
+    }
+
 }

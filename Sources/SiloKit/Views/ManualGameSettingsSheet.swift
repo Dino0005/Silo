@@ -202,13 +202,18 @@ struct ManualGameSettingsSheet: View {
                             ForEach(X86Emulator.allCases) { Text(verbatim: $0.displayName).tag($0) }
                         }
                         .gamepadOption("x86 emulator", selection: $game.x86Emulator, choices: X86Emulator.allCases)
-                        Text("ARM64 runs the game in a new, empty bottle of its own, translated by the x86 emulator chosen above (FEX by default; Apple's CrossArchitecture is started with 4 KB pages). It uses the D3DMetal or DXMT that come with this Wine, and shows the game's name and icon from its own copy of this Wine.")
+                        Text("ARM64 runs the game in a new, empty bottle of its own, translated by the x86 emulator chosen above (FEX by default; Apple's CrossArchitecture is started with 4 KB pages). It uses the D3DMetal that comes with this Wine, and shows the game's name and icon from its own copy of this Wine.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 } header: {
                     Text("Wine")
                 } footer: {
                     Text("Another Wine runs the game in its own copy of this bottle, made the first time you play with it — the default Wine's bottle stays as it is. A CrossOver Wine uses the DXMT that comes with it. Takes effect next launch.")
+                }
+
+                if game.graphics == .dxmt, game.wineRuntimeName.map(env.runtime.installedARM64.contains) == true {
+                    ARM64DXMTSection(flags: $game.envFlags, siloBuildInstalled:
+                        ARM64OwnDXMT.isInstalled(runtimesARM64Dir: env.paths.runtimesARM64Dir))
                 }
 
                 PerformanceFlagsSection(flags: $game.envFlags, graphics: game.graphics)

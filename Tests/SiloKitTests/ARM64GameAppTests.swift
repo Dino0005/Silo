@@ -101,15 +101,30 @@ struct ARM64GameAppTests {
         #expect(try fm.destinationOfSymbolicLink(atPath: dxmt.path) == rt.appendingPathComponent("lib/dxmt").path)
     }
 
-    @Test("Silo's own DXMT is used only when the game asks for it and the build is complete")
+    @Test("Silo's own DXMT is the default once installed; choosing the Wine's turns it off")
     func ownDXMTChoice() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
         var flags = EnvFlags()
-        #expect(ARM64OwnDXMT.forGame(flags, runtimesARM64Dir: tmp.url) == nil)
-        flags.extra[ARM64OwnDXMT.flag] = "1"
+        #expect(flags.arm64DXMT == .silo)
         #expect(ARM64OwnDXMT.forGame(flags, runtimesARM64Dir: tmp.url) == nil)   // no build yet
+        #expect(!ARM64OwnDXMT.isInstalled(runtimesARM64Dir: tmp.url))
         for file in ARM64OwnDXMT.requiredFiles { try tmp.write(".dxmt/\(file)", "x") }
+        #expect(ARM64OwnDXMT.isInstalled(runtimesARM64Dir: tmp.url))
         #expect(ARM64OwnDXMT.forGame(flags, runtimesARM64Dir: tmp.url)?.lastPathComponent == ".dxmt")
+        flags.arm64DXMT = .wine
+        #expect(ARM64OwnDXMT.forGame(flags, runtimesARM64Dir: tmp.url) == nil)
+    }
+
+    @Test("The ARM64 DXMT choice survives a round trip and defaults to Silo's in an older config")
+    func arm64DXMTCoding() throws {
+        var flags = EnvFlags()
+        flags.arm64DXMT = .wine
+        let back = try JSONDecoder().decode(EnvFlags.self, from: JSONEncoder().encode(flags))
+        #expect(back.arm64DXMT == .wine)
+        let old = try JSONDecoder().decode(EnvFlags.self, from: Data(#"{"extra":{}}"#.utf8))
+        #expect(old.arm64DXMT == .silo)
+        let unknown = try JSONDecoder().decode(EnvFlags.self, from: Data(#"{"arm64DXMT":"other"}"#.utf8))
+        #expect(unknown.arm64DXMT == .silo)
     }
 
     @Test("A runtime without the ARM64 loader is refused")
