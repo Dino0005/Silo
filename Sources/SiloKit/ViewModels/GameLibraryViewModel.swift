@@ -980,12 +980,13 @@ public final class GameLibraryViewModel {
                 let gameDir = ARM64GameApp.directory(
                     runtimesARM64Dir: paths.runtimesARM64Dir, runtime: bottleWine, gameID: game.id.uuidString)
                 let exe = game.executablePath, name = game.name, id = game.id.uuidString
+                let ownDXMT = ARM64OwnDXMT.forGame(game.envFlags, runtimesARM64Dir: paths.runtimesARM64Dir)
                 do {
                     let loader = try await Task.detached(priority: .userInitiated) {
                         let icon = (try? Data(contentsOf: exe, options: .mappedIfSafe))
                             .flatMap(PEIcon.icoData(fromExecutable:))
                         return try ARM64GameApp.prepare(runtimeRoot: dir, at: gameDir, name: name, id: id,
-                                                        iconICO: icon)
+                                                        iconICO: icon, ownDXMT: ownDXMT)
                     }.value
                     cfg = backend.usingARM64Wine(name: bottleWine, binary: loader)
                     arm64Loader = ARM64GameApp.loader(in: gameDir)

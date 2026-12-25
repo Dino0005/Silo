@@ -80,6 +80,38 @@ struct ARM64GameAppTests {
         #expect(!fm.fileExists(atPath: marker.path))
     }
 
+    @Test("With Silo's own DXMT, lib/dxmt takes our architectures and keeps the Wine's others; without, the link again")
+    func ownDXMT() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let rt = try runtime(tmp)
+        try tmp.write("rt/lib/dxmt/aarch64-windows/d3d11.dll", "CX-ARM")
+        try tmp.write("rt/lib/dxmt/i386-windows/d3d11.dll", "CX-I386")
+        let own = tmp.url.appendingPathComponent("own")
+        for file in ARM64OwnDXMT.requiredFiles { try tmp.write("own/\(file)", "OURS") }
+        let dir = tmp.url.appendingPathComponent("games/rt/GAME")
+
+        try ARM64GameApp.prepare(runtimeRoot: rt, at: dir, name: "G", id: "GAME", iconICO: nil, ownDXMT: own)
+        let dxmt = dir.appendingPathComponent("lib/dxmt")
+        #expect((try? fm.destinationOfSymbolicLink(atPath: dxmt.path)) == nil)   // a real folder
+        #expect(try String(contentsOf: dxmt.appendingPathComponent("aarch64-windows/d3d11.dll"), encoding: .utf8) == "OURS")
+        #expect(try String(contentsOf: dxmt.appendingPathComponent("i386-windows/d3d11.dll"), encoding: .utf8) == "CX-I386")
+        #expect(fm.fileExists(atPath: dxmt.appendingPathComponent("aarch64-unix/winemetal.so").path))
+
+        try ARM64GameApp.prepare(runtimeRoot: rt, at: dir, name: "G", id: "GAME", iconICO: nil)   // option off
+        #expect(try fm.destinationOfSymbolicLink(atPath: dxmt.path) == rt.appendingPathComponent("lib/dxmt").path)
+    }
+
+    @Test("Silo's own DXMT is used only when the game asks for it and the build is complete")
+    func ownDXMTChoice() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        var flags = EnvFlags()
+        #expect(ARM64OwnDXMT.forGame(flags, runtimesARM64Dir: tmp.url) == nil)
+        flags.extra[ARM64OwnDXMT.flag] = "1"
+        #expect(ARM64OwnDXMT.forGame(flags, runtimesARM64Dir: tmp.url) == nil)   // no build yet
+        for file in ARM64OwnDXMT.requiredFiles { try tmp.write(".dxmt/\(file)", "x") }
+        #expect(ARM64OwnDXMT.forGame(flags, runtimesARM64Dir: tmp.url)?.lastPathComponent == ".dxmt")
+    }
+
     @Test("A runtime without the ARM64 loader is refused")
     func noLoader() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }

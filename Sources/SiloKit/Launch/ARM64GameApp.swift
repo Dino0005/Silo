@@ -74,8 +74,9 @@ enum ARM64GameApp {
     /// - Parameters:
     ///   - iconICO: the game exe's icon (`PEIcon`); nil just leaves the default icon, the name still applies.
     @discardableResult
+    ///   - ownDXMT: Silo's own DXMT build for arm64 (`ARM64OwnDXMT`), or nil for the Wine's own DXMT.
     static func prepare(runtimeRoot: URL, at dir: URL, name: String, id: String, iconICO: Data?,
-                        fileManager fm: FileManager = .default) throws -> URL {
+                        ownDXMT: URL? = nil, fileManager fm: FileManager = .default) throws -> URL {
         guard fm.fileExists(atPath: runtimeRoot.appendingPathComponent(loaderPath).path) else {
             throw CrossOverWineImporter.ImportError.noLoader
         }
@@ -99,6 +100,20 @@ enum ARM64GameApp {
         }
         let runtimeLib = runtimeRoot.appendingPathComponent("lib", isDirectory: true)
         for entry in (try? fm.contentsOfDirectory(atPath: runtimeLib.path)) ?? [] where entry != "wine" {
+            if entry == "dxmt", let ownDXMT {
+                // A real folder whose architectures link to Silo's build where it has them, else to the Wine's
+                // (32-bit `i386-windows` stays CrossOver's): the Wine finds DXMT at `lib/dxmt` beside its loader.
+                let dxmt = lib.appendingPathComponent(entry, isDirectory: true)
+                if (try? fm.destinationOfSymbolicLink(atPath: dxmt.path)) != nil { try fm.removeItem(at: dxmt) }
+                try fm.createDirectory(at: dxmt, withIntermediateDirectories: true)
+                let theirs = runtimeLib.appendingPathComponent(entry, isDirectory: true)
+                let ours = Set((try? fm.contentsOfDirectory(atPath: ownDXMT.path)) ?? [])
+                for arch in Set((try? fm.contentsOfDirectory(atPath: theirs.path)) ?? []).union(ours) {
+                    let source = ours.contains(arch) ? ownDXMT : theirs
+                    try link(dxmt.appendingPathComponent(arch), to: source.appendingPathComponent(arch).path)
+                }
+                continue
+            }
             try link(lib.appendingPathComponent(entry), to: runtimeLib.appendingPathComponent(entry).path)
         }
         try link(dir.appendingPathComponent("share"), to: runtimeRoot.appendingPathComponent("share").path)
@@ -198,5 +213,26 @@ enum ARM64GameApp {
         else { return nil }
         CGImageDestinationAddImage(dest, image, nil)
         return CGImageDestinationFinalize(dest) ? data as Data : nil
+    }
+}
+
+/// Silo's own DXMT build for an ARM64 Wine (upstream DXMT with Silo's patches — the dark God of War with FSR 2 is
+/// fixed there by patches 0004/0005, which the DXMT CrossOver ships doesn't have). On trial since 2026-12-25: a game
+/// uses it when its extra environment sets `SILO_ARM64_OWN_DXMT=1` and the build is in `<RuntimesARM64>/.dxmt`.
+enum ARM64OwnDXMT {
+    static let flag = "SILO_ARM64_OWN_DXMT"
+    static let requiredFiles = ["aarch64-windows/d3d11.dll", "aarch64-windows/dxgi.dll",
+                                "aarch64-windows/winemetal.dll", "aarch64-unix/winemetal.so"]
+
+    static func directory(runtimesARM64Dir: URL) -> URL {
+        runtimesARM64Dir.appendingPathComponent(".dxmt", isDirectory: true)
+    }
+
+    /// The build for a game whose flags ask for it, when it is complete; nil otherwise.
+    static func forGame(_ flags: EnvFlags, runtimesARM64Dir: URL, fileManager fm: FileManager = .default) -> URL? {
+        guard flags.extra[flag] == "1" else { return nil }
+        let dir = directory(runtimesARM64Dir: runtimesARM64Dir)
+        let complete = requiredFiles.allSatisfy { fm.fileExists(atPath: dir.appendingPathComponent($0).path) }
+        return complete ? dir : nil
     }
 }
