@@ -87,6 +87,21 @@ struct ARM64ProxyFixesTests {
         #expect(other == original.withoutARM64UnsupportedFixes)
     }
 
+    @Test("A manual game gets the depth fix only: its launch has no sync for the d3d12 proxies")
+    func manualGameDepthOnly() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (game, _) = try makeGame(in: tmp)
+        var original = EnvFlags(); original.unchartedFix = true; original.depthFix = true
+        for exe in ["u4.exe", "GoW.exe"] {
+            var flags = original.withoutARM64UnsupportedFixes
+            _ = ARM64ProxyFixes.apply(original: original, to: &flags, graphics: .gptk,
+                                      gameExe: URL(fileURLWithPath: "/g/\(exe)"), gameDirectory: game,
+                                      spiderMan2FilesDir: tmp.url, d3d12Fixes: false)
+            #expect(!flags.unchartedFix && flags.extra["SILO_REAL_D3D12"] == nil)
+            #expect(flags.depthFix == (exe == "GoW.exe"))
+        }
+    }
+
     @Test("A fix whose module is missing stays off")
     func missingModuleStaysOff() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }

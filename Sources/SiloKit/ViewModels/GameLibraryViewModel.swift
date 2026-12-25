@@ -710,6 +710,13 @@ public final class GameLibraryViewModel {
                                                  clientEmulator: client.emulator, is32Bit: is32)
         var launchConfig = config
         launchConfig.envFlags = launchConfig.envFlags.withoutARM64UnsupportedFixes
+        // The game's graphics proxies on CrossOver's own D3DMetal/DXMT (`ARM64ProxyFixes`), as from Steam for macOS.
+        let fixLines = ARM64ProxyFixes.apply(original: config.envFlags, to: &launchConfig.envFlags, graphics: chosen,
+                                             gameExe: exe, gameDirectory: gameDir,
+                                             spiderMan2FilesDir: paths.spiderMan2FixDir)
+        if let failure = fixLines.first(where: { $0.contains("not staged") }) {
+            setStatus(String(localized: "\(game.name) runs without its graphics fix (\(failure))."))
+        }
         launchConfig.envFlags.extra.merge(launch.environment) { $1 }
         do {
             try await orchestrator.launchInBottle(
@@ -1023,6 +1030,18 @@ public final class GameLibraryViewModel {
         var launchGame = game
         if isARM64 {
             launchGame.envFlags = launchGame.envFlags.withoutARM64UnsupportedFixes
+            // God of War's depth fix on CrossOver's own D3DMetal/DXMT (`ARM64ProxyFixes`); the d3d12 proxies are
+            // Steam games' only. Its log line goes to the status bar only when the fix couldn't be applied.
+            if let bottleWine {
+                let gameDir = ARM64GameApp.directory(
+                    runtimesARM64Dir: paths.runtimesARM64Dir, runtime: bottleWine, gameID: game.id.uuidString)
+                let lines = ARM64ProxyFixes.apply(original: game.envFlags, to: &launchGame.envFlags, graphics: chosen,
+                                                  gameExe: game.executablePath, gameDirectory: gameDir,
+                                                  spiderMan2FilesDir: paths.spiderMan2FixDir, d3d12Fixes: false)
+                if let failure = lines.first(where: { $0.contains("not staged") }) {
+                    setStatus(String(localized: "\(game.name) runs without its graphics fix (\(failure))."))
+                }
+            }
             launchGame.envFlags.extra["CX_GRAPHICS_BACKEND"] = BackendConfig.arm64GraphicsBackend(chosen)
             if let emulator = game.x86Emulator.cxValue { launchGame.envFlags.extra["CX_X86_EMULATOR"] = emulator }
         }

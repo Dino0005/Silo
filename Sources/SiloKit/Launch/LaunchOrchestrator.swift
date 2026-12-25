@@ -589,7 +589,8 @@ public struct LaunchOrchestrator: Sendable {
         }
         try check32BitSupported(game.executablePath, graphics: graphics)
         try linkGraphics(backendConfig: backend, graphics: graphics, wine: launchWine, prefix: prefix,
-                         depthFix: DepthFix.applies(game.envFlags, gameExe: game.executablePath))
+                         depthFix: DepthFix.applies(game.envFlags, gameExe: game.executablePath),
+                         realD3D11Staged: game.envFlags.extra[ARM64ProxyFixes.Module.d3d11.environmentKey] != nil)
         // "Disable hidraw" in the game's own bottle — before the alt loader's import, and waited out, so the game's
         // wineserver reads it when winebus starts.
         let controllers = await SteamInputControllers.apply(

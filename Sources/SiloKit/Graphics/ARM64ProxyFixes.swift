@@ -48,10 +48,11 @@ enum ARM64ProxyFixes {
     }
 
     /// Which of the game's fixes apply to this launch (its own settings, `original`) and on which module.
-    static func wanted(_ original: EnvFlags, graphics: GraphicsBackend, gameExe: URL)
+    /// `d3d12Fixes` false for a manual game: its launch has no sync for the d3d12 proxies (Steam games only).
+    static func wanted(_ original: EnvFlags, graphics: GraphicsBackend, gameExe: URL, d3d12Fixes: Bool = true)
         -> (d3d12: [String], depthFix: Bool) {
         var d3d12: [String] = []
-        if graphics == .gptk {
+        if graphics == .gptk, d3d12Fixes {
             if original.unchartedFix, UnchartedFix.isThisGame(gameExe) { d3d12.append("UNCHARTED") }
             if original.forzaHorizon6Fix, ForzaHorizon6Fix.isThisGame(gameExe) { d3d12.append("Forza Horizon 6") }
             if original.spiderMan2Fix,
@@ -67,8 +68,9 @@ enum ARM64ProxyFixes {
     /// proxies in the bottle's system32 as on Intel. A fix whose module can't be staged stays off — the game runs
     /// without it. - Returns: lines for the launch log.
     static func apply(original: EnvFlags, to flags: inout EnvFlags, graphics: GraphicsBackend, gameExe: URL,
-                      gameDirectory: URL, spiderMan2FilesDir: URL, fileManager fm: FileManager = .default) -> [String] {
-        let (d3d12, depthFix) = wanted(original, graphics: graphics, gameExe: gameExe)
+                      gameDirectory: URL, spiderMan2FilesDir: URL, d3d12Fixes: Bool = true,
+                      fileManager fm: FileManager = .default) -> [String] {
+        let (d3d12, depthFix) = wanted(original, graphics: graphics, gameExe: gameExe, d3d12Fixes: d3d12Fixes)
         var log: [String] = []
         if !d3d12.isEmpty {
             do {

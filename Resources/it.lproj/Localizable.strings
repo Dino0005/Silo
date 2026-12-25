@@ -641,3 +641,4 @@
 "These bottles were made for this Wine and are deleted with it, together with the saves of the games played there:\n%@" = "Queste bottiglie sono state create per questo Wine e vengono eliminate con lui, insieme ai salvataggi dei giochi usati lì:\n%@";
 
 "With the default Wine, Windows Steam and its games run in the Steam bottle, translated by Rosetta. Choose an ARM64 Wine to run them in a bottle of its own on that Wine." = "Con il Wine predefinito, Steam per Windows e i suoi giochi girano nella bottiglia di Steam, tradotti da Rosetta. Scegli un Wine ARM64 per eseguirli in una bottiglia sua, con quel Wine.";
+"%@ runs without its graphics fix (%@)." = "%@ parte senza la sua correzione grafica (%@).";
