@@ -38,6 +38,11 @@ on:
         description: "Create the release as a DRAFT (visible only to the repo's maintainers) — for test runs"
         type: boolean
         default: true
+      arch:
+        description: "Which DXMT to build: both, x86_64 only (dxmt.tar.xz) or arm64 only (dxmt-arm64.tar.xz)"
+        type: choice
+        options: [both, x86_64, arm64]
+        default: both
   workflow_call:
     # Chained from wine-autoupdate.yml after a new wine-cx-* is published, so DXMT is rebuilt against it
     # (DXMT's winemetal.so ABI-links a specific wine — keep the pairing fresh).
@@ -62,6 +67,10 @@ on:
         required: false
         type: boolean
         default: false
+      arch:
+        required: false
+        type: string
+        default: both
 
 permissions:
   contents: write
@@ -73,6 +82,7 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ inputs.arch != 'arm64' }}
     # macos-26 matches the app build (release.yml) and the runtime's deploy target; it ships Xcode with
     # the Metal toolchain DXMT's shader compile needs.
     runs-on: macos-26
@@ -264,3 +274,65 @@ jobs:
             dxmt.tar.xz
             dxmt.tar.xz.sha256
           body: "DXMT ${{ env.DXMT_VER }} (${{ env.DXMT_REPO }}) built against this repo's CrossOver Wine (${{ env.WINE_TAG }}) — the older-games D3D10/11 backend. In Silo: Settings → DXMT → Download Latest (or import the extracted x86_64-windows folder)."
+
+  # DXMT for an ARM64 Wine: ARM64X dlls (aarch64-windows) + an arm64 winemetal.so, published as its own asset
+  # (dxmt-arm64.tar.xz) in the same release. Runs after the x86_64 job (when that one runs) so the two never race
+  # to create the release. The whole recipe is Scripts/build-dxmt-arm64.sh — the same script as a local build.
+  build-arm64:
+    needs: build
+    if: ${{ !cancelled() && inputs.arch != 'x86_64' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    # macos-26 runners are Apple Silicon: the Wine pieces the script builds are configured natively for arm64.
+    runs-on: macos-26
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Resolve versions (same rules as the x86_64 job)
+        env:
+          IN_DXMT: ${{ inputs.dxmt_version }}
+          IN_WINE: ${{ inputs.wine_release_tag }}
+          IN_REL: ${{ inputs.release_tag }}
+        run: |
+          set -eo pipefail
+          # shellcheck disable=SC1091
+          set -a; . ./versions.env; set +a
+          DXMT_VER="${IN_DXMT:-$DXMT_VERSION}"
+          WINE_TAG="${IN_WINE:-wine-cx-$CROSSOVER_VERSION}"
+          REL_TAG="${IN_REL:-dxmt-$DXMT_VER-cx${WINE_TAG#wine-cx-}}"
+          { echo "DXMT_REPO=$DXMT_REPO"; echo "DXMT_VER=$DXMT_VER"; echo "REL_TAG=$REL_TAG"
+            echo "DXMT_LLVM_VERSION=$DXMT_LLVM_VERSION"; } >> "$GITHUB_ENV"
+          [ "$(uname -m)" = "arm64" ] || { echo "::error::the arm64 build needs an Apple Silicon runner"; exit 1; }
+          echo "Building $DXMT_REPO@$DXMT_VER for arm64 → publishing dxmt-arm64.tar.xz in $REL_TAG"
+
+      - name: Select Xcode
+        run: |
+          set -eo pipefail
+          shopt -s nullglob
+          xcodes=(/Applications/Xcode_16*.app)
+          if [ ${#xcodes[@]} -gt 0 ]; then sudo xcode-select -s "${xcodes[0]}"; fi
+          echo "Using $(xcode-select -p)"
+
+      - name: Cache LLVM ${{ env.DXMT_LLVM_VERSION }} (arm64, static)
+        uses: actions/cache@v6
+        with:
+          path: .dxmt-llvm/llvm-${{ env.DXMT_LLVM_VERSION }}-arm64
+          key: dxmt-llvm-arm64-${{ env.DXMT_LLVM_VERSION }}-${{ hashFiles('Scripts/build-llvm15.sh') }}
+
+      - name: Build (Scripts/build-dxmt-arm64.sh)
+        run: |
+          set -eo pipefail
+          # Paths are the script's own ($GITHUB_WORKSPACE-relative): .dxmt-llvm, .dxmt-build-arm64, dist.
+          "$GITHUB_WORKSPACE/Scripts/build-dxmt-arm64.sh" "$DXMT_VER"
+          ls -la "$GITHUB_WORKSPACE/dist/dxmt-arm64.tar.xz" "$GITHUB_WORKSPACE/dist/dxmt-arm64.tar.xz.sha256"
+
+      - name: Publish release asset
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.REL_TAG }}
+          name: ${{ env.REL_TAG }}
+          draft: ${{ inputs.draft }}
+          files: |
+            dist/dxmt-arm64.tar.xz
+            dist/dxmt-arm64.tar.xz.sha256
