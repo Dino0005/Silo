@@ -127,3 +127,29 @@ public struct UnchartedFix: Sendable {
         }
     }
 }
+
+extension UnchartedFix {
+    /// D3DMetal's d3d12 in an imported ARM64 Wine — CrossOver's own, which `CX_GRAPHICS_BACKEND=d3dmetal` loads for
+    /// `d3d12` — relative to the runtime (or a game's copy of it, whose `lib/apple_gptk` links to the runtime's).
+    static let arm64D3DMetalD3D12 = "lib/apple_gptk/wine/aarch64-windows/d3d12.dll"
+
+    /// For a launch on an imported ARM64 Wine: D3DMetal's d3d12 copied into the game's copy of the Wine as
+    /// `realModuleName`, beside the Wine's own Windows modules — the proxy loads it by full path (`SILO_REAL_D3D12`),
+    /// and under its own name it would collide with the proxy, itself `d3d12.dll` (the Intel runtimes keep the same
+    /// renamed copy, `GraphicsLinker`). Copied again only when it differs. - Returns: the copy.
+    static func stageARM64RealModule(gameDirectory dir: URL, fileManager fm: FileManager = .default) throws -> URL {
+        let source = dir.appendingPathComponent(arm64D3DMetalD3D12).resolvingSymlinksInPath()
+        let target = dir.appendingPathComponent("lib/wine/aarch64-windows", isDirectory: true)
+            .appendingPathComponent(realModuleName)
+        try NativeSteamBottle.copyIfDifferent(source, to: target, fileManager: fm)
+        return target
+    }
+}
+
+extension EnvFlags {
+    /// Appends `entry` to the game's own `WINEDLLOVERRIDES` (`extra`), which the launch places after the backend's set.
+    mutating func appendDLLOverride(_ entry: String) {
+        let existing = extra["WINEDLLOVERRIDES"] ?? ""
+        extra["WINEDLLOVERRIDES"] = existing.isEmpty ? entry : existing + ";" + entry
+    }
+}

@@ -256,6 +256,21 @@ public struct NativeSteamLauncher: Sendable {
         // The Wine picks the backend's modules itself (as for a manual game on it).
         var launchConfig = config
         launchConfig.envFlags = launchConfig.envFlags.withoutARM64UnsupportedFixes
+        // UNCHARTED's fix (its d3d12 proxy, `UnchartedFix`) on CrossOver's own D3DMetal: the proxy goes into this
+        // bottle's system32 as on Intel (`LaunchOrchestrator` syncs it), and reaches D3DMetal through its renamed copy
+        // in the game's copy of the Wine. On trial since 2026-12-25 (the other proxies stay off on ARM64).
+        if config.envFlags.unchartedFix, chosen == .gptk, UnchartedFix.isThisGame(exe) {
+            do {
+                let real = try UnchartedFix.stageARM64RealModule(gameDirectory: gameDir)
+                launchConfig.envFlags.unchartedFix = true
+                launchConfig.envFlags.appendDLLOverride("d3d12=n,b")
+                launchConfig.envFlags.extra["SILO_REAL_D3D12"] = LaunchOrchestrator.dosPath(for: real)
+                launchConfig.envFlags.extra["SILO_UNCHARTED_FIX_LOG"] = #"C:\silo-uncharted-fix.log"#
+                log("UNCHARTED fix: proxy on D3DMetal \(real.path)")
+            } catch {
+                log("UNCHARTED fix: D3DMetal's d3d12 not staged (\(error)), the game runs without the fix")
+            }
+        }
         launchConfig.envFlags.extra["CX_GRAPHICS_BACKEND"] = BackendConfig.arm64GraphicsBackend(chosen)
         if let value = emulator.cxValue { launchConfig.envFlags.extra["CX_X86_EMULATOR"] = value }
         if routesValveClient { launchConfig.envFlags.extra[NativeSteamARM64.hookVariable] = "1" }
