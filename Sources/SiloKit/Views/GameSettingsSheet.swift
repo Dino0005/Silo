@@ -21,6 +21,22 @@ struct GameSettingsSheet: View {
     /// so this is the only record of what was shared before — and unsharing is a diff against it.
     @ViewState private var sharedSavesAtOpen: [SharedSaveFolder] = []
 
+    /// Whether some way of starting this game still uses Silo's Intel Wine: Steam for macOS unless the game's own
+    /// Wine is an ARM64 one, Silo's Play (Windows Steam) unless Windows Steam is set to an ARM64 Wine.
+    private func launchesOnIntelWine(_ config: GameConfig) -> Bool {
+        Self.launchesOnIntelWine(gameWine: config.wineRuntimeName,
+                                 macSteamEnabled: NativeSteamSetup(paths: env.paths).isEnabled,
+                                 windowsSteamWine: env.backendSettings.config.steamARM64Runtime,
+                                 installedARM64: env.runtime.installedARM64)
+    }
+
+    static func launchesOnIntelWine(gameWine: String?, macSteamEnabled: Bool, windowsSteamWine: String?,
+                                    installedARM64: [String]) -> Bool {
+        let macSteamOnIntel = macSteamEnabled && gameWine.map(installedARM64.contains) != true
+        let windowsSteamOnIntel = windowsSteamWine.map(installedARM64.contains) != true
+        return macSteamOnIntel || windowsSteamOnIntel
+    }
+
     var body: some View {
         NavigationStack {
             Group {
@@ -158,7 +174,10 @@ struct GameSettingsSheet: View {
             // macOS honours the choice.
             PerformanceFlagsSection(flags: $vm.config.envFlags, graphics: vm.config.graphics,
                                     sync: NativeSteamSetup(paths: env.paths).isEnabled ? .macSteamOnly : .fixedMSync)
-            CopyProtectionSection(flags: $vm.config.envFlags)
+            // Rosetta's CPU fixes live in Silo's Intel Wine: hidden once every way this game starts is on ARM64.
+            if launchesOnIntelWine(vm.config) {
+                CopyProtectionSection(flags: $vm.config.envFlags)
+            }
             if is32Bit {
                 NoExecFromExeSection(flags: $vm.config.envFlags, steamAppID: game.appID)
             }

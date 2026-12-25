@@ -212,7 +212,10 @@ struct ManualGameSettingsSheet: View {
                 }
 
                 PerformanceFlagsSection(flags: $game.envFlags, graphics: game.graphics)
-                CopyProtectionSection(flags: $game.envFlags)
+                // Rosetta's CPU fixes live in Silo's Intel Wine, so an ARM64 Wine has nothing to turn off.
+                if game.wineRuntimeName.map(env.runtime.installedARM64.contains) != true {
+                    CopyProtectionSection(flags: $game.envFlags)
+                }
                 if is32Bit {
                     NoExecFromExeSection(flags: $game.envFlags, steamAppID: game.steamAppID)
                 }
