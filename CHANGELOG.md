@@ -8,6 +8,16 @@ Upstream commits are integrated selectively — each one judged on its own, seve
 (DXVK is irrelevant to a library with no DirectX 9 titles). Where a port diverges from upstream's version,
 the commit message says why.
 
+## Unreleased
+
+### Changed
+- **God of War on DXMT is faster with upscaling on.** Its shaders were compiled without fast math to keep the
+  picture from going dark with FSR 2 or DLSS; on DXMT v0.81 the out-of-range buffer fix alone keeps it right, so
+  that DXMT patch (`d3d11.disableFastMath`) is gone. Measured on device in the same spot with DLSS Performance:
+  GPU time per frame drops from about 16.7 ms to about 14.1 ms, with the picture unchanged (Intel and ARM64).
+  The rebuilt `dxmt-v0.81-cx26.3.0` is published under the same name: re-download it (*Settings → DXMT*: remove,
+  then install again) to get the speed-up.
+
 ## 0.8.8
 
 ### Fixed
