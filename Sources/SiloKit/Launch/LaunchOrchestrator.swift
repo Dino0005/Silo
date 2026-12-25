@@ -376,7 +376,8 @@ public struct LaunchOrchestrator: Sendable {
         let gameExe = try gameExe ?? resolveExecutable(app: app, config: config)
         try check32BitSupported(gameExe, graphics: graphics)
         try linkGraphics(backendConfig: backend, graphics: graphics, wine: launchWine, prefix: prefix,
-                         depthFix: DepthFix.applies(config.envFlags, gameExe: gameExe))
+                         depthFix: DepthFix.applies(config.envFlags, gameExe: gameExe),
+                         realD3D11Staged: config.envFlags.extra[ARM64ProxyFixes.Module.d3d11.environmentKey] != nil)
         try presenceInstaller.apply(strategy: config.presence, appID: app.appID, gameExe: gameExe)
         // A D3DMetal bug only (the fix rides on D3D12): under DXMT the folder goes back to the game's own files.
         let fix = await spiderMan2Fix.sync(gameExe: gameExe, prefix: prefix,
@@ -761,9 +762,16 @@ public struct LaunchOrchestrator: Sendable {
     /// The depth fix's bottle side happens here too: Silo's d3d11 proxy goes into the prefix's system32 for a
     /// GPTK launch with the option on, and comes back out for any other launch (`syncDepthFixProxy`).
     private func linkGraphics(
-        backendConfig: BackendConfig, graphics: GraphicsBackend, wine: URL, prefix: URL, depthFix: Bool = false
+        backendConfig: BackendConfig, graphics: GraphicsBackend, wine: URL, prefix: URL, depthFix: Bool = false,
+        realD3D11Staged: Bool = false
     ) throws {
-        guard let libDir = backendConfig.libDir(for: graphics) else { return }
+        guard let libDir = backendConfig.libDir(for: graphics) else {
+            // No overlay: an unconfigured backend, or an imported ARM64 Wine. The proxy goes in only when the launch
+            // was told where the backend's own d3d11 is (`ARM64ProxyFixes`); otherwise it comes back out.
+            try linker.syncDepthFixProxy(prefix: prefix, enabled: depthFix && realD3D11Staged,
+                                         proxy: GraphicsLinker.bundledDepthFixProxy)
+            return
+        }
         switch graphics {
         case .gptk:
             try linker.overlayGPTK(wineBinary: wine, gptkLibDir: libDir)

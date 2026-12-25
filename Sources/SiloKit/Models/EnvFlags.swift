@@ -324,6 +324,7 @@ extension EnvFlags {
     /// (`d3dm_d3d11.dll`/`d3dm_d3d12.dll`), which an ARM64 Wine doesn't have — its D3DMetal is CrossOver's own, picked
     /// by `CX_GRAPHICS_BACKEND` — so a d3d12 proxy there found no D3D12 and the game could not start, and the d3d11
     /// override fell back to Wine's d3d11. Off, the fixes' sync takes a proxy left in the ARM64 bottle back out.
+    /// `ARM64ProxyFixes.apply` turns each back on once it has made that copy from CrossOver's own modules.
     /// The game's own settings keep their values, for its launches on an Intel Wine.
     public var withoutARM64UnsupportedFixes: EnvFlags {
         var flags = self
