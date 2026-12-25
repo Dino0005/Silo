@@ -812,13 +812,25 @@ public final class GameLibraryViewModel {
                 return false
             }
         }
+        let isNew = !FileManager.default.fileExists(atPath: copy.path)
         do {
             try await provisioner.provision(prefix: copy, wine: binary)
-            return true
         } catch {
             setStatus(String(localized: "Couldn't set up the game's bottle: \(Self.resolveMessage(error))"))
             return false
         }
+        // A fresh copy (an ARM64 Wine's) starts with the game's saves and settings from the normal bottle.
+        if fresh, isNew, FileManager.default.fileExists(atPath: original.path) {
+            do {
+                _ = try await Task.detached(priority: .userInitiated) {
+                    try BottleUserData.importProfiles(from: original, to: copy)
+                }.value
+            } catch {
+                setStatus(String(localized:
+                    "\(game.name): its saves couldn't be brought over from the game's bottle: \((error as NSError).localizedDescription)"))
+            }
+        }
+        return true
     }
 
     /// Delete a draft bottle that was provisioned but never added to the library (Add sheet cancel).

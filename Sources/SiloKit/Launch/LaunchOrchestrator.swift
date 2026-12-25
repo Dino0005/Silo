@@ -239,8 +239,14 @@ public struct LaunchOrchestrator: Sendable {
             // DXMT that the Wine brings itself (an imported ARM64 Wine, `BackendConfig.usingARM64Wine`: no overlay,
             // so the block above is skipped). Its DXMT reads the same switch — CrossOver Preview 27's has it — and
             // MetalFX's spatial upscale of the swapchain is the option's meaning there. Without this the option did
-            // nothing on ARM64 (measured 2026-12-20, Batman: no MetalFX in the HUD).
-            environment["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "1"
+            // nothing on ARM64 (measured 2026-12-20, Batman: no MetalFX in the HUD). A game that ships DLSS gets it on
+            // that DXMT's own `nvapi64`/`nvngx`, as on Intel (God of War, 2026-12-25: no DLSS offered without it).
+            if dxmtDLSS {
+                environment["WINEDLLOVERRIDES"] = mergeOverride("nvapi64,nvngx=b", environment["WINEDLLOVERRIDES"])
+                environment["DXMT_ENABLE_NVEXT"] = "1"
+            } else {
+                environment["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "1"
+            }
         }
 
         // The hand-over socket for the alt-loader host (`AltLoaderSession`): Wine's `send_to_cx_loader`
@@ -336,14 +342,21 @@ public struct LaunchOrchestrator: Sendable {
 
     /// Whether the installed DXMT was built with its NVIDIA extensions (`nvapi64` + `nvngx`, DLSS → MetalFX),
     /// read from its module dir.
-    static func dxmtShipsNVIDIAExtensions(_ backend: BackendConfig) -> Bool {
-        guard let lib = backend.libDir(for: .dxmt) else { return false }
+    /// With no DXMT overlay, `wine`'s own DXMT is read instead — an imported ARM64 Wine's (`lib/dxmt/aarch64-windows`,
+    /// CrossOver's, which reads `DXMT_ENABLE_NVEXT` too).
+    static func dxmtShipsNVIDIAExtensions(_ backend: BackendConfig, wine: URL? = nil) -> Bool {
+        let lib = backend.libDir(for: .dxmt) ?? wine.map {
+            WineRuntimeLayout(wineBinary: $0).root.appendingPathComponent(arm64DXMTModulesDir, isDirectory: true)
+        }
+        guard let lib else { return false }
         return FileManager.default.fileExists(atPath: lib.appendingPathComponent("nvngx.dll").path)
     }
 
+    static let arm64DXMTModulesDir = "lib/dxmt/aarch64-windows"
+
     /// `makePlan`'s `dxmtDLSS`: the installed DXMT can serve DLSS and the game ships it (`DLSSDetector`).
-    static func dxmtDLSS(backend: BackendConfig, gameExe: URL) -> Bool {
-        dxmtShipsNVIDIAExtensions(backend) && DLSSDetector.gameShipsDLSS(exe: gameExe)
+    static func dxmtDLSS(backend: BackendConfig, wine: URL? = nil, gameExe: URL) -> Bool {
+        dxmtShipsNVIDIAExtensions(backend, wine: wine) && DLSSDetector.gameShipsDLSS(exe: gameExe)
     }
 
     // MARK: - Full pipeline
@@ -406,7 +419,7 @@ public struct LaunchOrchestrator: Sendable {
             desktopGeometry: desktopGeometry,
             steamArguments: steamLaunchEntry(for: app)?.arguments ?? [],
             altLoaderSocket: socket,
-            dxmtDLSS: graphics == .dxmt && config.envFlags.metalFX && Self.dxmtDLSS(backend: backend, gameExe: gameExe),
+            dxmtDLSS: graphics == .dxmt && config.envFlags.metalFX && Self.dxmtDLSS(backend: backend, wine: launchWine, gameExe: gameExe),
             steamBridge: steamBridge, unchartedFix: uncharted.isActive, forzaHorizon6Fix: forza.isActive,
             spiderMan2FixDir: fix.isActive ? spiderMan2Fix.filesDirectory : nil)
             .spawning(spawnExecutable)   // an ARM64 Wine: the game's copy of `wine.app` (`ARM64GameApp`)
@@ -611,7 +624,7 @@ public struct LaunchOrchestrator: Sendable {
             gameExe: game.executablePath, workingDirectory: game.workingDirectory, prefix: prefix, logURL: logURL,
             sharedBottle: false, desktopGeometry: desktopGeometry, altLoaderSocket: socket,
             dxmtDLSS: graphics == .dxmt && game.envFlags.metalFX
-                && Self.dxmtDLSS(backend: backend, gameExe: game.executablePath))
+                && Self.dxmtDLSS(backend: backend, wine: launchWine, gameExe: game.executablePath))
             .spawning(spawnExecutable)
         let pagesNote: String? = fourKPages ? "pages: 4 KB (CrossArchitecture)" : nil
         return try await spawn(plan, notes: [hostNote, controllers, dualSense, pagesNote].compactMap { $0 },

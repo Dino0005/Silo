@@ -639,3 +639,4 @@
 
 "With the default Wine, Windows Steam and its games run in the Steam bottle, translated by Rosetta. Choose an ARM64 Wine to run them in a bottle of its own on that Wine." = "With the default Wine, Windows Steam and its games run in the Steam bottle, translated by Rosetta. Choose an ARM64 Wine to run them in a bottle of its own on that Wine.";
 "%@ runs without its graphics fix (%@)." = "%@ runs without its graphics fix (%@).";
+"%@: its saves couldn't be brought over from the game's bottle: %@" = "%@: its saves couldn't be brought over from the game's bottle: %@";
