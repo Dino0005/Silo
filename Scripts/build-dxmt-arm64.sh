@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Build 3Shain's DXMT for an ARM64 Wine: ARM64X PE dlls (aarch64-windows — they serve both arm64 and the
-# arm64ec/x86_64 games an ARM64 Wine emulates) + an arm64 winemetal.so (aarch64-unix). Same DXMT tag and the
+# arm64ec/x86_64 games an ARM64 Wine emulates), i386 PE dlls (i386-windows, for 32-bit games) and an arm64 winemetal.so
+# (aarch64-unix) — the unix side of both: a 32-bit PE reaches the host's unix library through Wine's WoW64 thunks,
+# exactly as the Intel build's i386 dlls share its x86_64-unix/winemetal.so. Same DXMT tag and the
 # same Silo patches (Scripts/dxmt-patches) as the x86_64 build in Scripts/build-dxmt.sh; shared by
 # .github/workflows/build-dxmt.yml (job build-arm64), so the two can't drift.
 #
@@ -10,16 +12,16 @@
 # beside the x86_64 dxmt.tar.xz: with macOS 28 dropping most of Rosetta, only this one will remain.
 #
 # What it links against: DXMT's winemetal.so needs an aarch64 Wine's winebuild, ntdll.so and the import libs
-# libwinecrt0.a / libntdll.a / libdbghelp.a. No ARM64 Wine of ours exists yet, so those few pieces are built here
-# from the CrossOver FOSS source tarball (the same CROSSOVER_VERSION the x86_64 Wine uses), configured natively for
-# arm64 with --enable-archs=arm64ec,aarch64. winemac.so does NOT build for arm64 from CrossOver 26 sources
+# libwinecrt0.a / libntdll.a / libdbghelp.a, and the i386 dlls need the i386 import libs. No ARM64 Wine of ours exists
+# yet, so those few pieces are built here from the CrossOver FOSS source tarball (the same CROSSOVER_VERSION the x86_64
+# Wine uses), configured natively for arm64 with --enable-archs=arm64ec,aarch64,i386. winemac.so does NOT build for arm64 from CrossOver 26 sources
 # (d3dmetal_objc.h is x86_64-only); winemetal.so reaches winemac only through dlsym, so an empty stub with the
 # install name @rpath/winemac.so is enough to link — at run time the Wine's own winemac.so is beside it.
 #
 # PREREQUISITES: an Apple Silicon Mac (the build machine must be arm64), full Xcode with the Metal toolchain, and
 # the native Homebrew for host tools (Scripts/host-tools.sh: bison for Wine's configure, cmake for LLVM).
 #
-# Output: dist/dxmt-arm64.txz (+ .sha256) holding {aarch64-windows, aarch64-unix}.
+# Output: dist/dxmt-arm64.txz (+ .sha256) holding {aarch64-windows, i386-windows, aarch64-unix}.
 #
 # Usage: Scripts/build-dxmt-arm64.sh [dxmt_version]
 set -euo pipefail
@@ -75,18 +77,22 @@ curl -fsSL "https://media.codeweavers.com/pub/crossover/source/crossover-sources
 # Everything optional is off — only winebuild, ntdll.so and three import libs are built.
 WINE_PATH="$HOST_PATH:$MINGW/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 ( cd "$WINE_BUILD" && env -i HOME="$HOME" PATH="$WINE_PATH" "$WINE_SRC/configure" \
-    --enable-archs=arm64ec,aarch64 --without-x --without-freetype --without-gnutls --without-sdl \
+    --enable-archs=arm64ec,aarch64,i386 --without-x --without-freetype --without-gnutls --without-sdl \
     --without-gstreamer --without-vulkan --without-opencl --without-cups --without-sane --without-krb5 \
     --without-netapi --without-pcap --without-usb --without-v4l2 --without-pulse --without-alsa --without-oss \
     --without-dbus --without-inotify --without-unwind --without-capi --without-gphoto --without-ffmpeg \
     > configure.log 2>&1 ) || { tail -30 "$WINE_BUILD/configure.log"; echo "ERROR: Wine configure failed"; exit 1; }
 ( cd "$WINE_BUILD" && env -i HOME="$HOME" PATH="$WINE_PATH" make -j"$(sysctl -n hw.ncpu)" \
     tools/winebuild/winebuild dlls/winecrt0/aarch64-windows/libwinecrt0.a dlls/ntdll/aarch64-windows/libntdll.a \
-    dlls/dbghelp/aarch64-windows/libdbghelp.a dlls/ntdll/ntdll.so > make.log 2>&1 ) \
+    dlls/dbghelp/aarch64-windows/libdbghelp.a dlls/ntdll/ntdll.so \
+    dlls/winecrt0/i386-windows/libwinecrt0.a dlls/ntdll/i386-windows/libntdll.a \
+    dlls/dbghelp/i386-windows/libdbghelp.a > make.log 2>&1 ) \
   || { grep -m20 -i 'error' "$WINE_BUILD/make.log"; echo "ERROR: building the Wine pieces failed"; exit 1; }
-mkdir -p "$WINST/bin" "$WINST/lib/wine/aarch64-windows" "$WINST/lib/wine/aarch64-unix"
+mkdir -p "$WINST/bin" "$WINST/lib/wine/aarch64-windows" "$WINST/lib/wine/i386-windows" "$WINST/lib/wine/aarch64-unix"
 cp "$WINE_BUILD/tools/winebuild/winebuild" "$WINST/bin/"
-cp "$WINE_BUILD"/dlls/{winecrt0,ntdll,dbghelp}/aarch64-windows/lib*.a "$WINST/lib/wine/aarch64-windows/"
+for arch in aarch64-windows i386-windows; do
+  cp "$WINE_BUILD"/dlls/{winecrt0,ntdll,dbghelp}/$arch/lib*.a "$WINST/lib/wine/$arch/"
+done
 cp "$WINE_BUILD/dlls/ntdll/ntdll.so" "$WINST/lib/wine/aarch64-unix/"
 echo 'void silo_winemac_link_stub(void) {}' > "$WORK/winemac-stub.c"
 /usr/bin/clang -arch arm64 -isysroot "$SDK" -dynamiclib -install_name @rpath/winemac.so \
@@ -102,7 +108,7 @@ for p in "$ROOT"/Scripts/dxmt-patches/*.patch; do
     || { echo "ERROR: $(basename "$p") did not apply to DXMT $VER — rebase or drop it"; exit 1; }
 done
 
-echo "==> Configure + build (ARM64X + arm64 winemetal.so, release)"
+echo "==> Configure + build (ARM64X + arm64 winemetal.so, then i386 — release)"
 cd "$SRC"
 # Native toolchain pinned to the system clang by absolute path (llvm-mingw's bare `clang` can't link macOS
 # binaries — see Scripts/build-dxmt.sh); the cross compilers are found by their arm64ec-w64-mingw32-* names.
@@ -112,17 +118,26 @@ c = ['/usr/bin/clang', '-arch', 'arm64', '-isysroot', '$SDK']
 cpp = ['/usr/bin/clang++', '-arch', 'arm64', '-isysroot', '$SDK']
 EOF
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$VENV/bin:$MINGW/bin"
-meson setup --cross-file build-arm64ec.txt --native-file silo-osx-arm64.txt \
-  -Dnative_llvm_path="$LLVM15" -Dwine_install_path="$WINST" -Dwine_builtin_dll=true \
-  -Denable_nvapi=true -Denable_nvngx=true \
-  build-arm64 --buildtype release --prefix "$SRC/install" --strip
-meson compile -C build-arm64
-meson install -C build-arm64
+build_abi() {  # $1 = meson cross-file, $2 = build dir, then extra meson options
+  local cross="$1" dir="$2"; shift 2
+  meson setup --cross-file "$cross" --native-file silo-osx-arm64.txt \
+    -Dnative_llvm_path="$LLVM15" -Dwine_install_path="$WINST" -Dwine_builtin_dll=true \
+    "$@" "$dir" --buildtype release --prefix "$SRC/install" --strip
+  meson compile -C "$dir"
+  meson install -C "$dir"
+}
+build_abi build-arm64ec.txt build-arm64 -Denable_nvapi=true -Denable_nvngx=true   # aarch64-windows + aarch64-unix
+# 32-bit: PE dlls only (DXMT builds winemetal.so for x86_64/aarch64 alone), into i386-windows. No NVIDIA extensions,
+# as in the Intel build (nvapi64 doesn't build for i386). Patch 0007 (pre-fault placed memory) is the one that matters
+# here: Batman: Arkham Origins went from 4 to 120 fps with it on Intel.
+build_abi build-win32.txt build32
 
 echo "==> Verify"
 missing=""
-for f in d3d11.dll dxgi.dll d3d10core.dll winemetal.dll; do
-  [ -e "install/aarch64-windows/$f" ] || missing="$missing aarch64-windows/$f"
+for win in aarch64-windows i386-windows; do
+  for f in d3d11.dll dxgi.dll d3d10core.dll winemetal.dll; do
+    [ -e "install/$win/$f" ] || missing="$missing $win/$f"
+  done
 done
 [ -e install/aarch64-unix/winemetal.so ] || missing="$missing aarch64-unix/winemetal.so"
 [ -z "$missing" ] || { echo "ERROR: build did not produce:$missing"; exit 1; }
@@ -130,12 +145,14 @@ done
 [ "$(lipo -archs install/aarch64-unix/winemetal.so)" = "arm64" ] || { echo "ERROR: winemetal.so is not arm64"; exit 1; }
 # ARM64X: the PE machine is ARM64 (0xaa64) and the dll carries the arm64ec half too — `file` says "Aarch64".
 file install/aarch64-windows/d3d11.dll | grep -qi "aarch64" || { echo "ERROR: d3d11.dll is not an ARM64(X) PE"; exit 1; }
+file install/i386-windows/d3d11.dll | grep -q "Intel 80386" || { echo "ERROR: i386-windows/d3d11.dll is not an i386 PE"; exit 1; }
+[ ! -d install/x86-unix ] || { echo "ERROR: the i386 build produced a unix library of its own (x86-unix)"; exit 1; }
 "$ROOT/Scripts/fix-winemetal-rpath.sh" install/aarch64-unix/winemetal.so
 
 echo "==> Package"
 # .txz, not .tar.xz: Silo up to 0.8.8 installs the FIRST .tar.xz of a release, and GitHub lists assets by name, so a
 # "dxmt-arm64.tar.xz" came before "dxmt.tar.xz" and an Intel Mac downloaded the ARM64 build (2026-12-26).
 mkdir -p "$ROOT/dist"
-( cd install && tar -cJf "$ROOT/dist/dxmt-arm64.txz" --exclude='*.a' aarch64-windows aarch64-unix )
+( cd install && tar -cJf "$ROOT/dist/dxmt-arm64.txz" --exclude='*.a' aarch64-windows i386-windows aarch64-unix )
 ( cd "$ROOT/dist" && shasum -a 256 dxmt-arm64.txz > dxmt-arm64.txz.sha256 )
 echo "Built: $ROOT/dist/dxmt-arm64.txz (+ .sha256)"

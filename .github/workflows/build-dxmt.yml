@@ -275,7 +275,7 @@ jobs:
             dxmt.tar.xz.sha256
           body: "DXMT ${{ env.DXMT_VER }} (${{ env.DXMT_REPO }}) built against this repo's CrossOver Wine (${{ env.WINE_TAG }}) — the older-games D3D10/11 backend. In Silo: Settings → DXMT → Download Latest (or import the extracted x86_64-windows folder)."
 
-  # DXMT for an ARM64 Wine: ARM64X dlls (aarch64-windows) + an arm64 winemetal.so, published as its own asset
+  # DXMT for an ARM64 Wine: ARM64X dlls (aarch64-windows), i386 dlls (i386-windows) + an arm64 winemetal.so, published as its own asset
   # (dxmt-arm64.txz) in the same release. Runs after the x86_64 job (when that one runs) so the two never race
   # to create the release. The whole recipe is Scripts/build-dxmt-arm64.sh — the same script as a local build.
   build-arm64:
