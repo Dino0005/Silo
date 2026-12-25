@@ -8,7 +8,7 @@ struct ARM64SteamBridgeTests {
     private static func release(_ tag: String, bridge: Bool) -> GitHubRelease {
         let json = """
         {"tag_name":"\(tag)","name":null,"assets":\(bridge
-            ? #"[{"name":"steam-bridge-arm64.tar.xz","browser_download_url":"https://e.com/\#(tag)/b.tar.xz"}]"#
+            ? #"[{"name":"steam-bridge-arm64.txz","browser_download_url":"https://e.com/\#(tag)/b.tar.xz"}]"#
             : "[]")}
         """
         let decoder = JSONDecoder()
@@ -36,13 +36,13 @@ struct ARM64SteamBridgeTests {
         let json = """
         [{"tag_name":"v0.8.8","name":null,"assets":[]},
          {"tag_name":"wine-cx-26.3.0","name":null,"assets":[
-            {"name":"steam-bridge-arm64.tar.xz","browser_download_url":"https://e.com/steam-bridge-arm64.tar.xz"}]}]
+            {"name":"steam-bridge-arm64.txz","browser_download_url":"https://e.com/steam-bridge-arm64.txz"}]}]
         """
         FakeURLProtocol.stub("https://api.github.com/repos/acme/silo/releases?per_page=30&page=1",
                              data: Data(json.utf8), session: session)
-        FakeURLProtocol.stub("https://e.com/steam-bridge-arm64.tar.xz", data: archive, session: session)
-        FakeURLProtocol.stub("https://e.com/steam-bridge-arm64.tar.xz.sha256",
-                             data: Data("\(digest)  steam-bridge-arm64.tar.xz\n".utf8), session: session)
+        FakeURLProtocol.stub("https://e.com/steam-bridge-arm64.txz", data: archive, session: session)
+        FakeURLProtocol.stub("https://e.com/steam-bridge-arm64.txz.sha256",
+                             data: Data("\(digest)  steam-bridge-arm64.txz\n".utf8), session: session)
         let fake = FakeProcessRunner()
         fake.onRun = { inv in
             guard inv.executable.lastPathComponent == "tar", let c = inv.arguments.firstIndex(of: "-C") else { return }
