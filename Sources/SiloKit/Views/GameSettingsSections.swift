@@ -113,7 +113,7 @@ struct ARM64DXMTSection: View {
         } header: {
             Text("DXMT on ARM64")
         } footer: {
-            Text("Silo's DXMT for ARM64 carries the same fixes as Silo's Intel DXMT (God of War's picture with FSR 2, among others). This Wine's is the one CrossOver ships with it. 32-bit games always use this Wine's. Takes effect next launch.")
+            Text("Silo's DXMT for ARM64 carries the same fixes as Silo's Intel DXMT (God of War's picture with FSR 2, Batman: Arkham Origins' speed, among others). This Wine's is the one CrossOver ships with it. Takes effect next launch.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
