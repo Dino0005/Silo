@@ -44,7 +44,7 @@ struct SteamInstallScriptTests {
         let dir = URL(fileURLWithPath: "/Volumes/SSD/common/The Last of Us Part II")
         #expect(SteamInstallScript.wineArguments(
             for: .init(process: #"%INSTALLDIR%\install_pspc_sdk_runtime.bat"#, arguments: "quiet"), installDir: dir)
-            == ["cmd", "/c", #"Z:\Volumes\SSD\common\The Last of Us Part II\install_pspc_sdk_runtime.bat"#, "quiet"])
+            == ["cmd", "/c", "call", #"Z:\Volumes\SSD\common\The Last of Us Part II\install_pspc_sdk_runtime.bat"#, "quiet"])
         #expect(SteamInstallScript.wineArguments(
             for: .init(process: #"%installdir%\redist\x.msi"#, arguments: #"/qn TARGET="%ROOTDRIVE%\A B""#), installDir: dir)
             == ["msiexec", "/i", #"Z:\Volumes\SSD\common\The Last of Us Part II\redist\x.msi"#, "/qn", #"TARGET=C:\A B"#])

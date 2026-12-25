@@ -65,7 +65,11 @@ public struct SteamInstallScript: Sendable, Equatable {
         let process = expand(command.process)
         let arguments = splitArguments(expand(command.arguments))
         switch (process as NSString).pathExtension.lowercased() {
-        case "bat", "cmd": return ["cmd", "/c", process] + arguments
+        // `call` first: `cmd /c "<path>" arg` makes cmd strip the first and last quote of the whole line, so a path
+        // with spaces breaks apart. Measured 2026-12-25 on Spider-Man 2 (`…\Marvel's Spider-Man 2\…bat quiet`):
+        // "Can't recognize … as an internal or external command", exit 1, the PlayStation SDK runtime never
+        // installed; with `call` the batch runs.
+        case "bat", "cmd": return ["cmd", "/c", "call", process] + arguments
         case "msi": return ["msiexec", "/i", process] + arguments
         default: return [process] + arguments
         }
