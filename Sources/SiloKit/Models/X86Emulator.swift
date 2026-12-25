@@ -31,20 +31,4 @@ public enum X86Emulator: String, Codable, Sendable, Hashable, CaseIterable, Iden
 
     /// Whether the game has to be started with 4 KB pages.
     public var needs4KPages: Bool { self == .crossArch }
-
-    /// The `WINEDLLOVERRIDES` entry a game launch on this emulator adds: none on FEX; on CrossArchitecture Wine's
-    /// crash debugger is turned off. Measured 2026-12-25 on UNCHARTED (its known crash at quit): on FEX
-    /// `winedbg --auto` wrote its report into the game log and ended by itself; on CrossArchitecture it hung with its
-    /// console window open, the game never ended, and only `kill -9` cleared the bottle. Without a debugger to start,
-    /// Wine ends the crashed process. FEX keeps winedbg — its report in the log is wanted (user, 2026-12-21/25).
-    public var crashDebuggerOverride: String? { self == .crossArch ? "winedbg.exe=d" : nil }
-}
-
-extension EnvFlags {
-    /// Appends `entry` to the user's own `WINEDLLOVERRIDES` (`extra`), which the launch places after the backend's set.
-    mutating func appendDLLOverride(_ entry: String?) {
-        guard let entry, !entry.isEmpty else { return }
-        let existing = extra["WINEDLLOVERRIDES"] ?? ""
-        extra["WINEDLLOVERRIDES"] = existing.isEmpty ? entry : existing + ";" + entry
-    }
 }

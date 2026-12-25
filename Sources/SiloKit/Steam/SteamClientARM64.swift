@@ -134,11 +134,11 @@ public struct SteamClientARM64: Sendable {
     /// choice — CrossArchitecture translates x86_64 only (measured 2026-12-23: the client's 32-bit Steam Client
     /// Service loads `libwow64fex.so` under CrossArchitecture too) — so it needs no 4 KB pages.
     static func gameLaunch(graphics: GraphicsBackend, gameEmulator: X86Emulator?, clientEmulator: X86Emulator,
-                           is32Bit: Bool) -> (environment: [String: String], fourKPages: Bool, emulator: X86Emulator) {
+                           is32Bit: Bool) -> (environment: [String: String], fourKPages: Bool) {
         let emulator = is32Bit ? X86Emulator.fex : gameEmulator ?? clientEmulator
         var environment = ["CX_GRAPHICS_BACKEND": BackendConfig.arm64GraphicsBackend(graphics)]
         if let value = emulator.cxValue { environment["CX_X86_EMULATOR"] = value }
-        return (environment, emulator.needs4KPages, emulator)
+        return (environment, emulator.needs4KPages)
     }
 
     /// How `SteamBottle.launchSteam` starts the client from the "Steam" copy.
