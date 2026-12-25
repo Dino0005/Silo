@@ -167,7 +167,7 @@ struct GeneralSettingsView: View {
             }
         } label: {
             Text("Windows Steam's Wine")
-            SettingsDescription("An ARM64 Wine runs Windows Steam in a bottle of its own: copied from the Intel one the first time, when there is one (sign-in included, and that bottle stays as it is), otherwise made by Bottle setup above. Silo then starts Windows Steam games there too, on the same Wine and this x86 emulator unless a game's settings choose another (32-bit games always on FEX).")
+            SettingsDescription("An ARM64 Wine runs Windows Steam in a bottle of its own: copied from the Intel one the first time, when there is one (sign-in included, and that bottle stays as it is), otherwise created from scratch. Silo then starts Windows Steam games there too, on the same Wine and this x86 emulator unless a game's settings choose another (32-bit games always on FEX).")
         }
         if let name = env.backendSettings.config.steamARM64Runtime, env.runtime.installedARM64.contains(name) {
             Picker("x86 emulator", selection: Binding(
