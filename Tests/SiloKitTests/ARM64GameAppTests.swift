@@ -106,13 +106,17 @@ struct ARM64GameAppTests {
         let tmp = try TempDir(); defer { tmp.cleanup() }
         var flags = EnvFlags()
         #expect(flags.arm64DXMT == .silo)
-        #expect(ARM64OwnDXMT.forGame(flags, runtimesARM64Dir: tmp.url) == nil)   // no build yet
+        #expect(ARM64OwnDXMT.forGame(flags, is32Bit: false, runtimesARM64Dir: tmp.url) == nil)   // no build yet
         #expect(!ARM64OwnDXMT.isInstalled(runtimesARM64Dir: tmp.url))
         for file in ARM64OwnDXMT.requiredFiles { try tmp.write(".dxmt/\(file)", "x") }
         #expect(ARM64OwnDXMT.isInstalled(runtimesARM64Dir: tmp.url))
-        #expect(ARM64OwnDXMT.forGame(flags, runtimesARM64Dir: tmp.url)?.lastPathComponent == ".dxmt")
+        #expect(ARM64OwnDXMT.forGame(flags, is32Bit: false, runtimesARM64Dir: tmp.url)?.lastPathComponent == ".dxmt")
+        // A 32-bit game keeps the Wine's DXMT until the build has its own i386 dlls.
+        #expect(ARM64OwnDXMT.forGame(flags, is32Bit: true, runtimesARM64Dir: tmp.url) == nil)
+        try tmp.write(".dxmt/i386-windows/winemetal.dll", "x")
+        #expect(ARM64OwnDXMT.forGame(flags, is32Bit: true, runtimesARM64Dir: tmp.url)?.lastPathComponent == ".dxmt")
         flags.arm64DXMT = .wine
-        #expect(ARM64OwnDXMT.forGame(flags, runtimesARM64Dir: tmp.url) == nil)
+        #expect(ARM64OwnDXMT.forGame(flags, is32Bit: false, runtimesARM64Dir: tmp.url) == nil)
     }
 
     @Test("The ARM64 DXMT choice survives a round trip and defaults to Silo's in an older config")

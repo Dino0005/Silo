@@ -227,7 +227,8 @@ public struct NativeSteamLauncher: Sendable {
         try CrossOverWineImporter.adaptARM64Layout(arm64.runtimeRoot)
         let gameDir = arm64.gameDirectory(appID: app.appID)
         let icon = (try? Data(contentsOf: exe, options: .mappedIfSafe)).flatMap(PEIcon.icoData(fromExecutable:))
-        let ownDXMT = ARM64OwnDXMT.forGame(config.envFlags, runtimesARM64Dir: paths.runtimesARM64Dir)
+        // Steam for macOS runs 64-bit games only on an ARM64 Wine (`NativeSteamARM64`).
+        let ownDXMT = ARM64OwnDXMT.forGame(config.envFlags, is32Bit: false, runtimesARM64Dir: paths.runtimesARM64Dir)
         let wine = try ARM64GameApp.prepare(runtimeRoot: arm64.runtimeRoot, at: gameDir, name: app.name,
                                             id: String(app.appID), iconICO: icon, ownDXMT: ownDXMT)
         if let ownDXMT { log("DXMT: Silo's own build for arm64 (\(ownDXMT.path))") }

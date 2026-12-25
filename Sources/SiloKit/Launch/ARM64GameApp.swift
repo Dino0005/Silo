@@ -235,8 +235,14 @@ enum ARM64OwnDXMT {
     }
 
     /// The build for a game whose settings choose it, when it is installed; nil = the Wine's own DXMT.
-    static func forGame(_ flags: EnvFlags, runtimesARM64Dir: URL, fileManager fm: FileManager = .default) -> URL? {
+    /// A 32-bit game takes it only when the build has its own `i386-windows`: otherwise its d3d11 would be the Wine's
+    /// i386 dlls calling into this build's `aarch64-unix/winemetal.so` (a 32-bit PE reaches the same unix side), two
+    /// different DXMT versions talking to each other — so such a game keeps the Wine's DXMT whole.
+    static func forGame(_ flags: EnvFlags, is32Bit: Bool, runtimesARM64Dir: URL,
+                        fileManager fm: FileManager = .default) -> URL? {
         guard flags.arm64DXMT == .silo, isInstalled(runtimesARM64Dir: runtimesARM64Dir, fileManager: fm) else { return nil }
-        return directory(runtimesARM64Dir: runtimesARM64Dir)
+        let dir = directory(runtimesARM64Dir: runtimesARM64Dir)
+        if is32Bit, !fm.fileExists(atPath: dir.appendingPathComponent("i386-windows/winemetal.dll").path) { return nil }
+        return dir
     }
 }

@@ -685,7 +685,7 @@ public final class GameLibraryViewModel {
         }
         // The game's copy of the Wine, made (or brought up to date with the Wine) off-main.
         let runtimeRoot = client.runtimeRoot, gameDir = client.gameDirectory(appID: game.appID), name = game.name
-        let ownDXMT = ARM64OwnDXMT.forGame(config.envFlags, runtimesARM64Dir: paths.runtimesARM64Dir)
+        let ownDXMT = ARM64OwnDXMT.forGame(config.envFlags, is32Bit: is32, runtimesARM64Dir: paths.runtimesARM64Dir)
         let wine: URL
         do {
             wine = try await Task.detached(priority: .userInitiated) {
@@ -981,9 +981,11 @@ public final class GameLibraryViewModel {
                 let gameDir = ARM64GameApp.directory(
                     runtimesARM64Dir: paths.runtimesARM64Dir, runtime: bottleWine, gameID: game.id.uuidString)
                 let exe = game.executablePath, name = game.name, id = game.id.uuidString
-                let ownDXMT = ARM64OwnDXMT.forGame(game.envFlags, runtimesARM64Dir: paths.runtimesARM64Dir)
+                let flags = game.envFlags, arm64Dir = paths.runtimesARM64Dir
                 do {
                     let loader = try await Task.detached(priority: .userInitiated) {
+                        let ownDXMT = ARM64OwnDXMT.forGame(flags, is32Bit: WindowsExecutable.is32Bit(exe),
+                                                           runtimesARM64Dir: arm64Dir)
                         let icon = (try? Data(contentsOf: exe, options: .mappedIfSafe))
                             .flatMap(PEIcon.icoData(fromExecutable:))
                         return try ARM64GameApp.prepare(runtimeRoot: dir, at: gameDir, name: name, id: id,
