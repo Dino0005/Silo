@@ -711,6 +711,7 @@ public final class GameLibraryViewModel {
         var launchConfig = config
         launchConfig.envFlags = launchConfig.envFlags.withoutARM64UnsupportedFixes
         launchConfig.envFlags.extra.merge(launch.environment) { $1 }
+        launchConfig.envFlags.appendDLLOverride(launch.emulator.crashDebuggerOverride)
         do {
             try await orchestrator.launchInBottle(
                 app: game, config: launchConfig, backend: backend.usingARM64Wine(name: runtime, binary: wine),
@@ -1025,6 +1026,7 @@ public final class GameLibraryViewModel {
             launchGame.envFlags = launchGame.envFlags.withoutARM64UnsupportedFixes
             launchGame.envFlags.extra["CX_GRAPHICS_BACKEND"] = BackendConfig.arm64GraphicsBackend(chosen)
             if let emulator = game.x86Emulator.cxValue { launchGame.envFlags.extra["CX_X86_EMULATOR"] = emulator }
+            launchGame.envFlags.appendDLLOverride(game.x86Emulator.crashDebuggerOverride)
         }
         let context: LaunchContext
         do {

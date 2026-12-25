@@ -258,6 +258,7 @@ public struct NativeSteamLauncher: Sendable {
         launchConfig.envFlags = launchConfig.envFlags.withoutARM64UnsupportedFixes
         launchConfig.envFlags.extra["CX_GRAPHICS_BACKEND"] = BackendConfig.arm64GraphicsBackend(chosen)
         if let value = emulator.cxValue { launchConfig.envFlags.extra["CX_X86_EMULATOR"] = value }
+        launchConfig.envFlags.appendDLLOverride(emulator.crashDebuggerOverride)
         if routesValveClient { launchConfig.envFlags.extra[NativeSteamARM64.hookVariable] = "1" }
         let orchestrator = LaunchOrchestrator(runner: runner, linker: GraphicsLinker(), steamClientRoot: steamClientRoot,
                                               dualSenseFolder: DualSenseOptions.folder(supportDir: paths.supportDir))
