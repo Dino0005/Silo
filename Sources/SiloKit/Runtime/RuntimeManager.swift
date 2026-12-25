@@ -102,11 +102,14 @@ public actor RuntimeManager {
         return try decoder.decode([GitHubRelease].self, from: data)
     }
 
-    /// The installable archive asset of a release (prefers tar/zip archives).
+    /// The installable archive asset of a release (prefers tar/zip archives). A release can also carry packages for an
+    /// ARM64 Wine (`steam-bridge-arm64…`, `dxmt-arm64…`) and GitHub lists assets by name, so one of those can come
+    /// first: they are never the release's main archive (seen 2026-12-26 — Settings → Wine downloaded the bridge).
     public static func preferredAsset(_ release: GitHubRelease) -> GitHubRelease.Asset? {
         let extensions = [".tar.xz", ".tar.gz", ".tgz", ".tar", ".zip"]
         return release.assets.first { asset in
-            extensions.contains { asset.name.lowercased().hasSuffix($0) }
+            let name = asset.name.lowercased()
+            return !name.contains("-arm64") && extensions.contains { name.hasSuffix($0) }
         }
     }
 

@@ -185,9 +185,9 @@ fi
 ( cd "$ROOT/dist" && shasum -a 256 wine.tar.xz > wine.tar.xz.sha256 )   # app verifies this before extracting
 # The ARM64 Wine's Steam bridge as its own asset (same files, layout of Silo's RuntimesARM64/.bridge).
 "$ROOT/Scripts/add-lsteamclient.sh" bridge "$WORK/install" "$WORK/lsteamclient-arm64.so" "$ROOT/dist"
-echo "Built: $ROOT/dist/wine.tar.xz + steam-bridge-arm64.tar.xz (+ .sha256)"
+echo "Built: $ROOT/dist/wine.tar.xz + steam-bridge-arm64.txz (+ .sha256)"
 echo
 echo "Publish ALL as Release assets (NOT committed to git):"
-echo "  gh release create $TAG \"$ROOT/dist/wine.tar.xz\" \"$ROOT/dist/wine.tar.xz.sha256\" \"$ROOT/dist/steam-bridge-arm64.tar.xz\" \"$ROOT/dist/steam-bridge-arm64.tar.xz.sha256\" -t \"$TAG\" -n \"CrossOver Wine $VER (FOSS source build)\""
+echo "  gh release create $TAG \"$ROOT/dist/wine.tar.xz\" \"$ROOT/dist/wine.tar.xz.sha256\" \"$ROOT/dist/steam-bridge-arm64.txz\" \"$ROOT/dist/steam-bridge-arm64.txz.sha256\" -t \"$TAG\" -n \"CrossOver Wine $VER (FOSS source build)\""
 echo "or if the release already exists:"
-echo "  gh release upload $TAG \"$ROOT/dist/wine.tar.xz\" \"$ROOT/dist/wine.tar.xz.sha256\" \"$ROOT/dist/steam-bridge-arm64.tar.xz\" \"$ROOT/dist/steam-bridge-arm64.tar.xz.sha256\""
+echo "  gh release upload $TAG \"$ROOT/dist/wine.tar.xz\" \"$ROOT/dist/wine.tar.xz.sha256\" \"$ROOT/dist/steam-bridge-arm64.txz\" \"$ROOT/dist/steam-bridge-arm64.txz.sha256\""

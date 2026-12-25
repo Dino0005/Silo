@@ -19,7 +19,7 @@
 #   Scripts/add-lsteamclient.sh arm64 <wine_build_dir> <out.so>
 #       after `make`: the unix half again, for arm64 (an ARM64 Wine's bridge).
 #   Scripts/add-lsteamclient.sh bridge <install_dir> <arm64.so> <out_dir>
-#       after signing the tree: the ARM64 bridge package, steam-bridge-arm64.tar.xz (+ .sha256).
+#       after signing the tree: the ARM64 bridge package, steam-bridge-arm64.txz (+ .sha256).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -186,7 +186,9 @@ EOF
 # The ARM64 Wine's bridge as its own release asset, so a Mac that only runs an ARM64 Wine never has to download
 # the x86_64 one for it: the Windows halves of the same build (lsteamclient.dll x86_64 + i386, steam.exe — read
 # from the SIGNED install tree) + the arm64 unix half from `arm64`, in the layout Silo's `RuntimesARM64/.bridge`
-# uses. Writes <out_dir>/steam-bridge-arm64.tar.xz + .sha256 (Silo verifies it before extracting).
+# uses. Writes <out_dir>/steam-bridge-arm64.txz + .sha256 (Silo verifies it before extracting).
+# .txz, not .tar.xz: Silo up to 0.8.8 installs the FIRST .tar.xz of a release, and GitHub lists assets by name —
+# "steam-bridge-arm64.tar.xz" came before "wine.tar.xz", so Settings → Wine downloaded the bridge (2026-12-26).
 cmd_bridge() {
   local install so outdir stage name=steam-bridge-arm64
   install="$(cd "$1" && pwd)"
@@ -203,9 +205,9 @@ cmd_bridge() {
   codesign --force --sign "${SILO_SIGN_IDENTITY:--}" "$stage/aarch64-unix/lsteamclient.so"
   grep -q SILO_SC64_HOOK "$stage/x86_64-windows/lsteamclient.dll" \
     || { echo "ERROR: lsteamclient.dll lacks patch 0006 (no SILO_SC64_HOOK)" >&2; exit 1; }
-  ( cd "$stage" && tar -cJf "$outdir/$name.tar.xz" . )
-  ( cd "$outdir" && shasum -a 256 "$name.tar.xz" > "$name.tar.xz.sha256" )
-  echo "==> $outdir/$name.tar.xz (+ .sha256)"
+  ( cd "$stage" && tar -cJf "$outdir/$name.txz" . )
+  ( cd "$outdir" && shasum -a 256 "$name.txz" > "$name.txz.sha256" )
+  echo "==> $outdir/$name.txz (+ .sha256)"
 }
 
 case "${1:-}" in

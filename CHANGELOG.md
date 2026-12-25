@@ -10,6 +10,12 @@ the commit message says why.
 
 ## Unreleased
 
+### Fixed
+- **Settings → Wine and Settings → DXMT download the right package again.** The Wine and DXMT releases now also carry
+  packages for ARM64 Wines, and Silo took the first archive of a release, which by name could be the ARM64 one. Silo
+  now skips those, and the ARM64 packages are published as `.txz` so earlier versions of Silo never pick them either
+  (the existing releases were renamed on 2026-12-26).
+
 ### Changed
 - **God of War on DXMT is faster with upscaling on.** Its shaders were compiled without fast math to keep the
   picture from going dark with FSR 2 or DLSS; on DXMT v0.81 the out-of-range buffer fix alone keeps it right, so

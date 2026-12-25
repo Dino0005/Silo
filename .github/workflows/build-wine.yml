@@ -235,7 +235,7 @@ jobs:
           # The ARM64 Wine's Steam bridge as its own asset (Windows halves from the signed tree + the arm64 .so):
           # a Mac running only an ARM64 Wine downloads this, not the whole x86_64 Wine.
           ./Scripts/add-lsteamclient.sh bridge wine-install lsteamclient-arm64.so "$GITHUB_WORKSPACE"
-          ls -la steam-bridge-arm64.tar.xz steam-bridge-arm64.tar.xz.sha256
+          ls -la steam-bridge-arm64.txz steam-bridge-arm64.txz.sha256
 
       - name: Publish the libav add-on (gst-libav-<gstreamer version>, for imported CrossOver Wine)
         uses: softprops/action-gh-release@v3
@@ -258,6 +258,6 @@ jobs:
           files: |
             wine.tar.xz
             wine.tar.xz.sha256
-            steam-bridge-arm64.tar.xz
-            steam-bridge-arm64.tar.xz.sha256
+            steam-bridge-arm64.txz
+            steam-bridge-arm64.txz.sha256
           body: "CrossOver Wine ${{ inputs.crossover_version }} built from CrossOver FOSS source (LGPL). Pair with Apple GPTK/D3DMetal imported from the .dmg in-app. See WINE-BUILD.md."

@@ -39,7 +39,7 @@ on:
         type: boolean
         default: true
       arch:
-        description: "Which DXMT to build: both, x86_64 only (dxmt.tar.xz) or arm64 only (dxmt-arm64.tar.xz)"
+        description: "Which DXMT to build: both, x86_64 only (dxmt.tar.xz) or arm64 only (dxmt-arm64.txz)"
         type: choice
         options: [both, x86_64, arm64]
         default: both
@@ -276,7 +276,7 @@ jobs:
           body: "DXMT ${{ env.DXMT_VER }} (${{ env.DXMT_REPO }}) built against this repo's CrossOver Wine (${{ env.WINE_TAG }}) — the older-games D3D10/11 backend. In Silo: Settings → DXMT → Download Latest (or import the extracted x86_64-windows folder)."
 
   # DXMT for an ARM64 Wine: ARM64X dlls (aarch64-windows) + an arm64 winemetal.so, published as its own asset
-  # (dxmt-arm64.tar.xz) in the same release. Runs after the x86_64 job (when that one runs) so the two never race
+  # (dxmt-arm64.txz) in the same release. Runs after the x86_64 job (when that one runs) so the two never race
   # to create the release. The whole recipe is Scripts/build-dxmt-arm64.sh — the same script as a local build.
   build-arm64:
     needs: build
@@ -304,7 +304,7 @@ jobs:
           { echo "DXMT_REPO=$DXMT_REPO"; echo "DXMT_VER=$DXMT_VER"; echo "REL_TAG=$REL_TAG"
             echo "DXMT_LLVM_VERSION=$DXMT_LLVM_VERSION"; } >> "$GITHUB_ENV"
           [ "$(uname -m)" = "arm64" ] || { echo "::error::the arm64 build needs an Apple Silicon runner"; exit 1; }
-          echo "Building $DXMT_REPO@$DXMT_VER for arm64 → publishing dxmt-arm64.tar.xz in $REL_TAG"
+          echo "Building $DXMT_REPO@$DXMT_VER for arm64 → publishing dxmt-arm64.txz in $REL_TAG"
 
       - name: Select Xcode
         run: |
@@ -325,7 +325,7 @@ jobs:
           set -eo pipefail
           # Paths are the script's own ($GITHUB_WORKSPACE-relative): .dxmt-llvm, .dxmt-build-arm64, dist.
           "$GITHUB_WORKSPACE/Scripts/build-dxmt-arm64.sh" "$DXMT_VER"
-          ls -la "$GITHUB_WORKSPACE/dist/dxmt-arm64.tar.xz" "$GITHUB_WORKSPACE/dist/dxmt-arm64.tar.xz.sha256"
+          ls -la "$GITHUB_WORKSPACE/dist/dxmt-arm64.txz" "$GITHUB_WORKSPACE/dist/dxmt-arm64.txz.sha256"
 
       - name: Publish release asset
         uses: softprops/action-gh-release@v3
@@ -334,5 +334,5 @@ jobs:
           name: ${{ env.REL_TAG }}
           draft: ${{ inputs.draft }}
           files: |
-            dist/dxmt-arm64.tar.xz
-            dist/dxmt-arm64.tar.xz.sha256
+            dist/dxmt-arm64.txz
+            dist/dxmt-arm64.txz.sha256

@@ -6,7 +6,7 @@
 #
 # Why: the ARM64 Wines Silo runs (imported from CrossOver Preview) bring CrossOver's own DXMT, which lacks Silo's
 # patches (God of War's picture goes dark with any upscaler without 0004). Measured on device 2026-12-25: this
-# build fixes it, and DLSS works through its nvapi64/nvngx. Published as its own release asset (dxmt-arm64.tar.xz),
+# build fixes it, and DLSS works through its nvapi64/nvngx. Published as its own release asset (dxmt-arm64.txz),
 # beside the x86_64 dxmt.tar.xz: with macOS 28 dropping most of Rosetta, only this one will remain.
 #
 # What it links against: DXMT's winemetal.so needs an aarch64 Wine's winebuild, ntdll.so and the import libs
@@ -19,7 +19,7 @@
 # PREREQUISITES: an Apple Silicon Mac (the build machine must be arm64), full Xcode with the Metal toolchain, and
 # the native Homebrew for host tools (Scripts/host-tools.sh: bison for Wine's configure, cmake for LLVM).
 #
-# Output: dist/dxmt-arm64.tar.xz (+ .sha256) holding {aarch64-windows, aarch64-unix}.
+# Output: dist/dxmt-arm64.txz (+ .sha256) holding {aarch64-windows, aarch64-unix}.
 #
 # Usage: Scripts/build-dxmt-arm64.sh [dxmt_version]
 set -euo pipefail
@@ -133,7 +133,9 @@ file install/aarch64-windows/d3d11.dll | grep -qi "aarch64" || { echo "ERROR: d3
 "$ROOT/Scripts/fix-winemetal-rpath.sh" install/aarch64-unix/winemetal.so
 
 echo "==> Package"
+# .txz, not .tar.xz: Silo up to 0.8.8 installs the FIRST .tar.xz of a release, and GitHub lists assets by name, so a
+# "dxmt-arm64.tar.xz" came before "dxmt.tar.xz" and an Intel Mac downloaded the ARM64 build (2026-12-26).
 mkdir -p "$ROOT/dist"
-( cd install && tar -cJf "$ROOT/dist/dxmt-arm64.tar.xz" --exclude='*.a' aarch64-windows aarch64-unix )
-( cd "$ROOT/dist" && shasum -a 256 dxmt-arm64.tar.xz > dxmt-arm64.tar.xz.sha256 )
-echo "Built: $ROOT/dist/dxmt-arm64.tar.xz (+ .sha256)"
+( cd install && tar -cJf "$ROOT/dist/dxmt-arm64.txz" --exclude='*.a' aarch64-windows aarch64-unix )
+( cd "$ROOT/dist" && shasum -a 256 dxmt-arm64.txz > dxmt-arm64.txz.sha256 )
+echo "Built: $ROOT/dist/dxmt-arm64.txz (+ .sha256)"

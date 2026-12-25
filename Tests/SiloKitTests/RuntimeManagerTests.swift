@@ -84,6 +84,25 @@ struct RuntimeManagerTests {
         #expect(RuntimeManager.preferredAsset(releases[0])?.name == "game-porting-toolkit-3.0-3.tar.xz")
     }
 
+    @Test("preferredAsset skips a release's ARM64 packages, which GitHub lists first by name")
+    func preferredAssetSkipsARM64Packages() throws {
+        let json = """
+        [{"tag_name":"wine-cx-26.3.0","name":"wine-cx-26.3.0","assets":[
+          {"name":"steam-bridge-arm64.tar.xz","browser_download_url":"https://e.com/b.tar.xz"},
+          {"name":"steam-bridge-arm64.tar.xz.sha256","browser_download_url":"https://e.com/b.sha256"},
+          {"name":"wine.tar.xz","browser_download_url":"https://e.com/wine.tar.xz"}]},
+         {"tag_name":"dxmt-v0.81-cx26.3.0","name":"dxmt","assets":[
+          {"name":"dxmt-arm64.txz","browser_download_url":"https://e.com/d.txz"},
+          {"name":"dxmt-arm64.tar.xz","browser_download_url":"https://e.com/d.tar.xz"},
+          {"name":"dxmt.tar.xz","browser_download_url":"https://e.com/dxmt.tar.xz"}]}]
+        """
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let releases = try decoder.decode([GitHubRelease].self, from: Data(json.utf8))
+        #expect(RuntimeManager.preferredAsset(releases[0])?.name == "wine.tar.xz")
+        #expect(RuntimeManager.preferredAsset(releases[1])?.name == "dxmt.tar.xz")
+    }
+
     @Test("installWine downloads, extracts, and locates the wine binary")
     func installWine() async throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
