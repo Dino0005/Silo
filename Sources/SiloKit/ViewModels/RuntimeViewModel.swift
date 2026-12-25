@@ -161,6 +161,7 @@ public final class RuntimeViewModel {
                                                                  from: CrossOverWineImporter.previewAppPath)
                 await refresh()
                 statusMessage = String(localized: "Imported \(name) from CrossOver.")
+                Task { await updateARM64Bridge() }   // the first ARM64 Wine: its Steam games need the bridge
                 return true
             } catch {
                 statusMessage = String(localized:
@@ -170,6 +171,22 @@ public final class RuntimeViewModel {
         }
         return await importFromCrossOver(appPath: CrossOverWineImporter.previewAppPath)
     }
+
+    /// The ARM64 Wines' Steam bridge (`ARM64SteamBridge`), installed or brought up to date when an ARM64 Wine is
+    /// there — at startup and after an ARM64 import. Taken from the release of the default Wine (built in the same
+    /// run), and verified against its published `.sha256`. Best-effort: without it only Steam games started from
+    /// Steam for macOS on an ARM64 Wine are affected, so a failure is kept in `arm64BridgeError`, not shown.
+    public func updateARM64Bridge() async {
+        guard kind.crossOverComponent == .wine, !installedARM64.isEmpty else { return }
+        do {
+            try await manager.updateARM64Bridge(repo: repo, requireDigest: true, preferringTag: defaultName)
+            arm64BridgeError = nil
+        } catch {
+            arm64BridgeError = String(describing: error)
+        }
+    }
+    /// Why the last `updateARM64Bridge` failed, nil when it didn't.
+    public private(set) var arm64BridgeError: String?
 
     @discardableResult
     public func importFromCrossOver(appPath: String = CrossOverWineImporter.defaultAppPath) async -> Bool {

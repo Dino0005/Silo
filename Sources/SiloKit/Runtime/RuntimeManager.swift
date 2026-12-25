@@ -132,6 +132,58 @@ public actor RuntimeManager {
         return release.tagName
     }
 
+    /// The ARM64 Wines' Steam bridge (`ARM64SteamBridge`).
+    public var arm64BridgeDir: URL { paths.runtimesARM64Dir.appendingPathComponent(".bridge", isDirectory: true) }
+
+    /// Install the ARM64 Wines' Steam bridge from `repo`, or update it when the published package changed (its
+    /// `.sha256` differs from the installed one's). Verified like a runtime (`install`), checked for
+    /// `ARM64SteamBridge.requiredFiles`, then swapped in whole. - Returns: the release tag when it was installed now,
+    /// nil when already current.
+    @discardableResult
+    public func updateARM64Bridge(repo: String, requireDigest: Bool, preferringTag: String?) async throws -> String? {
+        var found: (release: GitHubRelease, asset: GitHubRelease.Asset)?
+        for page in 1...5 {   // the Wine release sits among the app's own and the other runtimes' (availableReleases)
+            let batch: [GitHubRelease]
+            do { batch = try await availableReleases(repo: repo, limit: 30, page: page) } catch {
+                if found != nil { break } else { throw error }   // a later page failing keeps the newest found
+            }
+            if let hit = ARM64SteamBridge.release(in: batch, preferring: preferringTag), found == nil
+                || hit.release.tagName == preferringTag { found = hit }
+            if found?.release.tagName == preferringTag || (found != nil && preferringTag == nil) || batch.count < 30 { break }
+        }
+        guard let found else { throw ARM64SteamBridge.Failure.notPublished }
+
+        let marker = arm64BridgeDir.appendingPathComponent(ARM64SteamBridge.digestFile)
+        let published = await expectedSHA256(for: found.asset.browserDownloadUrl)
+        let installed = (try? String(contentsOf: marker, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let published, published == installed,
+           ARM64SteamBridge.missingFiles(in: arm64BridgeDir, fileManager: fileManager).isEmpty {
+            return nil
+        }
+
+        let scratch = ".arm64-bridge-download"
+        try await install(name: scratch, from: found.asset.browserDownloadUrl, requireDigest: requireDigest)
+        let extracted = paths.runtimesDir.appendingPathComponent(scratch, isDirectory: true)
+        defer { try? fileManager.removeItem(at: extracted) }
+        let missing = ARM64SteamBridge.missingFiles(in: extracted, fileManager: fileManager)
+        guard missing.isEmpty else { throw ARM64SteamBridge.Failure.incomplete(missing) }
+        if let published { try Data(published.utf8).write(to: extracted.appendingPathComponent(ARM64SteamBridge.digestFile)) }
+
+        // Swapped in whole: never a mix of two builds' halves (the DLL and the .so come from one lsteamclient).
+        try fileManager.createDirectory(at: paths.runtimesARM64Dir, withIntermediateDirectories: true)
+        let previous = paths.runtimesARM64Dir.appendingPathComponent(".bridge.previous", isDirectory: true)
+        try? fileManager.removeItem(at: previous)
+        if fileManager.fileExists(atPath: arm64BridgeDir.path) { try fileManager.moveItem(at: arm64BridgeDir, to: previous) }
+        do {
+            try fileManager.moveItem(at: extracted, to: arm64BridgeDir)
+        } catch {
+            if fileManager.fileExists(atPath: previous.path) { try? fileManager.moveItem(at: previous, to: arm64BridgeDir) }
+            throw error
+        }
+        try? fileManager.removeItem(at: previous)
+        return found.release.tagName
+    }
+
     /// The latest `limit` releases of `repo` (newest first) — for the Heroic-style Wine list.
     ///
     /// - Parameter page: 1-based page of the release list. **Load-bearing:** the runtime repo interleaves

@@ -492,6 +492,7 @@ public final class AppEnvironment {
         gptkManager.refresh()
         runtime.defaultName = state.backend.wineRuntimeName
         await runtime.refresh()
+        Task { [runtime] in await runtime.updateARM64Bridge() }   // background: a network check, nothing waits on it
         dxmtRuntime.defaultName = state.backend.dxmtRuntimeName
         await dxmtRuntime.refresh()
         warmGStreamer()
