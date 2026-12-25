@@ -317,3 +317,20 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         try c.encode(extra, forKey: .extra)
     }
 }
+
+extension EnvFlags {
+    /// The flags for a launch on an imported ARM64 Wine: the per-game graphics proxies off (depth fix, Spider-Man 2,
+    /// UNCHARTED, Forza Horizon 6). Each reaches its backend through the renamed copy Silo makes in an Intel runtime
+    /// (`d3dm_d3d11.dll`/`d3dm_d3d12.dll`), which an ARM64 Wine doesn't have — its D3DMetal is CrossOver's own, picked
+    /// by `CX_GRAPHICS_BACKEND` — so a d3d12 proxy there found no D3D12 and the game could not start, and the d3d11
+    /// override fell back to Wine's d3d11. Off, the fixes' sync takes a proxy left in the ARM64 bottle back out.
+    /// The game's own settings keep their values, for its launches on an Intel Wine.
+    public var withoutARM64UnsupportedFixes: EnvFlags {
+        var flags = self
+        flags.depthFix = false
+        flags.spiderMan2Fix = false
+        flags.unchartedFix = false
+        flags.forzaHorizon6Fix = false
+        return flags
+    }
+}

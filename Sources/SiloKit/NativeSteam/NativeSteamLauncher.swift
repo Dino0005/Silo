@@ -255,6 +255,7 @@ public struct NativeSteamLauncher: Sendable {
 
         // The Wine picks the backend's modules itself (as for a manual game on it).
         var launchConfig = config
+        launchConfig.envFlags = launchConfig.envFlags.withoutARM64UnsupportedFixes
         launchConfig.envFlags.extra["CX_GRAPHICS_BACKEND"] = BackendConfig.arm64GraphicsBackend(chosen)
         if let value = emulator.cxValue { launchConfig.envFlags.extra["CX_X86_EMULATOR"] = value }
         if routesValveClient { launchConfig.envFlags.extra[NativeSteamARM64.hookVariable] = "1" }

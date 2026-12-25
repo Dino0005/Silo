@@ -709,6 +709,7 @@ public final class GameLibraryViewModel {
         let launch = SteamClientARM64.gameLaunch(graphics: chosen, gameEmulator: config.x86Emulator,
                                                  clientEmulator: client.emulator, is32Bit: is32)
         var launchConfig = config
+        launchConfig.envFlags = launchConfig.envFlags.withoutARM64UnsupportedFixes
         launchConfig.envFlags.extra.merge(launch.environment) { $1 }
         do {
             try await orchestrator.launchInBottle(
@@ -1021,6 +1022,7 @@ public final class GameLibraryViewModel {
         // ARM64: the Wine picks the backend's modules itself; Silo resolves on the bare runtime (no overlay).
         var launchGame = game
         if isARM64 {
+            launchGame.envFlags = launchGame.envFlags.withoutARM64UnsupportedFixes
             launchGame.envFlags.extra["CX_GRAPHICS_BACKEND"] = BackendConfig.arm64GraphicsBackend(chosen)
             if let emulator = game.x86Emulator.cxValue { launchGame.envFlags.extra["CX_X86_EMULATOR"] = emulator }
         }
