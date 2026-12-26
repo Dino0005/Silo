@@ -184,6 +184,8 @@ public final class AppEnvironment {
             mfSession: mfClientSession,
             provisioner: WinePrefixProvisioner(runner: runner))
         self.gameLibrary = gameLibrary
+        // "Launching…" lasts until the game's window is on screen.
+        gameLibrary.windowWatcher = GameWindowWatcher()
         // Windows Steam on an imported ARM64 Wine (Settings → Steam), in its own bottle per runtime.
         gameLibrary.makeARM64Session = { runtime, emulator in
             SteamClientSession(

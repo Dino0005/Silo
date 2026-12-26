@@ -146,6 +146,16 @@ public final class GameLibraryViewModel {
     /// Makes the client session of the Windows Steam bottle on an imported ARM64 Wine (`SteamClientARM64`) for a
     /// runtime + emulator; AppEnvironment wires it. Unset (tests, or no factory) = no ARM64 client.
     var makeARM64Session: (@MainActor (String, X86Emulator) -> SteamClientSession)?
+
+    /// Keeps a game's Play button on "Launching…" after a successful launch until the game's window is on screen
+    /// (`GameWindowWatcher`); AppEnvironment wires it. Unset (tests) = the button returns as soon as it's spawned.
+    var windowWatcher: GameWindowWatcher?
+
+    /// Waits for game `id`'s window when a watcher is wired — called while the game's busy flag is still set.
+    private func awaitGameWindow(_ id: String) async {
+        guard let windowWatcher else { return }
+        _ = await windowWatcher.waitForWindow(gameID: id)
+    }
     private var arm64SessionCache: (key: String, session: SteamClientSession)?
 
     /// The ARM64 Wine's Steam client, when Settings → Steam chose one (`BackendConfig.steamARM64Runtime`) and that
@@ -497,6 +507,7 @@ public final class GameLibraryViewModel {
             let outcome = await mac.play(appID: game.appID)
             if outcome == .sent { steamLastPlayed[game.appID] = Date() }
             reportMacSteam(outcome, sent: String(localized: "Asked Steam for macOS to start \(game.name)."))
+            if outcome == .sent { await awaitGameWindow(String(game.appID)) }
             return
         }
         let config = await configStore.load().config(for: game.appID)
@@ -647,6 +658,7 @@ public final class GameLibraryViewModel {
             let learnAppID = config.graphics == .auto && chosen == .gptk ? game.appID : nil
             watchGraphics(gameID(game), log: paths.log(forAppID: game.appID), name: game.name,
                           backend: chosen, exe: exe, autoLearnAppID: learnAppID)
+            await awaitGameWindow(String(game.appID))
         } catch {
             setStatus(String(localized: "\(game.name): \(Self.resolveMessage(error))"))
         }
@@ -743,6 +755,7 @@ public final class GameLibraryViewModel {
         }
         watchGraphics(gameID(game), log: paths.log(forAppID: game.appID), name: game.name,
                       backend: chosen, exe: exe, autoLearnAppID: nil)
+        await awaitGameWindow(String(game.appID))
     }
 
     /// Open `winecfg` for the Steam bottle prefix (prefix-wide, so not per-game).
@@ -1100,6 +1113,7 @@ public final class GameLibraryViewModel {
             // an Automatic manual game GPTK can't drive surfaces the honest "switch to DXMT" fallback message.
             watchGraphics(.manual(game.id), log: paths.manualLog(game.id),
                           name: game.name, backend: chosen, exe: game.executablePath)
+            await awaitGameWindow(game.id.uuidString)
         } catch {
             setStatus(String(localized: "\(game.name): \(Self.resolveMessage(error))"))
         }
