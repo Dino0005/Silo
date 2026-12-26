@@ -1,0 +1,35 @@
+Silo Wine patch 0056 — wineserver: no next/previous window from one that isn't in the Z order yet (MetalHorizon mh-0157)
+
+Why: a window being created, or one whose parent is gone, sits in its parent's list of unlinked windows.
+get_next_window()/get_prev_window() walked from it as if it were in the Z-order list, took that list's head for a
+window and a field of the parent for its class: FindWindowEx(parent, such a window, class, ...) ended the
+wineserver, and every program of the prefix with it ("wineserver crashed" in two Forza Horizon 6 players' logs).
+CX 26.3's server/window.c has the same code.
+
+What: no neighbour for a window that isn't linked.
+
+From MetalHorizon X / Snow Leopard Engine 4.0 Beta 3 (alexandreunitypro, 2026-12-25), LGPL-2.1-or-later as Wine.
+
+--- a/server/window.c
++++ b/server/window.c
+@@ -212,16 +212,18 @@
+ }
+ 
+ /* get next window in Z-order list */
++/* MetalHorizon (mh-0157): a window that is being created, or an orphan, is in its parent's other list, whose end is not the one looked for here:
++ * the head of that list was taken for a window, and FindWindowEx() from such a window ended the server */
+ static inline struct window *get_next_window( struct window *win )
+ {
+-    struct list *ptr = list_next( &win->parent->children, &win->entry );
++    struct list *ptr = win->is_linked ? list_next( &win->parent->children, &win->entry ) : NULL;
+     return ptr ? LIST_ENTRY( ptr, struct window, entry ) : NULL;
+ }
+ 
+ /* get previous window in Z-order list */
+ static inline struct window *get_prev_window( struct window *win )
+ {
+-    struct list *ptr = list_prev( &win->parent->children, &win->entry );
++    struct list *ptr = win->is_linked ? list_prev( &win->parent->children, &win->entry ) : NULL;
+     return ptr ? LIST_ENTRY( ptr, struct window, entry ) : NULL;
+ }
+ 

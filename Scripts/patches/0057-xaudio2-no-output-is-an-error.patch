@@ -1,0 +1,156 @@
+Silo Wine patch 0057 — xaudio2: no sound output is an error, not a crash (MetalHorizon mh-0153)
+
+Why: FAudio checked the audio device with assert(), compiled out in a release build: with no output at that moment
+(headphones connecting, a display going to sleep) FAudio_PlatformInit went on with nothing, and CreateMasteringVoice
+answered S_OK with no voice — destroying it read address 0 (Forza Horizon 6, at the end of a film, bink2w64 above
+xaudio2_9).
+
+What: FAudio_PlatformInit gives up cleanly (the caller already handles no platform device); CreateMasteringVoice asks
+again for half a second (5 x 100 ms), then returns what Windows returns (HRESULT_FROM_WIN32(ERROR_NOT_FOUND), or
+XAUDIO2_E_DEVICE_INVALIDATED before XAudio 2.8) with no voice and an ERR line; destroying a voice that was never made
+is a no-op. Rebased onto Silo's 0029 (the mastering voice's device id).
+
+From MetalHorizon X / Snow Leopard Engine 4.0 Beta 3 (alexandreunitypro, 2026-12-25), LGPL-2.1-or-later as Wine.
+
+--- a/dlls/xaudio2_7/xaudio_dll.c
++++ b/dlls/xaudio2_7/xaudio_dll.c
+@@ -514,11 +514,17 @@
+ 
+ static inline void destroy_voice(XA2VoiceImpl *This)
+ {
++    if (!This->faudio_voice)
++    {
++        WARN("Voice %p was never made, or is destroyed already.\n", This);
++        return;
++    }
+     if (FAILED(FAudioVoice_DestroyVoiceSafeEXT(This->faudio_voice)))
+     {
+         ERR("Destroying voice %p failed.\n", This);
+         return;
+     }
++    This->faudio_voice = NULL;
+     free_effect_chain(This->effect_chain);
+     This->effect_chain = NULL;
+     This->in_use = FALSE;
+@@ -1820,6 +1826,8 @@
+ {
+     IXAudio2Impl *This = impl_from_IXAudio2(iface);
+     FAudioEffectChain *chain;
++    unsigned int tries;
++    uint32_t err;
+ 
+     TRACE("(%p)->(%p, %u, %u, 0x%x, %p)\n", This,
+             ppMasteringVoice, inputChannels, inputSampleRate, flags, pEffectChain);
+@@ -1845,22 +1853,47 @@
+     LeaveCriticalSection(&This->lock);
+ 
+     This->mst.effect_chain = chain;
++    This->mst.faudio_voice = NULL;
+ 
+-#if XAUDIO2_VER >= 8
+-    TRACE("device id %s, category %#x\n", debugstr_w(deviceId), streamCategory);
++    /* The sound output can be gone for a moment (headphones that connect, a display that sleeps): ask again for
++     * half a second, then say what Windows says. Before, the answer was S_OK with no voice, and destroying it
++     * read address 0 (Forza Horizon 6, at the end of a film). From MetalHorizon mh-0153. */
++    for (tries = 0; ; tries++)
++    {
++#if XAUDIO2_VER >= 8
++        TRACE("device id %s, category %#x\n", debugstr_w(deviceId), streamCategory);
+ 
+-    if (deviceId && *deviceId)
+-        FAudio_CreateMasteringVoice(This->faudio, &This->mst.faudio_voice, inputChannels,
+-                inputSampleRate, flags, device_index(deviceId), This->mst.effect_chain);
+-    else
+-        FAudio_CreateMasteringVoice8(This->faudio, &This->mst.faudio_voice, inputChannels,
+-                inputSampleRate, flags, NULL, This->mst.effect_chain, (FAudioStreamCategory)streamCategory);
+-#else
+-    TRACE("device index %u\n", index);
+-
+-    FAudio_CreateMasteringVoice(This->faudio, &This->mst.faudio_voice, inputChannels,
+-            inputSampleRate, flags, index, This->mst.effect_chain);
++        if (deviceId && *deviceId)
++            err = FAudio_CreateMasteringVoice(This->faudio, &This->mst.faudio_voice, inputChannels,
++                    inputSampleRate, flags, device_index(deviceId), This->mst.effect_chain);
++        else
++            err = FAudio_CreateMasteringVoice8(This->faudio, &This->mst.faudio_voice, inputChannels,
++                    inputSampleRate, flags, NULL, This->mst.effect_chain, (FAudioStreamCategory)streamCategory);
++#else
++        TRACE("device index %u\n", index);
++
++        err = FAudio_CreateMasteringVoice(This->faudio, &This->mst.faudio_voice, inputChannels,
++                inputSampleRate, flags, index, This->mst.effect_chain);
++#endif
++        if ((!err && This->mst.faudio_voice) || tries == 5) break;
++        Sleep(100);
++    }
++
++    if (err || !This->mst.faudio_voice)
++    {
++        ERR("No mastering voice, %u channels at %u Hz: error %#x, no sound output now.\n",
++                inputChannels, inputSampleRate, err);
++        This->mst.faudio_voice = NULL;
++        free_effect_chain(chain);
++        This->mst.effect_chain = NULL;
++        LeaveCriticalSection(&This->mst.lock);
++        *ppMasteringVoice = NULL;
++#if XAUDIO2_VER >= 8
++        return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
++#else
++        return XAUDIO2_E_DEVICE_INVALIDATED;
+ #endif
++    }
+ 
+     This->mst.in_use = TRUE;
+ 
+--- a/libs/faudio/src/FAudio_platform_win32.c
++++ b/libs/faudio/src/FAudio_platform_win32.c
+@@ -393,8 +393,10 @@
+ 	data->stopEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
+ 	FAudio_assert(!!data->stopEvent && "Failed to create FAudio thread stop event!");
+ 
++	/* MetalHorizon: without a sound output each of these fails, and the asserts are compiled out: the next line then read a device that is not
++	 * there. The caller is told instead (*platformDevice stays NULL). */
+ 	hr = FAudio_OpenDevice(deviceIndex, &device);
+-	FAudio_assert(!FAILED(hr) && "Failed to get audio device!");
++	if (FAILED(hr) || !device) goto failed;
+ 
+ 	hr = IMMDevice_Activate(
+ 		device,
+@@ -403,8 +405,8 @@
+ 		NULL,
+ 		(void **)&data->client
+ 	);
+-	FAudio_assert(!FAILED(hr) && "Failed to create audio client!");
+ 	IMMDevice_Release(device);
++	if (FAILED(hr)) goto failed;
+ 
+ 	if (flags & FAUDIO_1024_QUANTUM) duration = 213333;
+ 	else duration = 100000;
+@@ -418,10 +420,10 @@
+ 		&args->format.Format,
+ 		&GUID_NULL
+ 	);
+-	FAudio_assert(!FAILED(hr) && "Failed to initialize audio client!");
++	if (FAILED(hr)) goto failed;
+ 
+ 	hr = IAudioClient_SetEventHandle(data->client, audioEvent);
+-	FAudio_assert(!FAILED(hr) && "Failed to set audio client event!");
++	if (FAILED(hr)) goto failed;
+ 
+ 	mixFormat->Format.wFormatTag = args->format.Format.wFormatTag;
+ 	mixFormat->Format.nChannels = args->format.Format.nChannels;
+@@ -459,6 +461,14 @@
+ 	*updateSize = args->updateSize;
+ 	*platformDevice = data;
+ 	return;
++
++failed:
++	if (data->client) IAudioClient_Release(data->client);
++	CloseHandle(audioEvent);
++	CloseHandle(data->stopEvent);
++	FAudio_free(data);
++	FAudio_free(args);
++	FAudio_PlatformRelease();
+ }
+ 
+ void FAudio_PlatformQuit(void* platformDevice)

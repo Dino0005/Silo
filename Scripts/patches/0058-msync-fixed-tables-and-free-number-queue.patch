@@ -1,0 +1,278 @@
+Silo Wine patch 0058 — msync: tables that don't move, references that don't wrap, free numbers in a queue (MetalHorizon mh-0158)
+
+Why (CX 26.3's msync has all of these):
+  1. the table of shared pages grew with realloc() while another thread (server and clients) was reading it;
+  2. a client's references to an object are counted on 16 bits: at 65,535 the count wrapped to 0 and the number went
+     to another object while still in use;
+  3. the server read an object's type from memory shared with the programs before taking a mutex off its list;
+  4. a free number was searched one by one through all live objects at every creation (59.9 us per CreateEvent with
+     35,000 objects on an M5 Pro, 8.8 us after).
+  (MetalHorizon's point 5, a multi-object wait leaving the thread in its first object's list, is already fixed in
+  Silo's msync patches: unregister_wait for every object before the ready one.)
+
+What: a fixed-size table of page addresses (16384 entries, filled only where used); an object whose count reaches
+0xffff keeps its number for good; the server keeps its own type; given-back numbers wait in a FIFO queue, new ones
+come from the highest number used so far.
+
+From MetalHorizon X / Snow Leopard Engine 4.0 Beta 3 (alexandreunitypro, 2026-12-25), LGPL-2.1-or-later as Wine;
+built there on their mh-0150, rebased here onto Silo's msync (0004/0005): the allocator is rewritten on our code.
+
+--- a/server/msync.c
++++ b/server/msync.c
+@@ -44,6 +44,7 @@
+ #include <mach/mach_error.h>
+ #include <mach/thread_act.h>
+ #include <servers/bootstrap.h>
++#include <os/lock.h>
+ #include <sched.h>
+ #include <dlfcn.h>
+ #include <signal.h>
+@@ -127,7 +128,7 @@
+     base = (mach_msg_base_t *)data;
+ 
+     if ((option64 & MACH_SEND_MSG) &&
+-        (base->header.msgh_bits & MACH_MSGH_BITS_COMPLEX))
++        (data->msgh_bits & MACH_MSGH_BITS_COMPLEX))
+         descriptors = base->body.msgh_descriptor_count;
+     else
+         descriptors = 0;
+@@ -287,8 +288,10 @@
+     mach_msg_port_descriptor_t descriptor;
+ } mach_map_message_reply_t;
+ 
+-static void **shm_addrs;
+-static int shm_addrs_size;  /* length of the allocated shm_addrs array */
++/* MetalHorizon (mh-0158): one table for good (16.7 million objects). It grew with realloc() beyond 131,072 of them while the other thread of the server
++ * was reading it, which could end the server and every program with it. */
++#define SHM_PAGES 16384
++static void *shm_addrs[SHM_PAGES];
+ 
+ static void send_shm_to_client( mach_map_message_t *message )
+ {
+@@ -304,7 +307,7 @@
+         offset = (memory_object_offset_t)shm_tid_map;
+         entry_size = shm_tid_size;
+     }
+-    else if (message->entry < shm_addrs_size)
++    else if (message->entry >= 0 && message->entry < SHM_PAGES && shm_addrs[message->entry])
+     {
+         offset = (memory_object_offset_t)shm_addrs[message->entry];
+         entry_size = pagesize;
+@@ -380,8 +383,40 @@
+     int multiple_waiters;
+ };
+ 
+-static unsigned int last_allocated_idx = 1;
+-static unsigned int last_destroyed_idx = UINT32_MAX;
++/* MetalHorizon (mh-0158): the numbers given back, the oldest first; the message thread puts them in and the main one takes them out. A free number was
++ * looked for one by one, among all the objects alive, at every creation: 11 us of the server at the start of a program, 57 with 35,000 objects. */
++static unsigned int highest_idx = 1;    /* the highest number an object has had */
++
++#define FREE_NUMBERS (1 << 20)
++static unsigned int free_idx[FREE_NUMBERS], free_first, free_count;
++static os_unfair_lock free_lock = OS_UNFAIR_LOCK_INIT;
++
++static void give_back_idx( unsigned int shm_idx )
++{
++    os_unfair_lock_lock( &free_lock );
++    /* a million at once: this one is not used again */
++    if (free_count < FREE_NUMBERS) free_idx[(free_first + free_count++) % FREE_NUMBERS] = shm_idx;
++    os_unfair_lock_unlock( &free_lock );
++}
++
++static unsigned int take_free_idx(void)
++{
++    unsigned int ret = 0;
++
++    os_unfair_lock_lock( &free_lock );
++    if (free_count)
++    {
++        ret = free_idx[free_first];
++        free_first = (free_first + 1) % FREE_NUMBERS;
++        free_count--;
++    }
++    os_unfair_lock_unlock( &free_lock );
++    return ret;
++}
++
++/* The count of the programs' references has 16 bits. An object that reaches the most it can hold keeps its number for good: past it the count began
++ * again, and the number went to another object while it was still in use. */
++#define REFS_FOR_GOOD 0xffff
+ 
+ static inline void destroy_all_internal( unsigned int shm_idx )
+ {
+@@ -394,9 +429,10 @@
+         return;
+     }
+ 
+-    refcount = __atomic_sub_fetch( &obj->refcount, 1, __ATOMIC_SEQ_CST );
++    do if (refcount == REFS_FOR_GOOD) return;
++    while (!__atomic_compare_exchange_n( &obj->refcount, &refcount, refcount - 1, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST ));
+ 
+-    if (!refcount) last_destroyed_idx = shm_idx;
++    if (refcount == 1) give_back_idx( shm_idx );
+ }
+ 
+ /*
+@@ -586,9 +622,6 @@
+ 
+     pagesize = (long)vm_kernel_page_size;
+ 
+-    shm_addrs = calloc( 128, sizeof(shm_addrs[0]) );
+-    shm_addrs_size = 128;
+-
+     kr = mach_vm_map( mach_task_self(), (mach_vm_address_t *)&shm_tid_map, shm_tid_size, 0, VM_FLAGS_ANYWHERE,
+                       MACH_PORT_NULL, 0, FALSE, VM_PROT_DEFAULT, VM_PROT_DEFAULT, VM_INHERIT_SHARE );
+ 
+@@ -660,11 +693,8 @@
+ 
+ void msync_destroy( struct msync *msync )
+ {
+-    struct msync_shm *shm = get_shm( msync->shm_idx );
+-
+-    if (shm->msync_type == MSYNC_MUTEX)
++    if (msync->type == MSYNC_MUTEX)
+         list_remove( &msync->mutex_entry );
+-    if (!msync->shm_idx) return;
+ 
+     destroy_all( msync->shm_idx );
+     free( msync );
+@@ -672,19 +702,13 @@
+ 
+ static void *get_shm( unsigned int idx )
+ {
+-    int entry  = (idx * 16) / pagesize;
+-    int offset = (idx * 16) % pagesize;
++    unsigned int per_page = pagesize / sizeof(struct msync_shm), entry = idx / per_page, offset = (idx % per_page) * sizeof(struct msync_shm);
+ 
+-    if (entry >= shm_addrs_size)
++    if (entry >= SHM_PAGES)     /* a number that no object has: nothing may be written for it but here */
+     {
+-        int new_size = max(shm_addrs_size * 2, entry + 1);
+-
+-        if (!(shm_addrs = realloc( shm_addrs, new_size * sizeof(shm_addrs[0]) )))
+-            fprintf( stderr, "msync: couldn't expand shm_addrs array to size %d\n", entry + 1 );
+-
+-        memset( shm_addrs + shm_addrs_size, 0, (new_size - shm_addrs_size) * sizeof(shm_addrs[0]) );
+-
+-        shm_addrs_size = new_size;
++        static struct msync_shm nobody;
++        fprintf( stderr, "msync: error: no object has the number %u\n", idx );
++        return &nobody;
+     }
+ 
+     if (!shm_addrs[entry])
+@@ -712,20 +736,13 @@
+     unsigned int shm_idx;
+     struct msync_shm *shm;
+ 
+-    shm_idx = min( last_destroyed_idx, last_allocated_idx + 1 );
+-
+-    for(;;)
++    /* MetalHorizon (mh-0158): a number given back, else one never used */
++    if (!(shm_idx = take_free_idx()))
+     {
+-        shm = get_shm( shm_idx );
+-        if (!__atomic_load_n( &shm->refcount, __ATOMIC_SEQ_CST ))
+-            break;
+-
+-        shm_idx++;
++        if (highest_idx + 1 >= SHM_PAGES * (pagesize / sizeof(*shm))) return 0;
++        shm_idx = ++highest_idx;
+     }
+-
+-    last_allocated_idx = shm_idx;
+-
+-    assert(shm);
++    shm = get_shm( shm_idx );
+     shm->low = low;
+     shm->high = high;
+     shm->msync_type = type;
+@@ -741,7 +758,12 @@
+ 
+     if (msync)
+     {
+-        msync->shm_idx = msync_alloc_shm( low, high, type );
++        msync->type = type;
++        if (!(msync->shm_idx = msync_alloc_shm( low, high, type )))
++        {
++            free( msync );
++            return NULL;
++        }
+         if (type == MSYNC_MUTEX)
+             list_add_tail( &mutex_list, &msync->mutex_entry );
+     }
+@@ -806,7 +828,10 @@
+ {
+     struct msync_shm *obj = get_shm( msync->shm_idx );
+ 
+-    __atomic_fetch_add( &obj->refcount, 1, __ATOMIC_SEQ_CST );
++    unsigned short refcount = __atomic_load_n( &obj->refcount, __ATOMIC_SEQ_CST );
++
++    do if (refcount == REFS_FOR_GOOD) return;
++    while (!__atomic_compare_exchange_n( &obj->refcount, &refcount, refcount + 1, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST ));
+ }
+ 
+ #else /* __APPLE__ */
+--- a/server/msync.h
++++ b/server/msync.h
+@@ -37,6 +37,7 @@
+ 
+ struct msync
+ {
++    enum msync_type type;       /* MetalHorizon (mh-0158): the server's own copy: the programs can write in the shared one */
+     unsigned int    shm_idx;
+     struct list     mutex_entry;
+ };
+--- a/dlls/ntdll/unix/msync.c
++++ b/dlls/ntdll/unix/msync.c
+@@ -424,8 +424,10 @@
+ }
+ 
+ static const mach_vm_size_t shm_tid_size = 64 * 1024 * 1024; /* 64 MB to index 24 bit tids */
++/* MetalHorizon (mh-0158): one table for good (16.7 million objects): it was grown with realloc() while other threads were reading it (get_shm) */
++#define SHM_PAGES 16384
+ static void **shm_addrs;
+-static int shm_addrs_size;  /* length of the allocated shm_addrs array */
++static int shm_addrs_size;  /* length of the allocated shm_addrs array: SHM_PAGES, or 0 without msync */
+ static long pagesize;
+ 
+ typedef struct
+@@ -511,20 +513,18 @@
+ 
+ static void *get_shm_slow( unsigned int idx )
+ {
+-    int entry  = (idx * 16) / pagesize;
+-    int offset = (idx * 16) % pagesize;
++    int entry  = idx / (pagesize / 16);
++    int offset = idx % (pagesize / 16) * 16;
+     void *ret;
+ 
+     os_unfair_lock_lock( &shm_addrs_lock );
+ 
+     if (entry >= shm_addrs_size)
+     {
+-        int new_size = max(shm_addrs_size * 2, entry + 1);
+-
+-        if (!(shm_addrs = realloc( shm_addrs, new_size * sizeof(shm_addrs[0]) )))
+-            ERR("Failed to grow shm_addrs array to size %d.\n", shm_addrs_size);
+-        memset( shm_addrs + shm_addrs_size, 0, (new_size - shm_addrs_size) * sizeof(shm_addrs[0]) );
+-        shm_addrs_size = new_size;
++        static __thread int nobody[4];
++        os_unfair_lock_unlock( &shm_addrs_lock );
++        ERR( "no object has the number %u\n", idx );
++        return nobody;
+     }
+ 
+     if (!shm_addrs[entry])
+@@ -614,8 +614,8 @@
+ 
+     pagesize = (long)vm_kernel_page_size;
+ 
+-    shm_addrs = calloc( 128, sizeof(shm_addrs[0]) );
+-    shm_addrs_size = 128;
++    shm_addrs = calloc( SHM_PAGES, sizeof(shm_addrs[0]) );
++    shm_addrs_size = SHM_PAGES;
+ 
+     /* Bootstrap mach wineserver communication */
+ 
