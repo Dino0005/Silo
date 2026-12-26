@@ -53,6 +53,36 @@ struct NativeSteamARM64Tests {
             atPath: arm64.runtimeRoot.appendingPathComponent("lib/wine/x86_64-windows").path))
     }
 
+    @Test("A 32-bit game also gets the i386 lsteamclient as the builtin steamclient, and Valve's steamclient.dll on disk")
+    func stages32Bit() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let paths = try setUp(tmp)
+        let arm64 = try #require(NativeSteamARM64(paths: paths, config: GameConfig(appID: 1, wineRuntimeName: Self.runtime)))
+        let game = tmp.url.appendingPathComponent("game")
+        func read(_ url: URL) -> String? { try? String(contentsOf: url, encoding: .utf8) }
+        // Without the i386 module in the bridge, a 32-bit game is refused rather than started without Steam.
+        try? FileManager.default.removeItem(at: paths.nativeSteamBridgeDir.appendingPathComponent(NativeSteamARM64.i386Module))
+        #expect(throws: NativeSteamBottle.Failure.self) {
+            try arm64.stageBridge(source: .devFolder(paths.nativeSteamBridgeDir), gameDirectory: game, is32Bit: true)
+        }
+        try tmp.write("RuntimesARM64/.bridge/i386-windows/lsteamclient.dll", "i386 dll")
+        let valve32 = paths.steamBottle.appendingPathComponent("drive_c/Program Files (x86)/Steam/steamclient.dll")
+        try FileManager.default.createDirectory(at: valve32.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let valve = Data([0x4D, 0x5A]) + Data(repeating: 0, count: 62) + Data("VLV 32-bit client".utf8)
+        try valve.write(to: valve32)
+        #expect(try arm64.stageBridge(source: .devFolder(paths.nativeSteamBridgeDir), gameDirectory: game,
+                                      is32Bit: true) == false)
+        for name in ["lsteamclient", "steamclient"] {
+            #expect(read(game.appendingPathComponent("lib/wine/i386-windows/\(name).dll")) == "i386 dll")
+        }
+        #expect(read(game.appendingPathComponent("lib/wine/aarch64-unix/steamclient.so")) == "arm64 so")
+        let steam = arm64.prefix.appendingPathComponent("drive_c/Program Files (x86)/Steam")
+        #expect(try Data(contentsOf: steam.appendingPathComponent("steamclient.dll")) == valve)
+        // The 64-bit pieces (the stand-in steam.exe is x86_64) are staged as for any game.
+        #expect(read(steam.appendingPathComponent("steam.exe")) == "bridge:steam.exe")
+        #expect(NativeSteamBridge.builtinSteamclientOverrides.contains("steamclient=b"))
+    }
+
     @Test("Games find Valve's signed steamclient64.dll on disk, from the classic bottle's Windows Steam")
     func valveClientOnDisk() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
@@ -159,12 +189,12 @@ struct NativeSteamARM64Tests {
         #expect(await arm64.ensureRegistry(wine: wine, runner: runner) == "steam registry: set now")
     }
 
-    @Test("lsteamclient staged as steamclient64 is loaded builtin")
+    @Test("lsteamclient staged as steamclient64 (and steamclient, for 32-bit games) is loaded builtin")
     func routing() {
         let url = URL(fileURLWithPath: "/tmp/steam")
         #expect(NativeSteamBridge(clientInstallPath: url).dllRouting == "steamclient=n;steamclient64=n;lsteamclient=b")
         #expect(NativeSteamBridge(clientInstallPath: url, nativeVCRuntime: ["msvcp140"], steamclientIsBuiltin: true)
-            .dllRouting == "steamclient=n;steamclient64=b;lsteamclient=b;msvcp140=n,b")
+            .dllRouting == "steamclient=b;steamclient64=b;lsteamclient=b;msvcp140=n,b")
     }
 
     @Test("GameConfig keeps the ARM64 Wine and emulator; an unknown emulator falls back to the default")

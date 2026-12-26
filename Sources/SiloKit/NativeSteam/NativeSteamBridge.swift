@@ -13,9 +13,10 @@ public struct NativeSteamBridge: Sendable, Equatable {
     /// The DLL routing the bridge needs: Valve's client DLLs native (they are only trampolines after patch
     /// 0003), `lsteamclient` builtin from the runtime.
     public static let dllOverrides = "steamclient=n;steamclient64=n;lsteamclient=b"
-    /// The routing on an imported ARM64 Wine (`NativeSteamARM64`), which has no patch 0003: `steamclient64.dll`
-    /// IS lsteamclient there, staged as a builtin under that name, so it is loaded builtin.
-    public static let builtinSteamclientOverrides = "steamclient=n;steamclient64=b;lsteamclient=b"
+    /// The routing on an imported ARM64 Wine (`NativeSteamARM64`), which has no patch 0003: `steamclient64.dll` — and
+    /// for a 32-bit game `steamclient.dll` — IS lsteamclient there, staged as a builtin under that name, so it is
+    /// loaded builtin. (A 64-bit game never loads `steamclient.dll`; a 32-bit one starts only once it is staged.)
+    public static let builtinSteamclientOverrides = "steamclient=b;steamclient64=b;lsteamclient=b"
 
     /// macOS Steam's binaries folder, whose `steamclient.dylib` lsteamclient loads. Steam sets
     /// `STEAM_COMPAT_CLIENT_INSTALL_PATH` only for compatibility tools, NOT for the "macOS build" Silo's games

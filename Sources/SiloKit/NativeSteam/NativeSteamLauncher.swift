@@ -209,26 +209,29 @@ public struct NativeSteamLauncher: Sendable {
 
     /// `run` on an imported ARM64 Wine (`NativeSteamARM64`, experimental): the game in its own copy of the Wine's
     /// `wine.app` (its name and icon, as for a manual game on that Wine), in the Wine's own bottle, with lsteamclient
-    /// staged as a builtin `steamclient64`. 64-bit games only for now.
+    /// staged as a builtin `steamclient64` (and `steamclient` for a 32-bit game, which always runs on FEX).
     /// Not yet here: Steam's overlay and Steam Input libraries (an ARM64 loader can't take `DYLD_INSERT_LIBRARIES`),
     /// Silo's pipeline cache, native Media Foundation.
     private func runARM64(_ arm64: NativeSteamARM64, app: SteamApp, exe: URL, config: GameConfig,
                           backend: BackendConfig, environment: [String: String], steamClientRoot: URL,
                           log: (String) -> Void) async throws -> Int32 {
-        guard !WindowsExecutable.is32Bit(exe) else {
-            throw Failure.refused("\(app.name) is a 32-bit game: on an ARM64 Wine, Steam's games run only as 64-bit ones for now.")
-        }
+        let is32 = WindowsExecutable.is32Bit(exe)
         // The learned DXMT hint was learned on the Intel Wine: Automatic here is the pure forward choice.
-        let chosen = BackendChooser.choose(config.graphics, is32Bit: false)
-        let emulator = config.x86Emulator ?? .fex
+        let chosen = BackendChooser.choose(config.graphics, is32Bit: is32)
+        if let refusal = GameLibraryViewModel.bitnessRefusal(
+            name: app.name, choice: config.graphics, chosen: chosen,
+            is32: is32, dxmtConfigured: true, dxmtSupports32Bit: true) {
+            throw Failure.refused(refusal)
+        }
+        // CrossArchitecture translates x86_64 only: a 32-bit game always runs on FEX (as from Windows Steam on ARM64).
+        let emulator = is32 ? .fex : config.x86Emulator ?? .fex
 
         // The game's own copy of the Wine, named after the game (`ARM64GameApp`); its id is the Steam app id, the
         // identity Steam's Stop looks for (`SteamStopWatch.gameApps`).
         try CrossOverWineImporter.adaptARM64Layout(arm64.runtimeRoot)
         let gameDir = arm64.gameDirectory(appID: app.appID)
         let icon = (try? Data(contentsOf: exe, options: .mappedIfSafe)).flatMap(PEIcon.icoData(fromExecutable:))
-        // Steam for macOS runs 64-bit games only on an ARM64 Wine (`NativeSteamARM64`).
-        let ownDXMT = ARM64OwnDXMT.forGame(config.envFlags, is32Bit: false, runtimesARM64Dir: paths.runtimesARM64Dir)
+        let ownDXMT = ARM64OwnDXMT.forGame(config.envFlags, is32Bit: is32, runtimesARM64Dir: paths.runtimesARM64Dir)
         let wine = try ARM64GameApp.prepare(runtimeRoot: arm64.runtimeRoot, at: gameDir, name: app.name,
                                             id: String(app.appID), iconICO: icon, ownDXMT: ownDXMT)
         if let ownDXMT { log("DXMT: Silo's own build for arm64 (\(ownDXMT.path))") }
@@ -240,9 +243,10 @@ public struct NativeSteamLauncher: Sendable {
         try await WinePrefixProvisioner(runner: runner).provision(prefix: arm64.prefix, wine: wine)
         let source = NativeSteamBottle(paths: paths, runner: runner).bridgeSource(wine: backend.wineBinaryPath)
         log("bridge from \(source) + \(arm64.unixBridge.path)")
-        let routesValveClient = try arm64.stageBridge(source: source, gameDirectory: gameDir)
-        log(routesValveClient ? "steamclient64: Valve's, routed to lsteamclient (patch 0006)"
-                              : "steamclient64: lsteamclient as a builtin")
+        let routesValveClient = try arm64.stageBridge(source: source, gameDirectory: gameDir, is32Bit: is32)
+        log(is32 ? "steamclient: lsteamclient (i386) as a builtin"
+                 : routesValveClient ? "steamclient64: Valve's, routed to lsteamclient (patch 0006)"
+                                     : "steamclient64: lsteamclient as a builtin")
         log(await arm64.ensureRegistry(wine: wine, runner: runner))
 
         linkCloudSaves(app: app, prefix: arm64.prefix, environment: environment, log: log)
@@ -287,7 +291,7 @@ public struct NativeSteamLauncher: Sendable {
         log("started \(app.name) (pid \(pid)) on ARM64")
         _ = try? await ConfigStore(paths: paths).updateGame(appID: app.appID) {
             $0.lastPlayed = Date()
-            $0.executableIs32Bit = false
+            $0.executableIs32Bit = is32
         }
         return await waitForGame(pid: pid, app: app, wine: wine, prefix: arm64.prefix, log: log)
     }

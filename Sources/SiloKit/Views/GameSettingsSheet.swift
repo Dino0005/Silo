@@ -158,7 +158,7 @@ struct GameSettingsSheet: View {
                 } header: {
                     Text("Wine")
                 } footer: {
-                    Text("Used when the game is started from Steam for macOS. An ARM64 Wine runs the game in a bottle of its own for that Wine, translated by the x86 emulator chosen above (FEX by default; Apple's CrossArchitecture is started with 4 KB pages); Steam Cloud saves are shared with the default Wine, settings are not. 64-bit games only. Takes effect next launch.")
+                    Text("Used when the game is started from Steam for macOS. An ARM64 Wine runs the game in a bottle of its own for that Wine, translated by the x86 emulator chosen above (FEX by default; Apple's CrossArchitecture is started with 4 KB pages); Steam Cloud saves are shared with the default Wine, settings are not. 32-bit games always use FEX. Takes effect next launch.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

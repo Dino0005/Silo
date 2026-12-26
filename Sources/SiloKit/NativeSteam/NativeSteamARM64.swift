@@ -17,7 +17,12 @@ import Foundation
 /// lsteamclient routes it from inside the game (`SILO_SC64_HOOK=1`) — what RE Requiem's DRM needs.
 ///
 /// Windows half: Silo's x86_64 `lsteamclient.dll` (an emulated x86_64 game loads x86_64 modules). Unix half: an
-/// arm64 `lsteamclient.so` built from the same sources (`unixBridge`; by hand for now, CI later).
+/// arm64 `lsteamclient.so` built from the same sources (`unixBridge`, the Wine release's `steam-bridge-arm64.txz`).
+///
+/// A **32-bit** game loads `steamclient.dll`: the bridge's i386 `lsteamclient.dll` is staged as a builtin of that name
+/// in the game's `lib/wine/i386-windows`, and its unix half is the same arm64 `.so`, staged as `steamclient.so` (a
+/// 32-bit PE reaches the host's unix library through Wine's WoW64 thunks; the `.so` exports
+/// `__wine_unix_call_wow64_funcs`). The stand-in `steam.exe` stays the x86_64 one, as on Intel.
 ///
 /// The bottle is its own, booted by that Wine — an Intel prefix can't become an ARM64 one — one per ARM64 Wine.
 public struct NativeSteamARM64: Sendable {
@@ -85,10 +90,14 @@ public struct NativeSteamARM64: Sendable {
     /// Valve's module in memory, not lsteamclient under its name (measured 2026-12-22: with the builtin, "Application
     /// load error 3:0000065432" on FEX and CrossArchitecture alike, with Valve's signed file on disk; the Intel Wine,
     /// where patch 0003 loads Valve's module and routes it, starts the game). False: the builtin of that name.
+    /// A 32-bit game (`is32Bit`) also gets the i386 lsteamclient as the builtin `steamclient` and Valve's 32-bit
+    /// `steamclient.dll` on disk (or lsteamclient's when there is none); it always runs on the builtin, never on
+    /// Valve's module (patch 0006 routes `steamclient64` only), so the result is false.
     @discardableResult
-    public func stageBridge(source: NativeSteamBottle.BridgeSource, gameDirectory: URL,
+    public func stageBridge(source: NativeSteamBottle.BridgeSource, gameDirectory: URL, is32Bit: Bool = false,
                             fileManager fm: FileManager = .default) throws -> Bool {
-        let missing = ["steam.exe", "x86_64-windows/lsteamclient.dll"]
+        let required = ["steam.exe", "x86_64-windows/lsteamclient.dll"] + (is32Bit ? [Self.i386Module] : [])
+        let missing = required
             .filter { !fm.fileExists(atPath: bridgeFile($0, source: source, fileManager: fm).path) }
         guard missing.isEmpty else { throw NativeSteamBottle.Failure.bridgeMissing(missing) }
         guard fm.fileExists(atPath: unixBridge.path) else { throw Failure.unixBridgeMissing(unixBridge) }
@@ -112,6 +121,19 @@ public struct NativeSteamARM64: Sendable {
         let valve = Self.valveClient(in: paths, fileManager: fm)
         try NativeSteamBottle.copyIfDifferent(valve ?? dll, to: steam.appendingPathComponent("steamclient64.dll"),
                                               fileManager: fm)
+        if is32Bit {
+            let dll32 = bridgeFile(Self.i386Module, source: source, fileManager: fm)
+            for name in ["lsteamclient", "steamclient"] {
+                try NativeSteamBottle.copyIfDifferent(
+                    dll32, to: wine.appendingPathComponent("i386-windows/\(name).dll"), fileManager: fm)
+            }
+            try NativeSteamBottle.copyIfDifferent(
+                unixBridge, to: wine.appendingPathComponent("aarch64-unix/steamclient.so"), fileManager: fm)
+            let valve32 = Self.valveClient(in: paths, named: "steamclient.dll", fileManager: fm)
+            try NativeSteamBottle.copyIfDifferent(valve32 ?? dll32, to: steam.appendingPathComponent("steamclient.dll"),
+                                                  fileManager: fm)
+            return false
+        }
         guard let valve, Self.routesValveClient(dll) else { return false }
         let folder = valve.deletingLastPathComponent()
         let dependencies = Self.valveDependencies.map { folder.appendingPathComponent($0) }
@@ -123,9 +145,13 @@ public struct NativeSteamARM64: Sendable {
         return true
     }
 
-    /// Valve's `steamclient64.dll` from the classic Steam bottle's Windows client; nil when it isn't there.
-    static func valveClient(in paths: AppPaths, fileManager fm: FileManager = .default) -> URL? {
-        let url = paths.steamBottle.appendingPathComponent("drive_c/Program Files (x86)/Steam/steamclient64.dll")
+    /// The bridge's 32-bit lsteamclient, relative to `.bridge` (or the normal Wine's `lib/wine`).
+    static let i386Module = "i386-windows/lsteamclient.dll"
+
+    /// Valve's `steamclient64.dll` (or `name`) from the classic Steam bottle's Windows client; nil when it isn't there.
+    static func valveClient(in paths: AppPaths, named name: String = "steamclient64.dll",
+                            fileManager fm: FileManager = .default) -> URL? {
+        let url = paths.steamBottle.appendingPathComponent("drive_c/Program Files (x86)/Steam/\(name)")
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         // A real Valve module, not a Wine one (a bottle whose client was already replaced).
