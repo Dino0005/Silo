@@ -18,7 +18,7 @@ import Foundation
 /// gets the page with the menu disabled. A Windows-only game set to Default is mapped back to Silo by the guard.
 public enum SteamCompatibilityPage {
     /// Bumped whenever the script changes, so a running Steam gets the new one.
-    public static let version = 17
+    public static let version = 18
 
     /// JavaScript that answers whether this version of the page is live in Steam.
     public static let probe = "String(window.__siloCompat && window.__siloCompat.version === \(version) && window.__siloCompat.installed === true)"
@@ -95,6 +95,9 @@ public enum SteamCompatibilityPage {
         winOnly: 'Gioco solo per Windows: Steam lo installa e lo avvia con lo strumento scelto.',
         dual: 'Predefinito: Steam installa la versione per Mac. Con uno strumento, Steam installa e avvia la versione per Windows (quella installata viene sostituita).',
         silo: 'Silo', graphics: 'Backend grafico', auto: 'Automatico',
+        wine: 'Wine', wineDefault: n => 'Predefinito (' + n + ')', wineARM: n => n + ' (ARM64, sperimentale)',
+        emulator: 'Emulatore x86', dxmtARM: 'DXMT su ARM64', dxmtSilo: 'Quello di Silo (con le correzioni di Silo)', dxmtWine: 'Quello di questo Wine (CrossOver)',
+        wineNote: "Usato quando il gioco parte da Steam per macOS. Un Wine ARM64 avvia il gioco in una bottiglia sua per quel Wine, tradotto dall'emulatore x86 scelto (FEX come predefinito; CrossArchitecture di Apple parte con pagine da 4 KB); i salvataggi di Steam Cloud sono condivisi con il Wine predefinito, le impostazioni no. I giochi a 32 bit usano sempre FEX. Ha effetto al prossimo avvio.",
         graphicsNote: 'La modalità automatica sceglie il miglior livello di traduzione per ogni gioco — i giochi a 32 bit usano DXMT, gli altri partono con GPTK / D3DMetal e passano a DXMT se GPTK non riesce ad avviarli. Per usare DXMT è necessario installarlo in Impostazioni → DXMT. Ha effetto al prossimo avvio.',
         learned: b => 'La modalità automatica sta usando ' + b + ' — GPTK non è riuscito ad avviare questo gioco.',
         shared: 'Sono le stesse impostazioni del gioco in Silo: cambiarle qui o in Silo è la stessa cosa.',
@@ -128,6 +131,9 @@ public enum SteamCompatibilityPage {
         winOnly: 'Windows-only game: Steam installs and starts it with the chosen tool.',
         dual: 'Default: Steam installs the Mac version. With a tool, Steam installs and starts the Windows version (the installed one is replaced).',
         silo: 'Silo', graphics: 'Graphics backend', auto: 'Automatic',
+        wine: 'Wine', wineDefault: n => 'Default (' + n + ')', wineARM: n => n + ' (ARM64, experimental)',
+        emulator: 'x86 emulator', dxmtARM: 'DXMT on ARM64', dxmtSilo: "Silo's (with Silo's fixes)", dxmtWine: "This Wine's (CrossOver)",
+        wineNote: "Used when the game is started from Steam for macOS. An ARM64 Wine runs the game in a bottle of its own for that Wine, translated by the x86 emulator chosen (FEX by default; Apple's CrossArchitecture is started with 4 KB pages); Steam Cloud saves are shared with the default Wine, settings are not. 32-bit games always use FEX. Takes effect next launch.",
         graphicsNote: "Automatic picks the best translation layer per game — 32-bit games use DXMT, others start on GPTK / D3DMetal and switch to DXMT if GPTK can't run them. Using DXMT requires installing it in Settings → DXMT. Takes effect next launch.",
         learned: b => 'Automatic is using ' + b + " — GPTK couldn't run this game.",
         shared: "These are the game's settings in Silo: changing them here or in Silo is the same.",
@@ -382,11 +388,43 @@ public enum SteamCompatibilityPage {
         };
 
         header(T.silo);
+        // The game's Wine (GameConfig.wineRuntimeName), as in Silo's sheet: only once an ARM64 Wine is imported; the
+        // options follow the guard's list (S.arm64Wines). A name no longer installed reads as the default.
+        const onARM = () => { const w = valueOf(appid, 'wine'); return w !== '' && (S.arm64Wines || []).includes(w); };
+        {
+          const wineRow = picker('wine', T.wine, []);
+          const wineSelect = wineRow.querySelector('select');
+          const emulatorRow = picker('x86Emulator', T.emulator, [['fex', 'FEX'], ['crossArch', 'CrossArchitecture (Apple)']]);
+          const wineNote = noteEl();
+          wineNote.textContent = T.wineNote;
+          refreshers.unshift(() => {
+            const wines = S.arm64Wines || [];
+            const wanted = [''].concat(wines).join('\n');
+            if (wineSelect.__siloOptions !== wanted) {
+              wineSelect.__siloOptions = wanted;
+              wineSelect.textContent = '';
+              const add = (value, text) => { const o = el('option', null, text); o.value = value; wineSelect.append(o); };
+              add('', T.wineDefault(S.defaultWine || '—'));
+              wines.forEach(w => add(w, T.wineARM(w.replace(/-/g, ' '))));
+            }
+            const shown = wines.length > 0;
+            wineRow.style.display = shown ? 'flex' : 'none';
+            wineNote.style.display = shown ? '' : 'none';
+            emulatorRow.style.display = onARM() ? 'flex' : 'none';
+          });
+          // The refresher above rebuilds the options before the picker's own one selects the value.
+          refreshers.push(() => { wineSelect.value = onARM() ? valueOf(appid, 'wine') : ''; });
+        }
         picker('graphics', T.graphics, [['auto', T.auto], ['gptk', 'GPTK / D3DMetal'], ['dxmt', 'DXMT']]);
         const graphicsNote = noteEl();
         refreshers.push(() => {
           const learned = valueOf(appid, 'learned');
           graphicsNote.textContent = valueOf(appid, 'graphics') === 'auto' && learned ? T.learned(learned) : T.graphicsNote;
+        });
+        // Whose DXMT a game on an ARM64 Wine uses (EnvFlags.arm64DXMT), under DXMT only — like Silo's sheet.
+        const dxmtARMRow = picker('arm64DXMT', T.dxmtARM, [['silo', T.dxmtSilo], ['wine', T.dxmtWine]]);
+        refreshers.push(() => {
+          dxmtARMRow.style.display = onARM() && valueOf(appid, 'graphics') === 'dxmt' ? 'flex' : 'none';
         });
 
         header(T.performance);
@@ -404,9 +442,11 @@ public enum SteamCompatibilityPage {
           perfNote.textContent = dxmt ? T.perfNoteDXMT : T.perfNote;
         });
 
-        header(T.protection);
-        toggle('rosettaCPUFixes', T.rosettaFixes);
-        noteEl().textContent = T.rosettaNote;
+        // Rosetta's fixes are for Silo's (Intel) Wine only, so not offered while an ARM64 Wine is chosen.
+        const protectionParts = [header(T.protection), toggle('rosettaCPUFixes', T.rosettaFixes), noteEl()];
+        protectionParts[2].textContent = T.rosettaNote;
+        const protectionShown = protectionParts.map(p => p.style.display);
+        refreshers.push(() => { protectionParts.forEach((p, i) => { p.style.display = onARM() ? 'none' : protectionShown[i]; }); });
 
         // 32-bit games only (NoExecFromExe), known from the game's last launch (GameConfig.executableIs32Bit).
         const bitsParts = [header(T.bits32), toggle('noExecFromExeOnly', T.noExec), noteEl()];
@@ -497,6 +537,8 @@ public enum SteamCompatibilityPage {
         S.settings = payload.games || {};
         S.defaults = payload.defaults || {};
         S.mediaFoundation = !!payload.mediaFoundation;
+        S.arm64Wines = payload.arm64Wines || [];
+        S.defaultWine = payload.defaultWine || '';
         try {
           for (const p of window.g_PopupManager.GetPopups()) {
             const d = p.m_popup && p.m_popup.document; if (!d) continue;

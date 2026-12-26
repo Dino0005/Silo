@@ -296,6 +296,7 @@ if CommandLine.arguments.contains("--smoke")
     var restartedSession: String?
     // The config.json the Compatibility page's Silo section was last given (its modification date); nil = give it again.
     var settingsGiven: Date?
+    var settingsGivenWines: [String] = []
     // Each game's launch options as they were when the guard cleaned them (SteamLaunchOptions).
     var launchOptionsCleaned: [UInt32: String] = [:]
     let configStore = ConfigStore(paths: paths)
@@ -418,11 +419,15 @@ if CommandLine.arguments.contains("--smoke")
             }
             let stamp = (try? FileManager.default.attributesOfItem(atPath: paths.configFile.path))?[.modificationDate] as? Date
                 ?? .distantPast
-            if stamp != settingsGiven,
+            // Resent also when an ARM64 Wine was imported or removed (the page's Wine menu lists them).
+            let arm64Wines = RuntimeManager.installedARM64Wine(in: paths.runtimesARM64Dir)
+            if stamp != settingsGiven || arm64Wines != settingsGivenWines,
                (try? await cef.evaluate(SteamGameSettings.snapshotScript(
                 state: await configStore.load(),
-                mediaFoundation: MediaFoundationInstaller.isInstalled(inPrefix: paths.steamBottleMF)))) == "true" {
+                mediaFoundation: MediaFoundationInstaller.isInstalled(inPrefix: paths.steamBottleMF),
+                arm64Wines: arm64Wines))) == "true" {
                 settingsGiven = stamp
+                settingsGivenWines = arm64Wines
             }
         }
         // An Install pressed on such a game: ask, then restart Steam with the game readied in the external library.

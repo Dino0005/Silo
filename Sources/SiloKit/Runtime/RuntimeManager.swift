@@ -85,8 +85,11 @@ public actor RuntimeManager {
     }
 
     /// The ARM64 Wine trees imported so far (`AppPaths.runtimesARM64Dir`), newest name first.
-    public func installedARM64Wine() -> [String] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: paths.runtimesARM64Dir.path)) ?? []
+    public func installedARM64Wine() -> [String] { Self.installedARM64Wine(in: paths.runtimesARM64Dir) }
+
+    /// The imported ARM64 Wines in `dir` (`AppPaths.runtimesARM64Dir`), newest name first; also read by the guard.
+    public static func installedARM64Wine(in dir: URL) -> [String] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
         return names.filter { !$0.hasPrefix(".") }.sorted(by: >)
     }
 

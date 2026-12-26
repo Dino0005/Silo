@@ -20,6 +20,10 @@ public enum SteamGameSettings {
         case rosettaCPUFixes
         /// Shown as on/off with Silo's default for the game resolved (`NoExecFromExe.isOn`); a change makes it explicit.
         case noExecFromExeOnly
+        /// The game's Wine for a start from Steam for macOS (`GameConfig.wineRuntimeName`): "" = Silo's own (the
+        /// default), else an imported ARM64 Wine's folder name. Its x86 emulator (`X86Emulator` raw value, FEX when
+        /// unset) and, under DXMT, whose DXMT (`ARM64DXMTChoice`) go with it — the same values Silo's sheet edits.
+        case wine, x86Emulator, arm64DXMT
     }
 
     /// The page's value of `field` for `config`.
@@ -47,6 +51,9 @@ public enum SteamGameSettings {
         case .dualSenseLightbar: return DualSenseOptions.lightbarHex(flags.dualSenseLightbar) ?? ""
         case .rosettaCPUFixes: return bit(flags.rosettaCPUFixes)
         case .noExecFromExeOnly: return bit(NoExecFromExe.isOn(flags, steamAppID: config.appID))
+        case .wine: return config.wineRuntimeName ?? ""
+        case .x86Emulator: return (config.x86Emulator ?? .fex).rawValue
+        case .arm64DXMT: return flags.arm64DXMT.rawValue
         }
     }
 
@@ -63,6 +70,17 @@ public enum SteamGameSettings {
         case .metalBackend:
             guard let choice = MetalBackendChoice(rawValue: value) else { return false }
             config.envFlags.metalBackend = choice
+        case .wine:
+            // A folder name of `AppPaths.runtimesARM64Dir`, never a path; one that isn't installed runs on Silo's Wine.
+            if value.isEmpty { config.wineRuntimeName = nil; return true }
+            guard !value.hasPrefix("."), !value.contains("/") else { return false }
+            config.wineRuntimeName = value
+        case .x86Emulator:
+            guard let emulator = X86Emulator(rawValue: value) else { return false }
+            config.x86Emulator = emulator
+        case .arm64DXMT:
+            guard let choice = ARM64DXMTChoice(rawValue: value) else { return false }
+            config.envFlags.arm64DXMT = choice
         case .dualSenseLightbar:
             if value.isEmpty { config.envFlags.dualSenseLightbar = ""; return true }
             guard let hex = DualSenseOptions.lightbarHex(value) else { return false }
@@ -105,7 +123,9 @@ public enum SteamGameSettings {
     /// the game's exe was 32-bit at its last launch, or for a game not launched yet whether Silo turns
     /// `NoExecFromExe` on for it by default — the page offers that option only then. `mediaFoundation`: whether
     /// the Media Foundation bottle exists — the page offers its switch only then, like Silo's sheet.
-    public static func snapshotScript(state: AppState, mediaFoundation: Bool) -> String {
+    /// `arm64Wines`: the imported ARM64 Wines (`RuntimeManager.installedARM64Wine`), offered with Silo's own Wine
+    /// (`state.backend.wineRuntimeName`) in the page's Wine menu, which shows only when there is one.
+    public static func snapshotScript(state: AppState, mediaFoundation: Bool, arm64Wines: [String] = []) -> String {
         var games: [String: [String: String]] = [:]
         for config in state.games {
             var values = values(of: config)
@@ -118,7 +138,8 @@ public enum SteamGameSettings {
         var defaults = values(of: AppState().config(for: 0))
         defaults["learned"] = ""
         defaults["is32"] = "0"
-        let payload: [String: Any] = ["games": games, "defaults": defaults, "mediaFoundation": mediaFoundation]
+        let payload: [String: Any] = ["games": games, "defaults": defaults, "mediaFoundation": mediaFoundation,
+                                      "arm64Wines": arm64Wines, "defaultWine": state.backend.wineRuntimeName ?? ""]
         let data = (try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])) ?? Data("{}".utf8)
         let json = String(data: data, encoding: .utf8) ?? "{}"
         return "String(!!(window.__siloCompat && window.__siloCompat.setSettings && window.__siloCompat.setSettings(\(json))))"
