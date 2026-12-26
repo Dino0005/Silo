@@ -47,4 +47,18 @@ struct RosettaSectionVisibilityTests {
                                                       installedARM64: []))    // that Wine was removed
     }
 
+    @Test("With Silo's Play sent to Steam for macOS, Windows Steam's Wine starts nothing")
+    func playUsesMacSteamIgnoresWindowsSteam() {
+        // Game on the Intel Wine for Steam for macOS, Windows Steam on ARM64: only the Intel Wine is used.
+        #expect(!GameSettingsSheet.launchesOnARM64Wine(gameWine: nil, macSteamEnabled: true, windowsSteamWine: arm[0],
+                                                      installedARM64: arm, playUsesMacSteam: true))
+        #expect(GameSettingsSheet.launchesOnIntelWine(gameWine: nil, macSteamEnabled: true, windowsSteamWine: arm[0],
+                                                     installedARM64: arm, playUsesMacSteam: true))
+        // Game on ARM64 for Steam for macOS, Windows Steam on Intel: only ARM64 is used.
+        #expect(!GameSettingsSheet.launchesOnIntelWine(gameWine: arm[0], macSteamEnabled: true, windowsSteamWine: nil,
+                                                      installedARM64: arm, playUsesMacSteam: true))
+        #expect(GameSettingsSheet.launchesOnARM64Wine(gameWine: arm[0], macSteamEnabled: true, windowsSteamWine: nil,
+                                                     installedARM64: arm, playUsesMacSteam: true))
+    }
+
 }

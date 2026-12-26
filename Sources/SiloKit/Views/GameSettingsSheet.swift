@@ -27,7 +27,8 @@ struct GameSettingsSheet: View {
         Self.launchesOnIntelWine(gameWine: config.wineRuntimeName,
                                  macSteamEnabled: NativeSteamSetup(paths: env.paths).isEnabled,
                                  windowsSteamWine: env.backendSettings.config.steamARM64Runtime,
-                                 installedARM64: env.runtime.installedARM64)
+                                 installedARM64: env.runtime.installedARM64,
+                                 playUsesMacSteam: env.gameLibrary.usesMacSteam)
     }
 
     /// Whether one of the game's launches runs on an ARM64 Wine: from Steam for macOS with an ARM64 Wine chosen for the
@@ -36,19 +37,22 @@ struct GameSettingsSheet: View {
         Self.launchesOnARM64Wine(gameWine: config.wineRuntimeName,
                                  macSteamEnabled: NativeSteamSetup(paths: env.paths).isEnabled,
                                  windowsSteamWine: env.backendSettings.config.steamARM64Runtime,
-                                 installedARM64: env.runtime.installedARM64)
+                                 installedARM64: env.runtime.installedARM64,
+                                 playUsesMacSteam: env.gameLibrary.usesMacSteam)
     }
+    /// `playUsesMacSteam`: "Use Steam for macOS in Silo" is on, so Silo's Play goes to Steam for macOS too and no launch
+    /// of the game uses Windows Steam.
     static func launchesOnARM64Wine(gameWine: String?, macSteamEnabled: Bool, windowsSteamWine: String?,
-                                    installedARM64: [String]) -> Bool {
+                                    installedARM64: [String], playUsesMacSteam: Bool = false) -> Bool {
         let macSteamOnARM = macSteamEnabled && gameWine.map(installedARM64.contains) == true
-        let windowsSteamOnARM = windowsSteamWine.map(installedARM64.contains) == true
+        let windowsSteamOnARM = !playUsesMacSteam && windowsSteamWine.map(installedARM64.contains) == true
         return macSteamOnARM || windowsSteamOnARM
     }
 
     static func launchesOnIntelWine(gameWine: String?, macSteamEnabled: Bool, windowsSteamWine: String?,
-                                    installedARM64: [String]) -> Bool {
+                                    installedARM64: [String], playUsesMacSteam: Bool = false) -> Bool {
         let macSteamOnIntel = macSteamEnabled && gameWine.map(installedARM64.contains) != true
-        let windowsSteamOnIntel = windowsSteamWine.map(installedARM64.contains) != true
+        let windowsSteamOnIntel = !playUsesMacSteam && windowsSteamWine.map(installedARM64.contains) != true
         return macSteamOnIntel || windowsSteamOnIntel
     }
 
@@ -164,8 +168,10 @@ struct GameSettingsSheet: View {
             }
 
             // Windows Steam on an ARM64 Wine (Settings → General): Silo's Play runs the game there, on the emulator chosen
-            // here, else Steam's. Shown unless the Wine section above already offers the same picker.
-            if let steamWine = env.backendSettings.config.steamARM64Runtime,
+            // here, else Steam's. Shown unless the Wine section above already offers the same picker, and never while
+            // "Use Steam for macOS in Silo" sends Silo's Play to Steam for macOS (Windows Steam then starts nothing).
+            if !env.gameLibrary.usesMacSteam,
+               let steamWine = env.backendSettings.config.steamARM64Runtime,
                env.runtime.installedARM64.contains(steamWine),
                !(NativeSteamSetup(paths: env.paths).isEnabled
                  && vm.config.wineRuntimeName.map(env.runtime.installedARM64.contains) == true) {
