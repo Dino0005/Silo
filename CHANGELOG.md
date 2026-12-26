@@ -19,6 +19,12 @@ the commit message says why.
   for a game's own DLSS to decide between DLSS on MetalFX and MetalFX's spatial upscale; for a game whose exe sits in
   `<game>/Binaries/Win64` it searched the folder *above* the game, so another game's DLSS in the same library folder
   (God of War's) was taken for its own, and the spatial upscale never ran. The search now stays inside the game.
+- **Wine: three crash fixes from MetalHorizon X** (Snow Leopard Engine 4.0 Beta 3), in `wine-cx-26.3.0`: the
+  wineserver no longer dies when a game looks for the next window of one being destroyed (patch 0056); XAudio2 with
+  no sound output at that moment (headphones connecting, a display asleep) answers an error instead of a voice that
+  crashed the game later — Forza Horizon 6 at the end of a film (0057); msync's tables no longer move while another
+  thread reads them, and freed object numbers are reused in order (0058). Played on device with Forza Horizon 6,
+  God of War and TEKKEN 8. Re-download Wine (*Settings → Wine*: remove, then install again) to get them.
 
 ### Changed
 - **God of War on DXMT is faster with upscaling on.** Its shaders were compiled without fast math to keep the
