@@ -17,7 +17,7 @@ enum DLSSDetector {
     static let maxEntries = 50_000
 
     static func gameShipsDLSS(exe: URL, fileManager: FileManager = .default) -> Bool {
-        let root = searchRoot(forExe: exe)
+        let root = searchRoot(forExe: exe, fileManager: fileManager)
         guard let walker = fileManager.enumerator(
             at: root, includingPropertiesForKeys: [.isDirectoryKey],
             options: [.skipsHiddenFiles, .skipsPackageDescendants])
@@ -32,14 +32,22 @@ enum DLSSDetector {
         return false
     }
 
-    /// The game's root for the search: three levels above an Unreal `Binaries/Win64` exe, else the exe's own
-    /// folder. Pure, for the tests.
-    static func searchRoot(forExe exe: URL) -> URL {
+    /// The game's root for the search. A `Binaries/Win64` exe: the folder above `Binaries` — the game's own folder
+    /// for an Unreal Engine 3 game (`<root>/Binaries/Win64`, Batman: Arkham Knight) — or one more level up when
+    /// that one holds Unreal 4/5's `Engine` folder (`<root>/<Project>/Binaries/Win64`). Going up unconditionally
+    /// made a UE3 game search its whole library folder and take a sibling game's DLSS for its own (measured
+    /// 2026-12-26: Arkham Knight found God of War's, so MetalFX went the DLSS way and never showed). Else the
+    /// exe's own folder.
+    static func searchRoot(forExe exe: URL, fileManager: FileManager = .default) -> URL {
         let dir = exe.deletingLastPathComponent()
         let parent = dir.deletingLastPathComponent()
-        if dir.lastPathComponent.lowercased() == "win64", parent.lastPathComponent.lowercased() == "binaries" {
-            return parent.deletingLastPathComponent().deletingLastPathComponent()
-        }
-        return dir
+        guard dir.lastPathComponent.lowercased() == "win64", parent.lastPathComponent.lowercased() == "binaries"
+        else { return dir }
+        let project = parent.deletingLastPathComponent()
+        let root = project.deletingLastPathComponent()
+        var isDir: ObjCBool = false
+        let engine = root.appendingPathComponent("Engine", isDirectory: true)
+        if fileManager.fileExists(atPath: engine.path, isDirectory: &isDir), isDir.boolValue { return root }
+        return project
     }
 }

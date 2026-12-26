@@ -105,6 +105,18 @@ struct DXMTDLSSTests {
                 == tmp.url.appendingPathComponent("Game").standardizedFileURL.path)
     }
 
+    @Test("Unreal Engine 3 (<root>/Binaries/Win64, Arkham Knight): a sibling game's DLSS doesn't count")
+    func dlssUnreal3StaysInTheGame() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let exe = try tmp.write("GOG/Batman Arkham Knight/Binaries/Win64/BatmanAK.exe", "MZ")
+        try tmp.write("GOG/God of War/nvngx_dlss.dll", "MZ")
+        #expect(!DLSSDetector.gameShipsDLSS(exe: exe))
+        #expect(DLSSDetector.searchRoot(forExe: exe).standardizedFileURL.path
+                == tmp.url.appendingPathComponent("GOG/Batman Arkham Knight").standardizedFileURL.path)
+        try tmp.write("GOG/Batman Arkham Knight/Binaries/Win64/nvngx_dlss.dll", "MZ")
+        #expect(DLSSDetector.gameShipsDLSS(exe: exe))
+    }
+
     @Test("The search never leaves the game: a sibling game's DLSS doesn't count")
     func dlssStaysInTheGame() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
