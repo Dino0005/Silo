@@ -15,6 +15,10 @@ the commit message says why.
   packages for ARM64 Wines, and Silo took the first archive of a release, which by name could be the ARM64 one. Silo
   now skips those, and the ARM64 packages are published as `.txz` so earlier versions of Silo never pick them either
   (the existing releases were renamed on 2026-12-26).
+- **MetalFX upscaling under DXMT works again for Unreal Engine 3 games** such as Batman: Arkham Knight. Silo looks
+  for a game's own DLSS to decide between DLSS on MetalFX and MetalFX's spatial upscale; for a game whose exe sits in
+  `<game>/Binaries/Win64` it searched the folder *above* the game, so another game's DLSS in the same library folder
+  (God of War's) was taken for its own, and the spatial upscale never ran. The search now stays inside the game.
 
 ### Changed
 - **God of War on DXMT is faster with upscaling on.** Its shaders were compiled without fast math to keep the
