@@ -1,0 +1,47 @@
+Silo lsteamclient patch 0007 — never use lsteamclient's own .data as "steamclient.dll"'s interface memory
+
+Why: for Mafia II, get_mem_from_steamclient_dll() hands out interface objects and vtables from the .data section of
+the module named steamclient.dll, which on Silo's Intel Wine (patch 0003) is Valve's module, loaded and routed. On an
+imported ARM64 Wine a 32-bit game gets lsteamclient staged as a builtin NAMED steamclient.dll, so that lookup found
+lsteamclient itself and overwrote its own globals from .data+4 on — steamclient_cs among them (measured 2026-12-26,
+Batman: Arkham Origins on CrossOver Preview ARM64 27.0.0.41531, FEX: "RtlpWaitForCriticalSection section ... blocked
+by 7956d270", an owner that is the address of winISteamClient_SteamClient012_GetISteamUGC; the game hung before its
+window, 0% CPU).
+
+What: when steamclient.dll is lsteamclient's own module, don't allocate from it (plain heap, as when no
+steamclient.dll is loaded). Inert wherever steamclient.dll is Valve's module.
+
+Verify (2026-12-26): Arkham Origins from Steam for macOS on the ARM64 Wine starts and plays (Steam Input works).
+
+--- a/lsteamclient/steamclient_main.c
++++ b/lsteamclient/steamclient_main.c
+@@ -318,6 +318,14 @@
+ }
+ 
+ static BYTE *alloc_start, *alloc_end;
++
++static HMODULE lsteamclient_self_module(void)
++{
++    HMODULE self = NULL;
++    GetModuleHandleExW( GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
++                        (const WCHAR *)lsteamclient_self_module, &self );
++    return self;
++}
+ 
+ static int8_t allocated_from_steamclient_dll( void *ptr )
+ {
+@@ -383,6 +391,14 @@
+         {
+             /* That is steamclient64.dll for x64 but no known use cases on x64.*/
+             WARN("Module not found, err %lu.\n", GetLastError());
++            alloc_base = error_ptr;
++            return NULL;
++        }
++        if (mod == lsteamclient_self_module())
++        {
++            /* steamclient.dll is lsteamclient itself (staged as a builtin of that name, the ARM64 Wine's 32-bit
++             * route): its .data holds lsteamclient's own globals, steamclient_cs among them. */
++            WARN("steamclient.dll is lsteamclient itself, not allocating from it.\n");
+             alloc_base = error_ptr;
+             return NULL;
+         }
