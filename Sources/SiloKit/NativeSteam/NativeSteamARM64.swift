@@ -44,11 +44,48 @@ public struct NativeSteamARM64: Sendable {
     }
 
     public var runtimeRoot: URL { paths.runtimesARM64Dir.appendingPathComponent(runtime, isDirectory: true) }
-    /// The bottle: one per ARM64 Wine.
-    public var prefix: URL {
-        paths.bottlesRoot.appendingPathComponent("SteamNativeARM64", isDirectory: true)
-            .appendingPathComponent(runtime, isDirectory: true)
+    /// The game runs in this Wine's Media Foundation bottle (`mediaFoundationPrefix`): set by `prepareMediaFoundation`
+    /// once that bottle is ready.
+    public private(set) var mediaFoundation = false
+    /// The bottle the game runs in: the normal one, or its Media Foundation twin.
+    public var prefix: URL { mediaFoundation ? mediaFoundationPrefix : normalPrefix }
+    /// The normal bottle: one per ARM64 Wine.
+    public var normalPrefix: URL { paths.nativeSteamBottleARM64(runtime: runtime) }
+    /// The Media Foundation bottle: one per ARM64 Wine, cloned from `normalPrefix`.
+    public var mediaFoundationPrefix: URL { paths.nativeSteamBottleARM64MF(runtime: runtime) }
+    /// For a game with native Media Foundation on: this Wine's MF bottle, made the first time — a clone of the normal
+    /// bottle (booted already) with `MediaFoundationInstaller`'s recipe, which works unchanged on an ARM64 Wine (measured
+    /// 2026-12-27: `regsvr32` re-runs itself as an x64 process for Microsoft's x64 modules, the H.264 decoder's
+    /// `InputTypes` get written in both views) — or repaired when the Wine changed under it. On success `prefix` is
+    /// that bottle. Not ready (no package imported, the normal bottle running so it can't be cloned, a step failed):
+    /// the game starts in the normal bottle. Returns one line per thing done, for the game's log.
+    public mutating func prepareMediaFoundation(wine: URL, runner: ProcessRunning,
+                                                fileManager fm: FileManager = .default) async -> [String] {
+        let target = mediaFoundationPrefix
+        guard BottleCloner.isPrefix(target, fileManager: fm) else {
+            guard let package = MediaFoundationImporter(paths: paths).installed() else {
+                return ["Media Foundation: the package isn't imported, using the normal bottle"]
+            }
+            if WineServerProbe.isLive(prefix: normalPrefix, fileManager: fm) {
+                return ["Media Foundation: the normal bottle is running, so it can't be cloned now: using it"]
+            }
+            do {
+                try await BottleCloner(runner: runner).clone(from: normalPrefix, to: target)
+                try await MediaFoundationInstaller(runner: runner)
+                    .repair(package: package, inPrefix: target, wine: wine, runtimeName: runtime)
+            } catch {
+                try? fm.removeItem(at: target)
+                return ["Media Foundation bottle could not be made (\(error)): using the normal bottle"]
+            }
+            mediaFoundation = MediaFoundationInstaller.isInstalled(inPrefix: target, fileManager: fm)
+            return ["Media Foundation bottle made: \(target.path)"]
+        }
+        let check = await MediaFoundationInstaller.readyForLaunch(
+            prefix: target, paths: paths, wine: wine, runtimeName: runtime, runner: runner)
+        mediaFoundation = check.ready
+        return check.notes + (check.ready ? [] : ["Media Foundation bottle not ready: using the normal bottle"])
     }
+
     /// The arm64 `lsteamclient.so`, until a Wine build ships it.
     public var unixBridge: URL {
         paths.runtimesARM64Dir.appendingPathComponent(".bridge/aarch64-unix/lsteamclient.so")

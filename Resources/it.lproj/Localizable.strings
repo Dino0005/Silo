@@ -635,6 +635,7 @@
 /* Removing a Wine deletes the bottles made only for it */
 "Windows Steam, with its sign-in" = "Steam per Windows, con il suo accesso";
 "The games started from Steam for macOS" = "I giochi avviati da Steam per macOS";
+"The games started from Steam for macOS, with Media Foundation" = "I giochi avviati da Steam per macOS, con Media Foundation";
 "%@, its copy for this Wine" = "%@, la sua copia per questo Wine";
 "A manual game's copy for this Wine" = "La copia di un gioco aggiunto a mano per questo Wine";
 "The bottle %@ is running. Quit what runs in it, then remove the Wine again." = "La bottiglia %@ è in uso. Chiudi quello che ci gira, poi rimuovi di nuovo il Wine.";

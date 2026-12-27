@@ -37,16 +37,16 @@ public actor RuntimeManager {
     }
 
     /// The bottles that exist only for the Wine `name`, so they go with it: Windows Steam's bottle on that ARM64 Wine
-    /// (`steamBottleARM64`), the bottle of games launched from Steam for macOS on it (`NativeSteamARM64`), and every
-    /// manual game's own copy for it (`<id>@<name>`). Left behind, they were never opened again — the 41428 Preview's
-    /// came to 9 GB (2026-12-24). A bottle shared across Wines (the Steam bottle, a manual game's own) is never here.
+    /// (`steamBottleARM64`), the bottle of games launched from Steam for macOS on it (`NativeSteamARM64`) and its Media
+    /// Foundation twin, and every manual game's own copy for it (`<id>@<name>`). Left behind, they were never opened
+    /// again — the 41428 Preview's came to 9 GB (2026-12-24). A bottle shared across Wines (the Steam bottle, a manual game's own) is never here.
     static func bottles(ofWine name: String, paths: AppPaths, fileManager: FileManager = .default) -> [URL] {
         let manual = ((try? fileManager.contentsOfDirectory(atPath: paths.manualBottlesDir.path)) ?? [])
             .filter { $0.hasSuffix("@\(name)") }
             .sorted()
             .map { paths.manualBottlesDir.appendingPathComponent($0, isDirectory: true) }
-        let steam = [paths.steamBottleARM64(runtime: name),
-                     paths.bottlesRoot.appendingPathComponent("SteamNativeARM64/\(name)", isDirectory: true)]
+        let steam = [paths.steamBottleARM64(runtime: name), paths.nativeSteamBottleARM64(runtime: name),
+                     paths.nativeSteamBottleARM64MF(runtime: name)]
         return (steam + manual).filter { fileManager.fileExists(atPath: $0.path) }
     }
 

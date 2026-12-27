@@ -210,11 +210,13 @@ public struct NativeSteamLauncher: Sendable {
     /// `run` on an imported ARM64 Wine (`NativeSteamARM64`, experimental): the game in its own copy of the Wine's
     /// `wine.app` (its name and icon, as for a manual game on that Wine), in the Wine's own bottle, with lsteamclient
     /// staged as a builtin `steamclient64` (and `steamclient` for a 32-bit game, which always runs on FEX).
+    /// Native Media Foundation runs in this Wine's MF bottle (`NativeSteamARM64.prepareMediaFoundation`).
     /// Not yet here: Steam's overlay and Steam Input libraries (an ARM64 loader can't take `DYLD_INSERT_LIBRARIES`),
-    /// Silo's pipeline cache, native Media Foundation.
-    private func runARM64(_ arm64: NativeSteamARM64, app: SteamApp, exe: URL, config: GameConfig,
+    /// Silo's pipeline cache.
+    private func runARM64(_ arm64In: NativeSteamARM64, app: SteamApp, exe: URL, config: GameConfig,
                           backend: BackendConfig, environment: [String: String], steamClientRoot: URL,
                           log: (String) -> Void) async throws -> Int32 {
+        var arm64 = arm64In
         let is32 = WindowsExecutable.is32Bit(exe)
         // The learned DXMT hint was learned on the Intel Wine: Automatic here is the pure forward choice.
         let chosen = BackendChooser.choose(config.graphics, is32Bit: is32)
@@ -236,11 +238,15 @@ public struct NativeSteamLauncher: Sendable {
                                             id: String(app.appID), iconICO: icon, ownDXMT: ownDXMT)
         if let ownDXMT { log("DXMT: Silo's own build for arm64 (\(ownDXMT.path))") }
         let cfg = backend.usingARM64Wine(name: arm64.runtime, binary: wine)
-        log("ARM64 Wine \(arm64.runtime), bottle \(arm64.prefix.path), backend \(chosen), emulator \(emulator.displayName)")
 
-        // The bottle, booted by this Wine the first time, and the bridge: the Windows half and the stand-in client
-        // from the normal Wine (or the development folder), the arm64 unix half from `unixBridge`.
-        try await WinePrefixProvisioner(runner: runner).provision(prefix: arm64.prefix, wine: wine)
+        // The bottle, booted by this Wine the first time (and its Media Foundation twin, cloned from it, for a game with
+        // native MF on), and the bridge: the Windows half and the stand-in client from the normal Wine (or the
+        // development folder), the arm64 unix half from `unixBridge`.
+        try await WinePrefixProvisioner(runner: runner).provision(prefix: arm64.normalPrefix, wine: wine)
+        if config.envFlags.mediaFoundationNative {
+            for line in await arm64.prepareMediaFoundation(wine: wine, runner: runner) { log(line) }
+        }
+        log("ARM64 Wine \(arm64.runtime), bottle \(arm64.prefix.path), backend \(chosen), emulator \(emulator.displayName)")
         let source = NativeSteamBottle(paths: paths, runner: runner).bridgeSource(wine: backend.wineBinaryPath)
         log("bridge from \(source) + \(arm64.unixBridge.path)")
         let routesValveClient = try arm64.stageBridge(source: source, gameDirectory: gameDir, is32Bit: is32)

@@ -316,6 +316,7 @@ public final class RuntimeViewModel {
         switch bottle.deletingLastPathComponent().lastPathComponent {
         case "SteamBottleARM64": return String(localized: "Windows Steam, with its sign-in")
         case "SteamNativeARM64": return String(localized: "The games started from Steam for macOS")
+        case "SteamNativeARM64MF": return String(localized: "The games started from Steam for macOS, with Media Foundation")
         default:
             let id = bottle.lastPathComponent.split(separator: "@").first.flatMap { UUID(uuidString: String($0)) }
             let name = id.flatMap { gameName?($0) }

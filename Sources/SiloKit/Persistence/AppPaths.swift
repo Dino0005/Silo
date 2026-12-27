@@ -176,6 +176,21 @@ public struct AppPaths: Sendable, Hashable {
             .appendingPathComponent(runtime, isDirectory: true)
     }
 
+    /// The bottle of the games macOS Steam starts on an imported ARM64 Wine (`NativeSteamARM64`): one per runtime,
+    /// booted by that Wine (an Intel prefix can't become an ARM64 one).
+    public func nativeSteamBottleARM64(runtime: String) -> URL {
+        bottlesRoot.appendingPathComponent("SteamNativeARM64", isDirectory: true)
+            .appendingPathComponent(runtime, isDirectory: true)
+    }
+
+    /// Its Media Foundation twin: a clone of `nativeSteamBottleARM64(runtime:)` with the recipe applied, for the
+    /// games with native Media Foundation on — made at the first such launch. Separate for the reason `steamBottleMF`
+    /// is: Microsoft's MF stack is bottle-wide, and games that play their videos on Wine's own stop working under it.
+    public func nativeSteamBottleARM64MF(runtime: String) -> URL {
+        bottlesRoot.appendingPathComponent("SteamNativeARM64MF", isDirectory: true)
+            .appendingPathComponent(runtime, isDirectory: true)
+    }
+
     /// The ARM64 Steam bottle's client log (one: only one ARM64 runtime's client runs at a time).
     public var steamBottleARM64Log: URL { logsDir.appendingPathComponent("steam-bottle-arm64.log") }
 
