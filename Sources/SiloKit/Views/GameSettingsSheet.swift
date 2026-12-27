@@ -304,6 +304,8 @@ struct GameSettingsSheet: View {
             }
 
             ShaderCacheSection(gameID: String(game.appID), pipelineCache: $vm.config.envFlags.pipelineCache,
+                               pipelineCacheUnavailableOnARM64: vm.config.wineRuntimeName
+                                   .map(env.runtime.installedARM64.contains) == true,
                                executables: executables.map { ($0 as NSString).lastPathComponent })
         }
         .formStyle(.grouped)
