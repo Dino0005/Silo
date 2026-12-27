@@ -249,8 +249,13 @@ public struct NativeSteamLauncher: Sendable {
         // The game's shared save folders, as in the Intel MF bottles: linked to the classic SteamBottle's before the
         // game can write anything (without them SoulCalibur VI started as on a first run, 2026-12-27).
         if arm64.mediaFoundation {
+            let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+            let backups = paths.supportDir.appendingPathComponent("Backups/shared-saves/\(app.appID)/\(stamp)",
+                                                                  isDirectory: true)
             for line in Self.linkSharedSaves(config.sharedSaveFolders, mfPrefix: arm64.prefix,
-                                             canonicalPrefix: paths.steamBottle) { log(line) }
+                                             canonicalPrefix: paths.steamBottle, backupDir: backups) {
+                log("saves: \(line)")
+            }
         }
         log("ARM64 Wine \(arm64.runtime), bottle \(arm64.prefix.path), backend \(chosen), emulator \(emulator.displayName)")
         let source = NativeSteamBottle(paths: paths, runner: runner).bridgeSource(wine: backend.wineBinaryPath)
@@ -309,12 +314,12 @@ public struct NativeSteamLauncher: Sendable {
         return await waitForGame(pid: pid, app: app, wine: wine, prefix: arm64.prefix, log: log)
     }
 
-    /// `SharedSaveLinker.ensure` for an MF bottle, as log lines: one per folder left alone because the bottle holds a
-    /// copy of its own (never deleted), none when every folder is linked.
-    static func linkSharedSaves(_ folders: [SharedSaveFolder], mfPrefix: URL, canonicalPrefix: URL) -> [String] {
-        SharedSaveLinker().ensure(folders, mfPrefix: mfPrefix, canonicalPrefix: canonicalPrefix).map {
-            "saves: \($0.name) not linked, the Media Foundation bottle has its own copy"
-        }
+    /// The game's shared save folders in an ARM64 MF bottle, linked to `canonicalPrefix`'s by the rule of macOS Steam's
+    /// bottles (`SharedSaveLinker.linkToCanonical`): the canonical saves win, a copy the bottle made of its own is moved
+    /// into `backupDir` (never deleted), and becomes the canonical one when that side has none. One line per change.
+    static func linkSharedSaves(_ folders: [SharedSaveFolder], mfPrefix: URL, canonicalPrefix: URL,
+                                backupDir: URL) -> [String] {
+        SharedSaveLinker().linkToCanonical(folders, bottle: mfPrefix, canonical: canonicalPrefix, backupDir: backupDir)
     }
 
     /// Steam Cloud: this game's save folders (named by its Steam Cloud rules) are the classic SteamBottle's — backed

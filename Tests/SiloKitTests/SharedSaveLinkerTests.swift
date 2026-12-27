@@ -47,6 +47,18 @@ struct SharedSaveLinkerTests {
 
     // MARK: - the three outcomes
 
+    @Test("Windows' template profiles are never the user: Default sorts before crossover on CrossOver 27's ARM64 Wine")
+    func templateProfilesSkipped() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let prefix = tmp.url.appendingPathComponent("arm64")
+        let user = try makePrefix(prefix, user: "crossover")
+        for name in ["Default", "Default User", "All Users"] {
+            try fm.createDirectory(at: prefix.appendingPathComponent("drive_c/users/\(name)"),
+                                   withIntermediateDirectories: true)
+        }
+        #expect(SharedSaveLinker().windowsUserDir(inPrefix: prefix)?.path == user.path)
+    }
+
     @Test("an absent folder is linked, and the target is created when it doesn't exist yet")
     func absentFolderIsLinked() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }

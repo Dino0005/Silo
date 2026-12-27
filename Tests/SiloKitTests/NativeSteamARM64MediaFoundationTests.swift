@@ -116,24 +116,29 @@ struct NativeSteamARM64MediaFoundationTests {
                 == String(localized: "The games started from Steam for macOS, with Media Foundation"))
     }
 
-    @Test("The game's shared save folders in the ARM64 MF bottle point at SteamBottle's; a copy of its own is kept")
+    @Test("The game's shared save folders in the ARM64 MF bottle point at SteamBottle's; its own copy goes to the backup")
     func sharedSaves() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
         let (paths, arm64) = try setUp(tmp)
-        try tmp.makeDir("SteamBottle/drive_c/users/crossover/AppData/Local/SoulcaliburVI/Saved")
-        try tmp.makeDir("SteamNativeARM64MF/\(Self.runtime)/drive_c/users/crossover/AppData/Local")
+        try tmp.write("SteamBottle/drive_c/users/crossover/AppData/Local/SoulcaliburVI/Saved/GAME.sav", "mine")
+        // CrossOver 27's ARM64 bottles have a `Default` profile, which sorts first: never the user.
+        try tmp.makeDir("SteamNativeARM64MF/\(Self.runtime)/drive_c/users/Default/AppData/Local")
+        try tmp.write("SteamNativeARM64MF/\(Self.runtime)/drive_c/users/crossover/AppData/Local/SoulcaliburVI/Saved/Game.ini",
+                      "first run")
         let folder = SharedSaveFolder(root: .appDataLocal, name: "SoulcaliburVI")
-        #expect(NativeSteamLauncher.linkSharedSaves([folder], mfPrefix: arm64.mediaFoundationPrefix,
-                                                    canonicalPrefix: paths.steamBottle).isEmpty)
+        let backups = tmp.url.appendingPathComponent("backups")
+        let lines = NativeSteamLauncher.linkSharedSaves([folder], mfPrefix: arm64.mediaFoundationPrefix,
+                                                        canonicalPrefix: paths.steamBottle, backupDir: backups)
+        #expect(lines.count == 1 && lines[0].contains("own saves moved to"))
         let link = arm64.mediaFoundationPrefix.appendingPathComponent("drive_c/users/crossover/AppData/Local/SoulcaliburVI")
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path)
                 == paths.steamBottle.appendingPathComponent("drive_c/users/crossover/AppData/Local/SoulcaliburVI").path)
-
-        // A populated folder of the bottle's own is never replaced.
-        try FileManager.default.removeItem(at: link)
-        try tmp.write("SteamNativeARM64MF/\(Self.runtime)/drive_c/users/crossover/AppData/Local/SoulcaliburVI/Saved/x.sav", "own")
+        #expect(try String(contentsOf: link.appendingPathComponent("Saved/GAME.sav"), encoding: .utf8) == "mine")
+        let aside = backups.appendingPathComponent(
+            "\(Self.runtime)/AppData/Local/SoulcaliburVI/Saved/Game.ini")
+        #expect(try String(contentsOf: aside, encoding: .utf8) == "first run")
+        // Already linked: nothing to say next time.
         #expect(NativeSteamLauncher.linkSharedSaves([folder], mfPrefix: arm64.mediaFoundationPrefix,
-                                                    canonicalPrefix: paths.steamBottle)
-                == ["saves: SoulcaliburVI not linked, the Media Foundation bottle has its own copy"])
+                                                    canonicalPrefix: paths.steamBottle, backupDir: backups).isEmpty)
     }
 }
