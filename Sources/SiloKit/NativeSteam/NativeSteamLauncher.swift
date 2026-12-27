@@ -275,6 +275,7 @@ public struct NativeSteamLauncher: Sendable {
         launchConfig.envFlags.extra["CX_GRAPHICS_BACKEND"] = BackendConfig.arm64GraphicsBackend(chosen)
         if let value = emulator.cxValue { launchConfig.envFlags.extra["CX_X86_EMULATOR"] = value }
         if routesValveClient { launchConfig.envFlags.extra[NativeSteamARM64.hookVariable] = "1" }
+        if launchConfig.envFlags.applyFEXx87(is32Bit: is32) { log("FEX: x87 in 64-bit doubles (32-bit game)") }
         let orchestrator = LaunchOrchestrator(runner: runner, linker: GraphicsLinker(), steamClientRoot: steamClientRoot,
                                               spiderMan2Fix: spiderMan2Fix,
                                               dualSenseFolder: DualSenseOptions.folder(supportDir: paths.supportDir))

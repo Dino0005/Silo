@@ -645,3 +645,8 @@
 "Silo's DXMT for ARM64 isn't installed, so the game uses this Wine's for now." = "Silo's DXMT for ARM64 isn't installed, so the game uses this Wine's for now.";
 "DXMT on ARM64" = "DXMT on ARM64";
 "Silo's DXMT for ARM64 carries the same fixes as Silo's Intel DXMT (God of War's picture with FSR 2, Batman: Arkham Origins' speed, among others). This Wine's is the one CrossOver ships with it. Takes effect next launch." = "Silo's DXMT for ARM64 carries the same fixes as Silo's Intel DXMT (God of War's picture with FSR 2, Batman: Arkham Origins' speed, among others). This Wine's is the one CrossOver ships with it. Takes effect next launch.";
+
+/* Fast x87 math (per-game, 32-bit on an ARM64 Wine, GameSettingsSections.FEXx87Section) */
+"Fast x87 math (FEX)" = "Fast x87 math (FEX)";
+"32-bit game on ARM64" = "32-bit game on ARM64";
+"On an ARM64 Wine a 32-bit game runs under FEX, which computes the old x87 unit's 80-bit numbers in software. On, it uses 64-bit numbers instead: much faster in old games that do their math there. Turn it off if the game shows physics or graphics errors. Takes effect next launch." = "On an ARM64 Wine a 32-bit game runs under FEX, which computes the old x87 unit's 80-bit numbers in software. On, it uses 64-bit numbers instead: much faster in old games that do their math there. Turn it off if the game shows physics or graphics errors. Takes effect next launch.";

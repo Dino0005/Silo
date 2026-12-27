@@ -211,6 +211,9 @@ struct GameSettingsSheet: View {
             if is32Bit {
                 NoExecFromExeSection(flags: $vm.config.envFlags, steamAppID: game.appID)
             }
+            if is32Bit, launchesOnARM64Wine(vm.config) {
+                FEXx87Section(flags: $vm.config.envFlags)
+            }
             if game.appID == DepthFix.steamAppID {
                 DepthFixSection(flags: $vm.config.envFlags)
             }

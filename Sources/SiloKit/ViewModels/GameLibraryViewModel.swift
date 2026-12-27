@@ -731,6 +731,7 @@ public final class GameLibraryViewModel {
             setStatus(String(localized: "\(game.name) runs without its graphics fix (\(failure))."))
         }
         launchConfig.envFlags.extra.merge(launch.environment) { $1 }
+        launchConfig.envFlags.applyFEXx87(is32Bit: is32)
         do {
             try await orchestrator.launchInBottle(
                 app: game, config: launchConfig, backend: backend.usingARM64Wine(name: runtime, binary: wine),
@@ -1073,6 +1074,7 @@ public final class GameLibraryViewModel {
             }
             launchGame.envFlags.extra["CX_GRAPHICS_BACKEND"] = BackendConfig.arm64GraphicsBackend(chosen)
             if let emulator = game.x86Emulator.cxValue { launchGame.envFlags.extra["CX_X86_EMULATOR"] = emulator }
+            launchGame.envFlags.applyFEXx87(is32Bit: is32)
         }
         let context: LaunchContext
         do {

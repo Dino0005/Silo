@@ -18,7 +18,7 @@ import Foundation
 /// gets the page with the menu disabled. A Windows-only game set to Default is mapped back to Silo by the guard.
 public enum SteamCompatibilityPage {
     /// Bumped whenever the script changes, so a running Steam gets the new one.
-    public static let version = 18
+    public static let version = 19
 
     /// JavaScript that answers whether this version of the page is live in Steam.
     public static let probe = "String(window.__siloCompat && window.__siloCompat.version === \(version) && window.__siloCompat.installed === true)"
@@ -121,6 +121,8 @@ public enum SteamCompatibilityPage {
         controllers: 'Controller (Steam per macOS)', hidraw: 'Disattiva hidraw',
         hidrawNote: 'Quando Steam Input gestisce un controller, Silo lo nasconde al gioco, così i due non lo usano insieme, e il gioco riceve invece il controller virtuale di Steam, come controller Xbox (i giochi che chiedono a Steam il tipo di controller mostrano comunque i simboli PlayStation). «Disattiva hidraw» fa leggere ogni controller tramite SDL (simboli Xbox), per un pad che non funziona bene: usalo con Steam Input disattivato.',
         protection: 'Protezioni anticopia', rosettaFixes: 'Correzioni CPU di Rosetta',
+        bits32ARM: 'Gioco a 32 bit su ARM64', x87: 'Calcoli x87 veloci (FEX)',
+        x87Note: "Su un Wine ARM64 un gioco a 32 bit gira sotto FEX, che calcola via software i numeri a 80 bit della vecchia unità x87. Acceso, usa invece numeri a 64 bit: molto più veloce nei giochi vecchi che fanno lì i loro calcoli. Spegnilo se nel gioco compaiono errori di fisica o di grafica. Ha effetto al prossimo avvio.",
         rosettaNote: "Fanno sembrare la CPU di Rosetta quella che si aspettano le protezioni anticopia come Denuvo, così quei giochi riescono ad avviarsi. Attive per ogni gioco: disattivale per un gioco che con esse non funziona bene. Solo con il Wine di Silo, non con un Wine importato da CrossOver. Ha effetto al prossimo avvio.",
         bits32: 'Gioco a 32 bit', noExec: "DEP dall'eseguibile del gioco",
         noExecNote: "La DEP (Data Execution Prevention, prevenzione dell'esecuzione dei dati) è la protezione di Windows che impedisce di eseguire come codice i dati di un programma. Alcuni giochi vecchi includono DLL segnate come non compatibili con la DEP, e Wine allora rende eseguibile tutta la memoria del gioco: con Rosetta il gioco scatta e si blocca. Attiva, decide solo il file .exe del gioco, come su Windows. Disattivala se il gioco va in crash. Attiva in automatico per Batman: Arkham Origins. Solo con il Wine di Silo. Ha effetto al prossimo avvio.",
@@ -157,6 +159,8 @@ public enum SteamCompatibilityPage {
         controllers: 'Controllers (macOS Steam)', hidraw: 'Disable hidraw',
         hidrawNote: "While Steam Input handles a controller, Silo hides it from the game so the two don't drive it together, and the game gets Steam's virtual controller instead, as an Xbox controller (games that ask Steam for the controller type still show PlayStation glyphs). \"Disable hidraw\" reads every controller through SDL (Xbox glyphs), for a pad that misbehaves — use it with Steam Input off.",
         protection: 'Copy protection', rosettaFixes: 'Rosetta CPU fixes',
+        bits32ARM: '32-bit game on ARM64', x87: 'Fast x87 math (FEX)',
+        x87Note: "On an ARM64 Wine a 32-bit game runs under FEX, which computes the old x87 unit's 80-bit numbers in software. On, it uses 64-bit numbers instead: much faster in old games that do their math there. Turn it off if the game shows physics or graphics errors. Takes effect next launch.",
         rosettaNote: "Make Rosetta's CPU look like the one copy protection such as Denuvo checks for, so those games can start. On for every game: turn them off for a game that misbehaves with them. Silo's Wine only, not a Wine imported from CrossOver. Takes effect next launch.",
         bits32: '32-bit game', noExec: "DEP from the game's executable",
         noExecNote: "DEP (Data Execution Prevention) is Windows' protection that keeps a program's data from being run as code. Some old games ship DLLs marked as not compatible with it, and Wine then makes all of the game's memory executable — under Rosetta that makes it stutter and freeze. On, only the game's .exe decides, as on Windows. Turn it off if the game crashes. On by default for Batman: Arkham Origins. Silo's Wine only. Takes effect next launch.",
@@ -455,6 +459,16 @@ public enum SteamCompatibilityPage {
           const shown = valueOf(appid, 'is32') === '1';
           bitsParts.forEach(p => { p.style.display = shown ? '' : 'none'; });
         });
+        // A 32-bit game on an ARM64 Wine runs under FEX: its x87 math (EnvFlags.fexX87ReducedPrecision).
+        {
+          const x87Parts = [header(T.bits32ARM), toggle('fexX87ReducedPrecision', T.x87), noteEl()];
+          x87Parts[2].textContent = T.x87Note;
+          const x87Shown = x87Parts.map(p => p.style.display);
+          refreshers.push(() => {
+            const shown = valueOf(appid, 'is32') === '1' && onARM();
+            x87Parts.forEach((p, i) => { p.style.display = shown ? x87Shown[i] : 'none'; });
+          });
+        }
 
         // Each fix is offered for its own game only; the section only when the game has one.
         if (appid === 1593500 || appid === 2651280 || appid === 1659420 || appid === 2483190) header(T.rendering);

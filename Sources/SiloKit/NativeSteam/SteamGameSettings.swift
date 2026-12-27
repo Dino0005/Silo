@@ -20,6 +20,8 @@ public enum SteamGameSettings {
         case rosettaCPUFixes
         /// Shown as on/off with Silo's default for the game resolved (`NoExecFromExe.isOn`); a change makes it explicit.
         case noExecFromExeOnly
+        /// `EnvFlags.fexX87ReducedPrecision`: a 32-bit game on an ARM64 Wine.
+        case fexX87ReducedPrecision
         /// The game's Wine for a start from Steam for macOS (`GameConfig.wineRuntimeName`): "" = Silo's own (the
         /// default), else an imported ARM64 Wine's folder name. Its x86 emulator (`X86Emulator` raw value, FEX when
         /// unset) and, under DXMT, whose DXMT (`ARM64DXMTChoice`) go with it — the same values Silo's sheet edits.
@@ -50,6 +52,7 @@ public enum SteamGameSettings {
         case .dualSenseAsDualShock4: return bit(flags.dualSenseAsDualShock4)
         case .dualSenseLightbar: return DualSenseOptions.lightbarHex(flags.dualSenseLightbar) ?? ""
         case .rosettaCPUFixes: return bit(flags.rosettaCPUFixes)
+        case .fexX87ReducedPrecision: return bit(flags.fexX87ReducedPrecision)
         case .noExecFromExeOnly: return bit(NoExecFromExe.isOn(flags, steamAppID: config.appID))
         case .wine: return config.wineRuntimeName ?? ""
         case .x86Emulator: return (config.x86Emulator ?? .fex).rawValue
@@ -87,7 +90,7 @@ public enum SteamGameSettings {
             config.envFlags.dualSenseLightbar = hex
         case .advertiseAVX, .metalHUD, .metalFX, .dxr, .depthFix, .disableHidraw, .mediaFoundationNative, .spiderMan2Fix,
              .unchartedFix, .forzaHorizon6Fix, .dualSenseBluetoothAsWired, .dualSenseRumbleOnActuators, .dualSenseAsXInput,
-             .dualSenseAsDualShock4, .rosettaCPUFixes, .noExecFromExeOnly:
+             .dualSenseAsDualShock4, .rosettaCPUFixes, .noExecFromExeOnly, .fexX87ReducedPrecision:
             guard let on = bit() else { return false }
             switch field {
             case .advertiseAVX: config.envFlags.advertiseAVX = on
@@ -105,6 +108,7 @@ public enum SteamGameSettings {
             case .dualSenseAsDualShock4: config.envFlags.dualSenseAsDualShock4 = on
             case .rosettaCPUFixes: config.envFlags.rosettaCPUFixes = on
             case .noExecFromExeOnly: config.envFlags.noExecFromExeOnly = on
+            case .fexX87ReducedPrecision: config.envFlags.fexX87ReducedPrecision = on
             default: config.envFlags.mediaFoundationNative = on
             }
         }

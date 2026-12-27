@@ -224,6 +224,9 @@ struct ManualGameSettingsSheet: View {
                 if is32Bit {
                     NoExecFromExeSection(flags: $game.envFlags, steamAppID: game.steamAppID)
                 }
+                if is32Bit, game.wineRuntimeName.map(env.runtime.installedARM64.contains) == true {
+                    FEXx87Section(flags: $game.envFlags)
+                }
                 if DepthFix.offered(steamAppID: game.steamAppID, exe: game.executablePath) {
                     DepthFixSection(flags: $game.envFlags)
                 }

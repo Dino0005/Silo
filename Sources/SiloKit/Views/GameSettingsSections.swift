@@ -140,6 +140,24 @@ struct NoExecFromExeSection: View {
     }
 }
 
+/// "Fast x87 math (FEX)" (`EnvFlags.fexX87ReducedPrecision`), shared by both settings sheets and offered only for a
+/// 32-bit game that runs on an ARM64 Wine, where FEX translates it.
+struct FEXx87Section: View {
+    @Binding var flags: EnvFlags
+
+    var body: some View {
+        Section {
+            Toggle("Fast x87 math (FEX)", isOn: $flags.fexX87ReducedPrecision)
+                .gamepadOption("Fast x87 math (FEX)", isOn: $flags.fexX87ReducedPrecision)
+        } header: {
+            Text("32-bit game on ARM64")
+        } footer: {
+            Text("On an ARM64 Wine a 32-bit game runs under FEX, which computes the old x87 unit's 80-bit numbers in software. On, it uses 64-bit numbers instead: much faster in old games that do their math there. Turn it off if the game shows physics or graphics errors. Takes effect next launch.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
 /// The depth-fix toggle (`EnvFlags.depthFix`), shared by both settings sheets and offered for God of War only
 /// (`DepthFix.offered`). Its own section, because it is a per-game workaround rather than a performance flag.
 struct DepthFixSection: View {
