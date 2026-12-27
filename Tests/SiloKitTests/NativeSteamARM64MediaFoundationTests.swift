@@ -115,4 +115,25 @@ struct NativeSteamARM64MediaFoundationTests {
         #expect(RuntimeViewModel.describe(bottle: arm64.mediaFoundationPrefix, gameName: nil)
                 == String(localized: "The games started from Steam for macOS, with Media Foundation"))
     }
+
+    @Test("The game's shared save folders in the ARM64 MF bottle point at SteamBottle's; a copy of its own is kept")
+    func sharedSaves() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (paths, arm64) = try setUp(tmp)
+        try tmp.makeDir("SteamBottle/drive_c/users/crossover/AppData/Local/SoulcaliburVI/Saved")
+        try tmp.makeDir("SteamNativeARM64MF/\(Self.runtime)/drive_c/users/crossover/AppData/Local")
+        let folder = SharedSaveFolder(root: .appDataLocal, name: "SoulcaliburVI")
+        #expect(NativeSteamLauncher.linkSharedSaves([folder], mfPrefix: arm64.mediaFoundationPrefix,
+                                                    canonicalPrefix: paths.steamBottle).isEmpty)
+        let link = arm64.mediaFoundationPrefix.appendingPathComponent("drive_c/users/crossover/AppData/Local/SoulcaliburVI")
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path)
+                == paths.steamBottle.appendingPathComponent("drive_c/users/crossover/AppData/Local/SoulcaliburVI").path)
+
+        // A populated folder of the bottle's own is never replaced.
+        try FileManager.default.removeItem(at: link)
+        try tmp.write("SteamNativeARM64MF/\(Self.runtime)/drive_c/users/crossover/AppData/Local/SoulcaliburVI/Saved/x.sav", "own")
+        #expect(NativeSteamLauncher.linkSharedSaves([folder], mfPrefix: arm64.mediaFoundationPrefix,
+                                                    canonicalPrefix: paths.steamBottle)
+                == ["saves: SoulcaliburVI not linked, the Media Foundation bottle has its own copy"])
+    }
 }

@@ -246,6 +246,12 @@ public struct NativeSteamLauncher: Sendable {
         if config.envFlags.mediaFoundationNative {
             for line in await arm64.prepareMediaFoundation(wine: wine, runner: runner) { log(line) }
         }
+        // The game's shared save folders, as in the Intel MF bottles: linked to the classic SteamBottle's before the
+        // game can write anything (without them SoulCalibur VI started as on a first run, 2026-12-27).
+        if arm64.mediaFoundation {
+            for line in Self.linkSharedSaves(config.sharedSaveFolders, mfPrefix: arm64.prefix,
+                                             canonicalPrefix: paths.steamBottle) { log(line) }
+        }
         log("ARM64 Wine \(arm64.runtime), bottle \(arm64.prefix.path), backend \(chosen), emulator \(emulator.displayName)")
         let source = NativeSteamBottle(paths: paths, runner: runner).bridgeSource(wine: backend.wineBinaryPath)
         log("bridge from \(source) + \(arm64.unixBridge.path)")
@@ -301,6 +307,14 @@ public struct NativeSteamLauncher: Sendable {
             $0.executableIs32Bit = is32
         }
         return await waitForGame(pid: pid, app: app, wine: wine, prefix: arm64.prefix, log: log)
+    }
+
+    /// `SharedSaveLinker.ensure` for an MF bottle, as log lines: one per folder left alone because the bottle holds a
+    /// copy of its own (never deleted), none when every folder is linked.
+    static func linkSharedSaves(_ folders: [SharedSaveFolder], mfPrefix: URL, canonicalPrefix: URL) -> [String] {
+        SharedSaveLinker().ensure(folders, mfPrefix: mfPrefix, canonicalPrefix: canonicalPrefix).map {
+            "saves: \($0.name) not linked, the Media Foundation bottle has its own copy"
+        }
     }
 
     /// Steam Cloud: this game's save folders (named by its Steam Cloud rules) are the classic SteamBottle's — backed
