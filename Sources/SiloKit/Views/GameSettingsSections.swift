@@ -280,37 +280,40 @@ struct DualSenseSection: View {
                 Text("Not available on ARM64 yet: the game's ARM64 Wine doesn't read these. The settings are kept for Silo's Wine.")
                     .font(.caption).foregroundStyle(.orange)
             }
-            Group {
             Toggle(isOn: $flags.dualSenseBluetoothAsWired) {
                 Text("Bluetooth DualSense as wired")
                 Text("The game reads a DualSense on Bluetooth as if it were on a cable: Sony's code in games such as UNCHARTED then reads it, with its trigger effects.")
             }
             .gamepadOption("Bluetooth DualSense as wired", isOn: $flags.dualSenseBluetoothAsWired)
+            .greyedOut(unavailableOnARM64)
             Toggle(isOn: $flags.dualSenseRumbleOnActuators) {
                 Text("Rumble on the HD actuators")
                 Text("Over Bluetooth, the game's rumble played on the DualSense's HD actuators instead of its motors' emulation: stronger. A game's own haptics come first.")
             }
             .gamepadOption("Rumble on the HD actuators", isOn: $flags.dualSenseRumbleOnActuators)
+            .greyedOut(unavailableOnARM64)
             Toggle(isOn: $flags.dualSenseAsDualShock4) {
                 Text("DualSense as a DualShock 4")
                 Text("For games whose Sony library knows only the PS4's pad, such as Batman: Arkham Knight: the DualSense is shown to them as a DualShock 4, with PlayStation prompts and rumble.")
             }
             .gamepadOption("DualSense as a DualShock 4", isOn: $flags.dualSenseAsDualShock4)
+            .greyedOut(unavailableOnARM64)
             Toggle(isOn: lightbarChosen) {
                 Text("Light bar colour")
                 Text("The DualSense's light bar while the game has it: blue unless you choose a colour here. A colour the game sets itself still wins.")
             }
             .gamepadOption("Light bar colour", isOn: lightbarChosen)
+            .greyedOut(unavailableOnARM64)
             if lightbarChosen.wrappedValue {
                 ColorPicker("Colour", selection: lightbarColor, supportsOpacity: false)
+                    .greyedOut(unavailableOnARM64)
             }
             Toggle(isOn: $flags.dualSenseAsXInput) {
                 Text("DualSense as an XInput controller")
                 Text("For games that read only Xbox controllers, such as TEKKEN 8: the DualSense is offered to them as one, and reported to Steam Input as a DualSense, so games that ask Steam show PlayStation prompts. The game isn't told when Steam's overlay opens (TEKKEN 8 dropped those prompts on it), so it may not pause then.")
             }
             .gamepadOption("DualSense as an XInput controller", isOn: $flags.dualSenseAsXInput)
-            }
-            .disabled(unavailableOnARM64)
+            .greyedOut(unavailableOnARM64)
         } header: {
             Text("DualSense")
         } footer: {
@@ -393,7 +396,7 @@ struct ShaderCacheSection: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Toggle("Silo's pipeline cache", isOn: pipelineCache)
                         .gamepadOption("Silo's pipeline cache", isOn: pipelineCache)
-                        .disabled(pipelineCacheUnavailableOnARM64)
+                        .greyedOut(pipelineCacheUnavailableOnARM64)
                     if pipelineCacheUnavailableOnARM64 {
                         Text("Not available on ARM64 yet: the game's ARM64 Wine starts without it. The setting is kept for Silo's Wine.")
                             .font(.caption).foregroundStyle(.orange)
@@ -454,5 +457,13 @@ struct ShaderCacheSection: View {
         } message: {
             Text("The next launch compiles the game's shaders again: it loads slower and stutters for a while.")
         }
+    }
+}
+
+extension View {
+    /// An option that doesn't apply here: disabled, and visibly faded — a grouped Form on macOS barely dims a
+    /// disabled switch's label (seen on device 2026-12-27).
+    func greyedOut(_ off: Bool) -> some View {
+        disabled(off).opacity(off ? 0.45 : 1)
     }
 }

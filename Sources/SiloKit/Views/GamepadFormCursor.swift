@@ -132,15 +132,22 @@ private struct GamepadOptionModifier: ViewModifier {
     /// A fixed place in the order; nil = the on-screen position decides.
     var rank: Int? = nil
     let option: GamepadFormCursor.Option
+    /// A disabled option (`.disabled`) stays reachable but doesn't change, like it does with a mouse.
+    @Environment(\.isEnabled) private var isEnabled
+
+    private var guarded: GamepadFormCursor.Option {
+        isEnabled ? option : .init { _ in }
+    }
 
     func body(content: Content) -> some View {
         content
             .id(id)
             .onAppear {
-                cursor?.register(id, option)
+                cursor?.register(id, guarded)
                 if let rank { cursor?.setPosition(id, CGFloat(rank)) }
             }
-            .onChange(of: revision) { _, _ in cursor?.register(id, option) }
+            .onChange(of: revision) { _, _ in cursor?.register(id, guarded) }
+            .onChange(of: isEnabled) { _, _ in cursor?.register(id, guarded) }
             .onDisappear { cursor?.unregister(id) }
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in
                 if rank == nil { cursor?.setPosition(id, y) }
