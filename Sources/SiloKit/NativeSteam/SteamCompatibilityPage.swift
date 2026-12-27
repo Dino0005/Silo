@@ -18,7 +18,7 @@ import Foundation
 /// gets the page with the menu disabled. A Windows-only game set to Default is mapped back to Silo by the guard.
 public enum SteamCompatibilityPage {
     /// Bumped whenever the script changes, so a running Steam gets the new one.
-    public static let version = 19
+    public static let version = 20
 
     /// JavaScript that answers whether this version of the page is live in Steam.
     public static let probe = "String(window.__siloCompat && window.__siloCompat.version === \(version) && window.__siloCompat.installed === true)"
@@ -118,6 +118,7 @@ public enum SteamCompatibilityPage {
         dsXInput: 'DualSense come controller XInput',
         dsDS4: 'DualSense come DualShock 4', dsLightbar: 'Colore della barra luminosa',
         dsNote: 'Con Steam Input spento per il gioco: allora è Wine a leggere il DualSense. Da MacGameFix, di Mathias Kowoll.',
+        dsARM: "Non ancora disponibile su ARM64: il Wine ARM64 del gioco non le legge. Le impostazioni restano per il Wine di Silo.",
         controllers: 'Controller (Steam per macOS)', hidraw: 'Disattiva hidraw',
         hidrawNote: 'Quando Steam Input gestisce un controller, Silo lo nasconde al gioco, così i due non lo usano insieme, e il gioco riceve invece il controller virtuale di Steam, come controller Xbox (i giochi che chiedono a Steam il tipo di controller mostrano comunque i simboli PlayStation). «Disattiva hidraw» fa leggere ogni controller tramite SDL (simboli Xbox), per un pad che non funziona bene: usalo con Steam Input disattivato.',
         protection: 'Protezioni anticopia', rosettaFixes: 'Correzioni CPU di Rosetta',
@@ -156,6 +157,7 @@ public enum SteamCompatibilityPage {
         dsXInput: 'DualSense as an XInput controller',
         dsDS4: 'DualSense as a DualShock 4', dsLightbar: 'Light bar colour',
         dsNote: 'With Steam Input off for the game: then Wine reads the DualSense itself. From MacGameFix, by Mathias Kowoll.',
+        dsARM: "Not available on ARM64 yet: the game's ARM64 Wine doesn't read these. The settings are kept for Silo's Wine.",
         controllers: 'Controllers (macOS Steam)', hidraw: 'Disable hidraw',
         hidrawNote: "While Steam Input handles a controller, Silo hides it from the game so the two don't drive it together, and the game gets Steam's virtual controller instead, as an Xbox controller (games that ask Steam for the controller type still show PlayStation glyphs). \"Disable hidraw\" reads every controller through SDL (Xbox glyphs), for a pad that misbehaves — use it with Steam Input off.",
         protection: 'Copy protection', rosettaFixes: 'Rosetta CPU fixes',
@@ -497,12 +499,16 @@ public enum SteamCompatibilityPage {
         toggle('disableHidraw', T.hidraw);
         noteEl().textContent = T.hidrawNote;
         header(T.dualSense);
-        toggle('dualSenseBluetoothAsWired', T.dsWired);
-        toggle('dualSenseRumbleOnActuators', T.dsActuators);
-        toggle('dualSenseAsDualShock4', T.dsDS4);
+        // As in Silo's sheet: an ARM64 Wine (CrossOver's) doesn't read these, so they are greyed out with a note.
+        const dsARMNote = noteEl();
+        dsARMNote.textContent = T.dsARM;
+        dsARMNote.style.color = '#e8a33d';
+        const dsRows = [toggle('dualSenseBluetoothAsWired', T.dsWired), toggle('dualSenseRumbleOnActuators', T.dsActuators),
+                        toggle('dualSenseAsDualShock4', T.dsDS4)];
         // As in Silo's sheet: a switch, and the colour once it is on ("" = the default blue).
         {
           const row = rowEl(T.dsLightbar);
+          dsRows.push(row);
           const wrap = el('div');
           wrap.style.cssText = 'display:flex;align-items:center;gap:10px';
           const color = el('input');
@@ -523,8 +529,16 @@ public enum SteamCompatibilityPage {
             color.style.display = hex ? 'block' : 'none';
           });
         }
-        toggle('dualSenseAsXInput', T.dsXInput);
+        dsRows.push(toggle('dualSenseAsXInput', T.dsXInput));
         noteEl().textContent = T.dsNote;
+        refreshers.push(() => {
+          const arm = onARM();
+          dsARMNote.style.display = arm ? '' : 'none';
+          dsRows.forEach(r => {
+            r.style.opacity = arm ? '0.45' : '';
+            r.querySelectorAll('input').forEach(i => { i.disabled = arm; });
+          });
+        });
 
         // Only once the Media Foundation bottle exists, like Silo's sheet.
         const mfBox = el('div'); box.append(mfBox);

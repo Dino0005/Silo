@@ -232,7 +232,8 @@ struct ManualGameSettingsSheet: View {
                 }
                 ManualControllersSection(flags: $game.envFlags)
                 if game.steamAppID != nil {
-                    DualSenseSection(flags: $game.envFlags)
+                    DualSenseSection(flags: $game.envFlags,
+                                     unavailableOnARM64: game.wineRuntimeName.map(env.runtime.installedARM64.contains) == true)
                 }
                 LaunchOptionsSection(text: $game.launchOptionsString)
                 ShaderCacheSection(gameID: game.id.uuidString, executables: [game.executablePath.lastPathComponent])

@@ -231,6 +231,8 @@ struct ForzaHorizon6FixSection: View {
 /// applied by `SteamInputControllers`). Steam games only: a manual game never runs next to macOS Steam.
 struct ControllersSection: View {
     @Binding var flags: EnvFlags
+    /// No launch of the game uses Silo's Wine: the DualSense options are greyed out (see `DualSenseSection`).
+    var dualSenseUnavailableOnARM64 = false
 
     var body: some View {
         Section {
@@ -242,13 +244,16 @@ struct ControllersSection: View {
             Text("For games started from macOS Steam. While Steam Input handles a controller, Silo hides it from the game so the two don't drive it together, and the game gets Steam's virtual controller instead, as an Xbox controller (games that ask Steam for the controller type still show PlayStation glyphs). \"Disable hidraw\" reads every controller through SDL (Xbox glyphs), for a pad that misbehaves — use it with Steam Input off.")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        DualSenseSection(flags: $flags)
+        DualSenseSection(flags: $flags, unavailableOnARM64: dualSenseUnavailableOnARM64)
     }
 }
 
 /// The DualSense options of Silo's Wine (`DualSenseOptions`), for a Steam game or a manual one with a Steam app id.
 struct DualSenseSection: View {
     @Binding var flags: EnvFlags
+    /// The game runs only on an ARM64 Wine (CrossOver's), whose winebus/winecoreaudio don't read Silo's pad options
+    /// (Wine patches 0019–0035): the switches are greyed out with a note, and their values kept for Silo's Wine.
+    var unavailableOnARM64 = false
 
     /// On when a colour is chosen (`EnvFlags.dualSenseLightbar`); turning it on starts from the DualSense blue.
     private var lightbarChosen: Binding<Bool> {
@@ -271,6 +276,11 @@ struct DualSenseSection: View {
 
     var body: some View {
         Section {
+            if unavailableOnARM64 {
+                Text("Not available on ARM64 yet: the game's ARM64 Wine doesn't read these. The settings are kept for Silo's Wine.")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            Group {
             Toggle(isOn: $flags.dualSenseBluetoothAsWired) {
                 Text("Bluetooth DualSense as wired")
                 Text("The game reads a DualSense on Bluetooth as if it were on a cable: Sony's code in games such as UNCHARTED then reads it, with its trigger effects.")
@@ -299,6 +309,8 @@ struct DualSenseSection: View {
                 Text("For games that read only Xbox controllers, such as TEKKEN 8: the DualSense is offered to them as one, and reported to Steam Input as a DualSense, so games that ask Steam show PlayStation prompts. The game isn't told when Steam's overlay opens (TEKKEN 8 dropped those prompts on it), so it may not pause then.")
             }
             .gamepadOption("DualSense as an XInput controller", isOn: $flags.dualSenseAsXInput)
+            }
+            .disabled(unavailableOnARM64)
         } header: {
             Text("DualSense")
         } footer: {

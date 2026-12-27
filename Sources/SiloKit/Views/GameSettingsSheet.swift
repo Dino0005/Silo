@@ -226,7 +226,8 @@ struct GameSettingsSheet: View {
             if game.appID == ForzaHorizon6Fix.appID {
                 ForzaHorizon6FixSection(flags: $vm.config.envFlags)
             }
-            ControllersSection(flags: $vm.config.envFlags)
+            ControllersSection(flags: $vm.config.envFlags,
+                               dualSenseUnavailableOnARM64: !launchesOnIntelWine(vm.config))
 
             // Only offered once the Media Foundation bottle exists — otherwise there's nothing to switch
             // to, and a toggle that does nothing is worse than no toggle. Removing that bottle turns the
