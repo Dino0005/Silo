@@ -32,6 +32,8 @@ struct LibraryGridView: View {
     /// The static Steam logo (`steam.pdf` has almost no margin): a little above the 16-pt SF Symbols
     /// next to it, which read as heavier than the thin-lined logo at the same size.
     private static let steamIconSize: CGFloat = 19
+    /// The faint white ring around the static logo, included in `steamIconSize`.
+    private static let steamRing: CGFloat = 1
 
     var body: some View {
         @Bindable var lib = env.gameLibrary
@@ -93,8 +95,13 @@ struct LibraryGridView: View {
                                     // Larger than the static logo: the animation's frame leaves room
                                     // around the logo for the arcs (the logo is 72% of it), so at 26 pt
                                     // its logo is the static icon's 19 pt and only the arcs are added.
+                                    // Laid out at the static logo's size, the arcs spilling outside it: the
+                                    // button keeps its width, so the capsule around it doesn't grow while
+                                    // Steam starts (a box as wide as the animation would also make the hover
+                                    // highlight a capsule instead of a circle).
                                     SteamThrobberView(animation: throbber)
                                         .frame(width: Self.throbberSize, height: Self.throbberSize)
+                                        .frame(width: Self.steamIconSize, height: Self.steamIconSize)
                                 } else {
                                     ProgressView().controlSize(.small).frame(width: 16, height: 16)
                                 }
@@ -104,7 +111,14 @@ struct LibraryGridView: View {
                                     .interpolation(.high)
                                     .antialiased(true)
                                     .scaledToFit()
-                                    .frame(width: Self.steamIconSize, height: Self.steamIconSize)
+                                    // On a faint white disc a little larger than the logo: the logo's white
+                                    // arm runs out of its circle on the left, and against the grey capsule
+                                    // that read as a circle cut off. With the ring the circle is whole — the
+                                    // same thin light ring the loading animation draws.
+                                    .frame(width: Self.steamIconSize - 2 * Self.steamRing,
+                                           height: Self.steamIconSize - 2 * Self.steamRing)
+                                    .padding(Self.steamRing)
+                                    .background(Circle().fill(.white.opacity(0.75)))
                             }
                         }
                     }
