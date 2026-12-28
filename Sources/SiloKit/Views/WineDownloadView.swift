@@ -4,6 +4,8 @@ import SwiftUI
 struct WineDownloadView: View {
     @Environment(AppEnvironment.self) private var env
     @ViewState private var removal: WineRemoval?
+    /// An import from CrossOver waiting for the licence notice's OK.
+    @ViewState private var crossOverImport: CrossOverImport?
 
     var body: some View {
         @Bindable var vm = env.runtime
@@ -20,7 +22,7 @@ struct WineDownloadView: View {
                 // importing again installs alongside instead of replacing.
                 if let offer = vm.crossOverWine {
                     Button {
-                        Task { await vm.importFromCrossOver() }
+                        crossOverImport = CrossOverImport { await vm.importFromCrossOver() }
                     } label: {
                         Label(String(localized: "Import Wine from CrossOver \(offer.version)"),
                               systemImage: "square.and.arrow.down.on.square")
@@ -31,7 +33,7 @@ struct WineDownloadView: View {
                 // kept apart (below) — Silo can't run a game with it yet.
                 if let preview = vm.crossOverPreview {
                     Button {
-                        Task { await vm.importFromCrossOverPreview(arm64: false) }
+                        crossOverImport = CrossOverImport { await vm.importFromCrossOverPreview(arm64: false) }
                     } label: {
                         Label(String(localized: "Import Intel Wine from CrossOver Preview \(preview.version)"),
                               systemImage: "square.and.arrow.down.on.square")
@@ -39,7 +41,7 @@ struct WineDownloadView: View {
                     .disabled(vm.isInstalling)
                     if preview.hasARM64 {
                         Button {
-                            Task { await vm.importFromCrossOverPreview(arm64: true) }
+                            crossOverImport = CrossOverImport { await vm.importFromCrossOverPreview(arm64: true) }
                         } label: {
                             Label(String(localized: "Import ARM64 Wine from CrossOver Preview \(preview.version)"),
                                   systemImage: "cpu")
@@ -84,6 +86,7 @@ struct WineDownloadView: View {
         }
         .formStyle(.grouped)
         .wineRemovalConfirmation($removal)
+        .crossOverLicenceConfirmation($crossOverImport)
         .settingsStatusBar(vm.statusMessage)
         .task { await vm.refresh() }
     }

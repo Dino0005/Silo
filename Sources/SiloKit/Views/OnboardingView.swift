@@ -57,6 +57,7 @@ struct OnboardingView: View {
                     Button("Cancel", role: .cancel) { crossOverOffer = nil }
                 } message: { offer in
                     Text(String(localized: "CrossOver \(offer.version) is installed. Silo can import its Wine instead of downloading one — it includes GStreamer, which some games need for in-game video. The copy is self-contained: CrossOver isn't needed afterwards."))
+                        + Text(verbatim: "\n\n") + Text(CrossOverLicenceNotice.text)
                 }
 
                 if env.setupBusy {
