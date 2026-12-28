@@ -1,0 +1,697 @@
+Silo Wine patch 0059 — msync: wake only the threads that can go on, waits for several objects without the server (MetalHorizon mh-0150)
+
+Author: MetalHorizon (alexandreunitypro), 2026.
+License: LGPL-2.1-or-later, as Wine.
+
+MetalHorizon: ntdll, wineserver: an event, a semaphore or a mutex wakes the threads that can go on, and nobody when nobody waits; waits for several
+objects do without the server.
+Snow Leopard Engine 4.0 B2, 2026-12-23. On top of msync (Marc-Aurel Zent, after Zebediah Figura's esync).
+
+SetEvent, ReleaseSemaphore and ReleaseMutex called the kernel each time to wake all the threads that wait: 2,400 cycles when there is none, and when ten
+wait for a semaphore that is given back once, ten wake, one goes on and nine go to sleep again. A wait for several objects sent the server two messages, and
+ran round a loop until it had read the first; the signal sent it one more, and it woke them all.
+In the median capture of a player's Forza Horizon 6 (663 of them) 77 threads are in NtWaitForSingleObject and 15 in NtWaitForMultipleObjects.
+
+1. A thread that waits for one object counts itself in it (single_waiters), then looks at it a last time. Who signals looks at the count afterwards: one of
+   the two sees the other. No count, no call. A semaphore given back n times wakes n, an auto-reset event or a mutex one, a manual-reset event all.
+2. A thread that waits for several puts its number in a slot of each (direct_waiters, 16 slots an object, in the unused half of the shared map of threads) and sleeps on
+   its own word. Who signals takes a number out and wakes that thread. Taking it out decides: the thread takes its numbers back when it is awake, whatever woke
+   it, and one that is gone says it was chosen. If it does not take that object it passes the signal on. More than 16 threads on one object: through the
+   server as before.
+3. A wait for all of several objects passes on what it was woken for and does not take, and what it takes and puts back: nobody was woken for that before, and a
+   thread could sleep beside a free object.
+4. The time is read only for a wait that has a limit.
+5. What the server signals itself (the end of a thread, a file read) wakes all, and a thread ended while it waits leaves no number behind.
+
+engine/tests/fex-ordering/jobs.c, 10 threads that wait for work, 200,000 jobs of 2 us, one every 5 us, M5 Pro, all the processor time it takes:
+                                                            before                          after
+  a semaphore                                               23.1 billion cycles             8.7
+  an auto-reset event                                       23.0                            8.6
+  WaitForMultipleObjects, a semaphore and a stop event      34.2, twice the time            8.6
+  WaitOnAddress, for comparison                             7.9                             7.9
+SetEvent and WaitForSingleObject by the same thread: 2,430 -> 270 cycles.
+
+wakes.c looks for a thread left asleep: tokens go round 3 to 62 threads and another process through semaphores, events and mutexes, alone, any of several, all
+of several, with a limit of time, with SignalObjectAndWait, while threads are suspended and resumed.
+
+MH_SYNC_ALL=1: as before. MH_SYNC_AB=<seconds>: one way after the other, and once a minute in the program's log how much processor time it took in each.
+
+Silo rebase (2026-12-27): onto our msync 0004/0005/0058; the server_remove_wait hunk dropped (our 0005 already unregisters + drops the alert count); server highest_idx from our 0058.
+
+--- a/dlls/ntdll/unix/msync.c	2026-12-27 14:54:03
++++ b/dlls/ntdll/unix/msync.c	2026-12-27 14:54:03
+@@ -35,6 +35,8 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <sys/mman.h>
++#include <sys/resource.h>
++#include <time.h>
+ #ifdef HAVE_SYS_STAT_H
+ # include <sys/stat.h>
+ #endif
+@@ -177,9 +179,12 @@
+ {
+     int count;
+     int max;
+-    unsigned short msync_type;
++    unsigned char  msync_type;
++    unsigned char  direct_waiters;
+     unsigned short refcount;
+-    int multiple_waiters;
++    unsigned short multiple_waiters;    /* threads that wait for this object and others, through the server */
++    unsigned short single_waiters;      /* MetalHorizon (mh-0150): threads that wait for this object alone; direct_waiters (mh-0150): for it and
++                                         * others, without the server */
+ };
+ C_ASSERT(sizeof(struct semaphore) == 16);
+ 
+@@ -187,9 +192,11 @@
+ {
+     int signaled;
+     int unused;
+-    unsigned short msync_type;
++    unsigned char  msync_type;
++    unsigned char  direct_waiters;
+     unsigned short refcount;
+-    int multiple_waiters;
++    unsigned short multiple_waiters;
++    unsigned short single_waiters;
+ };
+ C_ASSERT(sizeof(struct event) == 16);
+ 
+@@ -197,12 +204,42 @@
+ {
+     int tid;
+     int count;  /* recursion count */
+-    unsigned short msync_type;
++    unsigned char  msync_type;
++    unsigned char  direct_waiters;
+     unsigned short refcount;
+-    int multiple_waiters;
++    unsigned short multiple_waiters;
++    unsigned short single_waiters;
+ };
+ C_ASSERT(sizeof(struct mutex) == 16);
+ 
++/* The four numbers after the type, in one read */
++union waiters
++{
++    struct
++    {
++        unsigned char  msync_type;
++        unsigned char  direct_waiters;
++        unsigned short refcount;
++        unsigned short multiple_waiters;
++        unsigned short single_waiters;
++    } n;
++    ULONGLONG all;
++};
++C_ASSERT(sizeof(union waiters) == 8);
++
++static inline union waiters get_waiters( struct event *obj )
++{
++    union waiters ret;
++    ret.all = __atomic_load_n( (ULONGLONG *)__builtin_assume_aligned( &obj->msync_type, 8 ), __ATOMIC_SEQ_CST );
++    return ret;
++}
++
++static inline void remove_multiple_waiter( struct event *obj )
++{
++    if (__atomic_fetch_sub( &obj->multiple_waiters, 1, __ATOMIC_SEQ_CST ) == 0)
++        __atomic_store_n( &obj->multiple_waiters, 0, __ATOMIC_SEQ_CST );
++}
++
+ typedef struct
+ {
+     mach_msg_header_t header;
+@@ -211,8 +248,71 @@
+ 
+ static mach_port_t server_port;
+ 
++static int wake_everybody, compare_seconds;    /* MH_SYNC_ALL, MH_SYNC_AB: see compare_ways_to_wake */
++
+ static int *shm_tid_map;
+ 
++/* MetalHorizon (mh-0150): a wait for several objects without the server. The thread puts its number in a slot of each object, looks at them all a last
++ * time, and sleeps on its own word of shm_tid_map (1: asleep or about to be, 0: awake). Who signals an object takes a number out of its
++ * slots and wakes that thread. Taking it out is what decides: the thread takes its numbers back when it wakes, and one that is gone says it
++ * was chosen for that object: if it does not take it, it passes the signal on. Before, each wait was two messages to the server's thread and a
++ * loop until it had read the first, and each signal a message more, that woke all of them.
++ * The slots are the upper half of the map, which no thread's number reaches; more than 16 threads on one object go through the server. */
++#define DIRECT_FIRST   0x800000
++#define DIRECT_SLOTS   16
++#define DIRECT_OBJECTS ((0x1000000 - DIRECT_FIRST) / DIRECT_SLOTS)
++
++static __thread ULONGLONG chosen_for;   /* the objects of the current wait this thread was chosen for and has not tried since */
++
++static inline int *direct_slots( unsigned int idx )
++{
++    return shm_tid_map + DIRECT_FIRST + idx * DIRECT_SLOTS;
++}
++
++/* The count is never below the numbers that are in the slots: it goes up before one is put there, and down after it is taken out. Were it the other way
++ * round, a number taken out before it was counted would hide another one's thread from the next signal */
++static int add_direct_waiter( unsigned int idx, struct event *obj, int tid )
++{
++    int i, *slots = direct_slots( idx );
++
++    if (idx >= DIRECT_OBJECTS || __atomic_load_n( &obj->direct_waiters, __ATOMIC_RELAXED ) >= 2 * DIRECT_SLOTS) return -1;
++    __atomic_add_fetch( &obj->direct_waiters, 1, __ATOMIC_SEQ_CST );
++    for (i = 0; i < DIRECT_SLOTS; i++)
++    {
++        int none = 0;
++        if (__atomic_load_n( &slots[i], __ATOMIC_RELAXED )) continue;
++        if (__atomic_compare_exchange_n( &slots[i], &none, tid, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST )) return i;
++    }
++    __atomic_sub_fetch( &obj->direct_waiters, 1, __ATOMIC_SEQ_CST );
++    return -1;
++}
++
++/* FALSE: somebody has taken the number out, to wake the thread for this object */
++static BOOL remove_direct_waiter( unsigned int idx, struct event *obj, int slot, int tid )
++{
++    if (!__atomic_compare_exchange_n( &direct_slots( idx )[slot], &tid, 0, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST )) return FALSE;
++    __atomic_sub_fetch( &obj->direct_waiters, 1, __ATOMIC_SEQ_CST );
++    return TRUE;
++}
++
++static unsigned int wake_direct_waiters( unsigned int idx, struct event *obj, unsigned int count, unsigned int first )
++{
++    int *slots = direct_slots( idx );
++    unsigned int i, woken = 0;
++
++    for (i = 0; i < DIRECT_SLOTS && woken < count; i++)
++    {
++        int *slot = &slots[(first + i) % DIRECT_SLOTS], tid = __atomic_load_n( slot, __ATOMIC_SEQ_CST );
++
++        if (!tid || !__atomic_compare_exchange_n( slot, &tid, 0, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST )) continue;
++        __atomic_sub_fetch( &obj->direct_waiters, 1, __ATOMIC_SEQ_CST );
++        __atomic_store_n( shm_tid_map + tid, 0, __ATOMIC_SEQ_CST );
++        __ulock_wake( UL_COMPARE_AND_WAIT_SHARED, shm_tid_map + tid, 0 );
++        woken++;
++    }
++    return woken;
++}
++
+ static const mach_msg_bits_t msgh_bits_send = MACH_MSGH_BITS_REMOTE(MACH_MSG_TYPE_COPY_SEND);
+ 
+ static inline mach_msg_return_t server_register_wait( unsigned int msgh_id, const int *objs,
+@@ -268,21 +368,13 @@
+ 
+     for (i = 0; i < count; i++)
+     {
+-        struct event *obj = (struct event *)objs_shm[i];
+-
+-        int refs = __atomic_sub_fetch( &obj->multiple_waiters, 1, __ATOMIC_SEQ_CST);
+-        if (refs < 0)
+-            __atomic_store_n( &obj->multiple_waiters, 0, __ATOMIC_SEQ_CST);
++        remove_multiple_waiter( objs_shm[i] );
+         message.shm_idx[i] = objs[i];
+     }
+ 
+     if (alert_obj)
+     {
+-        struct event *obj = (struct event *)alert_obj_shm;
+-
+-        int refs = __atomic_sub_fetch( &obj->multiple_waiters, 1, __ATOMIC_SEQ_CST);
+-        if (refs < 0)
+-            __atomic_store_n( &obj->multiple_waiters, 0, __ATOMIC_SEQ_CST);
++        remove_multiple_waiter( alert_obj_shm );
+         message.shm_idx[count++] = alert_obj;
+     }
+ 
+@@ -298,8 +390,7 @@
+         ERR("Failed to send server remove wait: %#x\n", mr);
+ }
+ 
+-static inline NTSTATUS msync_wait_single( int obj, void *obj_shm,
+-                                          ULONGLONG *end, int tid )
++static NTSTATUS sleep_on_single( int obj, void *obj_shm, ULONGLONG *end, int tid )
+ {
+     int ret, val = 0;
+     ULONGLONG ns_timeleft = 0;
+@@ -313,7 +404,7 @@
+                 val = tid;
+         }
+ 
+-        if (__atomic_load_n( (int *)obj_shm, __ATOMIC_ACQUIRE ) != val)
++        if (__atomic_load_n( (int *)obj_shm, __ATOMIC_SEQ_CST ) != val)
+             return STATUS_PENDING;
+ 
+         if (end)
+@@ -330,6 +421,22 @@
+     return STATUS_SUCCESS;
+ }
+ 
++/* MetalHorizon (mh-0150): the thread counts itself before it looks at the object a last time, and whoever signals the object looks at the count
++ * after it has: one of the two sees the other. Without a count each SetEvent and ReleaseSemaphore called the kernel to wake nobody, 2,000
++ * cycles, and woke every thread that waits, where one can go on. */
++static inline NTSTATUS msync_wait_single( int obj, void *obj_shm,
++                                          ULONGLONG *end, int tid )
++{
++    struct event *event = obj_shm;
++    NTSTATUS status;
++
++    __atomic_add_fetch( &event->single_waiters, 1, __ATOMIC_SEQ_CST );
++    __atomic_thread_fence( __ATOMIC_SEQ_CST );
++    status = sleep_on_single( obj, obj_shm, end, tid );
++    __atomic_sub_fetch( &event->single_waiters, 1, __ATOMIC_SEQ_CST );
++    return status;
++}
++
+ static inline int check_shm_contention( void **objs_shm, void *alert_obj_shm, int count, int tid )
+ {
+     int i, val;
+@@ -356,6 +463,56 @@
+     return 0;
+ }
+ 
++/* STATUS_NOT_SUPPORTED: one of the objects has no slot left */
++static NTSTATUS wait_multiple_direct( const int *objs, void **objs_shm, int alert_obj, void *alert_obj_shm,
++                                      int count, ULONGLONG *end, int tid )
++{
++    int i, ret, total = count + (alert_obj ? 1 : 0), *addr = shm_tid_map + tid, slot[MAXIMUM_WAIT_OBJECTS + 1];
++    NTSTATUS status = STATUS_PENDING;
++    ULONGLONG ns_timeleft = 0;
++    BOOL chosen = FALSE;
++
++    __atomic_store_n( addr, 1, __ATOMIC_SEQ_CST );
++    for (i = 0; i < total; i++)
++    {
++        slot[i] = i < count ? add_direct_waiter( objs[i], objs_shm[i], tid ) : add_direct_waiter( alert_obj, alert_obj_shm, tid );
++        if (slot[i] >= 0) continue;
++        status = STATUS_NOT_SUPPORTED;
++        break;
++    }
++    __atomic_thread_fence( __ATOMIC_SEQ_CST );
++
++    if (i == total && !check_shm_contention( objs_shm, alert_obj_shm, count, tid ))
++    {
++        while (__atomic_load_n( addr, __ATOMIC_SEQ_CST ))
++        {
++            if (end)
++            {
++                ns_timeleft = update_timeout( *end ) * 100;
++                if (!ns_timeleft)
++                {
++                    status = STATUS_TIMEOUT;
++                    break;
++                }
++            }
++            ret = ulock_wait( UL_COMPARE_AND_WAIT_SHARED | ULF_NO_ERRNO, addr, 1, ns_timeleft );
++            if (ret != -ETIMEDOUT) continue;
++            status = STATUS_TIMEOUT;
++            break;
++        }
++    }
++
++    __atomic_store_n( addr, 0, __ATOMIC_SEQ_CST );
++    while (i--)
++    {
++        if (i < count ? remove_direct_waiter( objs[i], objs_shm[i], slot[i], tid ) : remove_direct_waiter( alert_obj, alert_obj_shm, slot[i], tid ))
++            continue;
++        chosen = TRUE;
++        if (i < count) chosen_for |= (ULONGLONG)1 << i;
++    }
++    return chosen ? STATUS_PENDING : status; /* chosen: there is something to try, time or no time left */
++}
++
+ static NTSTATUS msync_wait_multiple( const int *objs, void **objs_shm, int alert_obj, void *alert_obj_shm,
+                                      int count, ULONGLONG *end, int tid )
+ {
+@@ -366,6 +523,12 @@
+     unsigned int msgh_id;
+     int total_count = count + (alert_obj ? 1 : 0);
+ 
++    if (!wake_everybody && tid < DIRECT_FIRST)
++    {
++        NTSTATUS status = wait_multiple_direct( objs, objs_shm, alert_obj, alert_obj_shm, count, end, tid );
++        if (status != STATUS_NOT_SUPPORTED) return status;
++    }
++
+     __atomic_store_n( addr, 2, __ATOMIC_RELEASE );
+     msgh_id = (tid << 8) | total_count;
+     mr = server_register_wait( msgh_id, objs, objs_shm, alert_obj, alert_obj_shm, count );
+@@ -616,6 +779,9 @@
+ 
+     shm_addrs = calloc( SHM_PAGES, sizeof(shm_addrs[0]) );
+     shm_addrs_size = SHM_PAGES;
++
++    if (getenv( "MH_SYNC_ALL" )) wake_everybody = atoi( getenv( "MH_SYNC_ALL" )) != 0;
++    if (getenv( "MH_SYNC_AB" )) compare_seconds = atoi( getenv( "MH_SYNC_AB" ));
+ 
+     /* Bootstrap mach wineserver communication */
+ 
+@@ -645,16 +811,74 @@
+     }
+ }
+ 
+-static inline void signal_all( void *shm, unsigned int shm_idx )
+-{
+-    __thread static mach_msg_header_t send_header;
+-    struct event *event_obj = (struct event *)shm;
++/* MetalHorizon (mh-0150): the ways to wake threads, to compare them in one game: MH_SYNC_AB=<seconds> takes one after the other (all of them, always,
++ * as before; or only those that can go on) and says once a minute how much processor time the program took in each. MH_SYNC_ALL=1: as before. */
+ 
+-    __ulock_wake( UL_COMPARE_AND_WAIT_SHARED | ULF_WAKE_ALL, shm, 0 );
++static void compare_ways_to_wake(void)
++{
++    static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
++    static ULONGLONG phase_start, last_told, wall[2], cpu[2];
++    static struct rusage before;
++    ULONGLONG now = clock_gettime_nsec_np( CLOCK_UPTIME_RAW );
++    struct rusage usage;
+ 
+-    if (!__atomic_load_n( &event_obj->multiple_waiters, __ATOMIC_SEQ_CST ))
+-        return;
++    if (now - __atomic_load_n( &phase_start, __ATOMIC_RELAXED ) < compare_seconds * 1000000000ull) return;
++    if (!os_unfair_lock_trylock( &lock )) return;
++    if (now - phase_start >= compare_seconds * 1000000000ull)
++    {
++        getrusage( RUSAGE_SELF, &usage );
++        if (phase_start)
++        {
++            wall[wake_everybody] += now - phase_start;
++            cpu[wake_everybody] += ((usage.ru_utime.tv_sec - before.ru_utime.tv_sec) + (usage.ru_stime.tv_sec - before.ru_stime.tv_sec)) * 1000000000ll +
++                                   ((usage.ru_utime.tv_usec - before.ru_utime.tv_usec) + (usage.ru_stime.tv_usec - before.ru_stime.tv_usec)) * 1000ll;
++            if (now - last_told > 60000000000ull && wall[0] && wall[1])
++            {
++                /* the game, not the small programs beside it */
++                if (cpu[0] + cpu[1] > (wall[0] + wall[1]) / 5)
++                fprintf( stderr, "mh-sync: %d%% of a core when one thread is woken, %d%% when all are (%llu s and %llu s)\n",
++                         (int)(cpu[0] * 100 / wall[0]), (int)(cpu[1] * 100 / wall[1]), (unsigned long long)(wall[0] / 1000000000), (unsigned long long)(wall[1] / 1000000000) );
++                last_told = now;
++            }
++            wake_everybody ^= 1;
++        }
++        else last_told = now;
++        before = usage;
++        __atomic_store_n( &phase_start, now, __ATOMIC_RELAXED );
++    }
++    os_unfair_lock_unlock( &lock );
++}
++
++/* The object has just been signaled for count threads (its value was written with a sequentially consistent operation) */
++static inline void signal_waiters( void *shm, unsigned int shm_idx, unsigned int count )
++{
++    __thread static mach_msg_header_t send_header;
++    __thread static unsigned int turn;
++    union waiters waiters = get_waiters( shm );
++
++    if (compare_seconds) compare_ways_to_wake();
++
++    if (wake_everybody) count = ~0u;
++    if (waiters.n.direct_waiters || waiters.n.single_waiters)
++    {
++        /* those that wait for this one alone, and those that wait for others too, first in turn */
++        BOOL direct_first = waiters.n.direct_waiters && ((++turn & 1) || !waiters.n.single_waiters);
++        unsigned int left = count;
+ 
++        if (direct_first) left -= wake_direct_waiters( shm_idx, shm, left, turn / 2 );
++        if (left && waiters.n.single_waiters)
++        {
++            unsigned int n = min( left, waiters.n.single_waiters );
++
++            /* Fewer may be asleep than are counted, as some just found the object signaled or their time over: only what the kernel says counts.
++             * It does not say how many it woke when asked for all */
++            if (n > 3 && left >= waiters.n.single_waiters) __ulock_wake( UL_COMPARE_AND_WAIT_SHARED | ULF_WAKE_ALL, shm, 0 );
++            else while (n-- && __ulock_wake( UL_COMPARE_AND_WAIT_SHARED, shm, 0 ) != -1) left--;
++        }
++        if (!direct_first && left && waiters.n.direct_waiters) wake_direct_waiters( shm_idx, shm, left, turn / 2 );
++    }
++    if (!waiters.n.multiple_waiters) return;
++
+     send_header.msgh_bits = msgh_bits_send;
+     send_header.msgh_id = shm_idx;
+     send_header.msgh_size = sizeof(send_header);
+@@ -664,6 +888,32 @@
+                MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, 0 );
+ }
+ 
++static inline void signal_all( void *shm, unsigned int shm_idx )
++{
++    signal_waiters( shm, shm_idx, ~0u );
++}
++
++/* A thread that waits for several objects at once was woken by this one and may not take it, or it gives back what it had taken: another that waits for
++ * it alone may be asleep, and nobody else would wake it */
++static inline void pass_signal_on( void *shm, unsigned int shm_idx )
++{
++    struct mutex *obj = shm;
++    int val = __atomic_load_n( (int *)shm, __ATOMIC_SEQ_CST );
++
++    if (obj->msync_type == MSYNC_MUTEX ? (!val || val == ~0) : val != 0) signal_waiters( shm, shm_idx, 1 );
++}
++
++/* The end of a wait for any of several objects: those this thread was woken for and does not take are another's */
++static void pass_signals_on( const int *objs, void **objs_shm, unsigned int count, unsigned int taken )
++{
++    ULONGLONG mask = chosen_for;
++    unsigned int i;
++
++    chosen_for = 0;
++    for (i = 0; mask && i < count; i++, mask >>= 1)
++        if ((mask & 1) && i != taken) pass_signal_on( objs_shm[i], objs[i] );
++}
++
+ NTSTATUS msync_release_semaphore_obj( int obj, ULONG count, ULONG *prev_count )
+ {
+     struct semaphore *semaphore = get_shm( obj );
+@@ -679,7 +929,7 @@
+ 
+     if (prev_count) *prev_count = current;
+ 
+-    signal_all( (void *)semaphore, obj );
++    signal_waiters( (void *)semaphore, obj, count );
+     return STATUS_SUCCESS;
+ }
+ 
+@@ -736,7 +986,7 @@
+      * Unfortunately we can't really do much better. Fortunately this is rarely
+      * used (and publicly deprecated). */
+     if (!(current = __atomic_exchange_n( &event->signaled, 1, __ATOMIC_SEQ_CST )))
+-        signal_all( (void *)event, obj );
++        signal_waiters( (void *)event, obj, event->msync_type == MSYNC_AUTO_EVENT ? 1 : ~0u );
+ 
+     /* Try to give other threads a chance to wake up. Hopefully erring on this
+      * side is the better thing to do... */
+@@ -771,7 +1021,7 @@
+     if (!--mutex->count)
+     {
+         __atomic_store_n( &mutex->tid, 0, __ATOMIC_SEQ_CST );
+-        signal_all( (void *)mutex, obj );
++        signal_waiters( (void *)mutex, obj, 1 );
+     }
+ 
+     return STATUS_SUCCESS;
+@@ -798,6 +1048,8 @@
+             return STATUS_USER_APC;
+ 
+         status = msync_wait_multiple( &obj, &obj_shm, alert_obj, alert_obj_shm, 1, end, tid );
++        chosen_for = 0;
++        pass_signal_on( obj_shm, obj ); /* this wait needs other objects too */
+ 
+         if (__atomic_load_n( (int *)alert_obj_shm, __ATOMIC_SEQ_CST ))
+             return STATUS_USER_APC;
+@@ -805,17 +1057,19 @@
+     else
+     {
+         status = msync_wait_single( obj, obj_shm, end, tid );
++        pass_signal_on( obj_shm, obj ); /* this wait needs other objects too */
+     }
+     return status;
+ }
+ 
+-NTSTATUS msync_wait_objs( const DWORD count, const int *objs, BOOLEAN wait_any,
+-                          int alert_obj, const LARGE_INTEGER *timeout )
++static __thread void *objs_shm[MAXIMUM_WAIT_OBJECTS];
++
++static NTSTATUS wait_objs( const DWORD count, const int *objs, BOOLEAN wait_any,
++                           int alert_obj, const LARGE_INTEGER *timeout )
+ {
+     static const LARGE_INTEGER zero = {0};
+ 
+     int current_tid = 0;
+-    static __thread void *objs_shm[MAXIMUM_WAIT_OBJECTS];
+     int *alert_obj_shm = NULL;
+     LARGE_INTEGER now;
+     int single_wait = 0;
+@@ -834,15 +1088,17 @@
+         if (count == 1) single_wait = 1;
+     }
+ 
+-    NtQuerySystemTime( &now );
+     if (timeout)
+     {
+         if (timeout->QuadPart == TIMEOUT_INFINITE)
+             timeout = NULL;
+-        else if (timeout->QuadPart > 0)
+-            end = timeout->QuadPart;
++        else if (timeout->QuadPart >= 0)
++            end = timeout->QuadPart; /* 0: over already */
+         else
++        {
++            NtQuerySystemTime( &now );
+             end = now.QuadPart - timeout->QuadPart;
++        }
+     }
+ 
+     for (i = 0; i < count; i++)
+@@ -931,6 +1187,8 @@
+                 }
+             }
+ 
++            chosen_for = 0; /* none is signaled any more: others have taken them */
++
+             /* Looks like everything is contended, so wait. */
+ 
+             if (timeout && !timeout->QuadPart)
+@@ -1132,8 +1390,9 @@
+                 }
+                 default:
+                     /* doesn't need to be put back */
+-                    break;
++                    continue;
+                 }
++                pass_signal_on( objs_shm[i], objs[i] ); /* it was not there for a moment */
+             }
+         } /* while (1) */
+     } /* else (wait-all) */
+@@ -1141,6 +1400,7 @@
+     assert(0);  /* shouldn't reach here... */
+ 
+ userapc:
++    pass_signals_on( objs, objs_shm, count, ~0u );  /* before the APC, which may wait too */
+     /* We have to make a server call anyway to get the APC to execute, so just
+      * delegate down to server_wait(). */
+     ret = server_wait( NULL, 0, SELECT_INTERRUPTIBLE | SELECT_ALERTABLE, &zero );
+@@ -1152,6 +1412,15 @@
+     return ret;
+ }
+ 
++NTSTATUS msync_wait_objs( const DWORD count, const int *objs, BOOLEAN wait_any,
++                          int alert_obj, const LARGE_INTEGER *timeout )
++{
++    NTSTATUS ret = wait_objs( count, objs, wait_any, alert_obj, timeout );
++
++    if (chosen_for) pass_signals_on( objs, objs_shm, count, ret >= STATUS_ABANDONED_WAIT_0 && ret < STATUS_ABANDONED_WAIT_0 + 64 ? ret - STATUS_ABANDONED_WAIT_0 : ret );
++    return ret;
++}
++
+ #else /* __APPLE__ */
+ 
+ int do_msync(void)
+--- a/server/msync.c	2026-12-27 14:54:03
++++ b/server/msync.c	2026-12-27 14:54:03
+@@ -378,15 +378,55 @@
+ {
+     int low;
+     int high;
+-    unsigned short msync_type;
++    unsigned char  msync_type;
++    unsigned char  direct_waiters;  /* MetalHorizon (mh-0150) */
+     unsigned short refcount;
+-    int multiple_waiters;
++    unsigned short multiple_waiters;
++    unsigned short single_waiters;
+ };
+ 
+ /* MetalHorizon (mh-0158): the numbers given back, the oldest first; the message thread puts them in and the main one takes them out. A free number was
+  * looked for one by one, among all the objects alive, at every creation: 11 us of the server at the start of a program, 57 with 35,000 objects. */
+ static unsigned int highest_idx = 1;    /* the highest number an object has had */
++
++/* MetalHorizon (mh-0150): threads that wait for several objects without this server: their numbers are in the objects' slots, in the upper half of
++ * the threads' map (see ntdll/unix/msync.c) */
++#define DIRECT_FIRST   0x800000
++#define DIRECT_SLOTS   16
++#define DIRECT_OBJECTS ((0x1000000 - DIRECT_FIRST) / DIRECT_SLOTS)
++
++static int take_direct_waiter( unsigned int shm_idx, struct msync_shm *obj, int i, int only )
++{
++    int *slot = shm_tid_map + DIRECT_FIRST + shm_idx * DIRECT_SLOTS + i, tid = __atomic_load_n( slot, __ATOMIC_SEQ_CST );
++
++    if (!tid || (only && tid != only) || !__atomic_compare_exchange_n( slot, &tid, 0, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST )) return 0;
++    __atomic_sub_fetch( &obj->direct_waiters, 1, __ATOMIC_SEQ_CST );
++    return tid;
++}
++
++static inline void wake_direct_waiters( unsigned int shm_idx, struct msync_shm *obj )
++{
++    int i, tid;
++
++    if (shm_idx >= DIRECT_OBJECTS || !__atomic_load_n( &obj->direct_waiters, __ATOMIC_SEQ_CST )) return;
++    for (i = 0; i < DIRECT_SLOTS; i++) if ((tid = take_direct_waiter( shm_idx, obj, i, 0 ))) wake_tid( tid );
++}
++
++/* A thread that was ended while it waited leaves its number behind: nobody may be woken in its place */
++static void forget_direct_waiter( int tid )
++{
++    unsigned int idx;
++    int i;
+ 
++    if (tid >= DIRECT_FIRST || !__atomic_exchange_n( shm_tid_map + tid, 0, __ATOMIC_SEQ_CST )) return;
++    for (idx = 1; idx <= highest_idx && idx < DIRECT_OBJECTS; idx++)
++    {
++        struct msync_shm *obj = get_shm( idx );
++        if (!__atomic_load_n( &obj->direct_waiters, __ATOMIC_SEQ_CST )) continue;
++        for (i = 0; i < DIRECT_SLOTS; i++) take_direct_waiter( idx, obj, i, tid );
++    }
++}
++
+ #define FREE_NUMBERS (1 << 20)
+ static unsigned int free_idx[FREE_NUMBERS], free_first, free_count;
+ static os_unfair_lock free_lock = OS_UNFAIR_LOCK_INIT;
+@@ -456,7 +496,9 @@
+     static mach_msg_header_t send_header;
+     struct msync_shm *obj = (struct msync_shm *)shm;
+ 
++    /* MetalHorizon (mh-0150): whatever single_waiters says: what the server signals is rare */
+     __ulock_wake( UL_COMPARE_AND_WAIT_SHARED | ULF_WAKE_ALL, (void *)shm, 0 );
++    wake_direct_waiters( shm_idx, obj );
+     if (!__atomic_load_n( &obj->multiple_waiters, __ATOMIC_SEQ_CST ))
+         return MACH_MSG_SUCCESS;
+ 
+@@ -747,6 +789,8 @@
+     shm->high = high;
+     shm->msync_type = type;
+     shm->multiple_waiters = 0;
++    shm->single_waiters = 0;
++    shm->direct_waiters = 0;
+     __atomic_store_n( &shm->refcount, 1, __ATOMIC_SEQ_CST );
+ 
+     return shm_idx;
+@@ -776,9 +820,11 @@
+ {
+     int signaled;
+     int unused;
+-    unsigned short msync_type;
++    unsigned char  msync_type;
++    unsigned char  direct_waiters;  /* MetalHorizon (mh-0150) */
+     unsigned short refcount;
+-    int multiple_waiters;
++    unsigned short multiple_waiters;
++    unsigned short single_waiters;
+ };
+ 
+ void msync_set_event( struct msync *msync )
+@@ -800,15 +846,19 @@
+ {
+     int tid;
+     int count;  /* recursion count */
+-    unsigned short msync_type;
++    unsigned char  msync_type;
++    unsigned char  direct_waiters;  /* MetalHorizon (mh-0150) */
+     unsigned short refcount;
+-    int multiple_waiters;
++    unsigned short multiple_waiters;
++    unsigned short single_waiters;
+ };
+ 
+ void msync_abandon_mutexes( thread_id_t tid )
+ {
+     struct msync *msync;
+ 
++    forget_direct_waiter( tid );
++
+     LIST_FOR_EACH_ENTRY( msync, &mutex_list, struct msync, mutex_entry )
+     {
+         struct mutex *mutex = get_shm( msync->shm_idx );
