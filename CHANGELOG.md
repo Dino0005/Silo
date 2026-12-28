@@ -25,6 +25,12 @@ the commit message says why.
   crashed the game later — Forza Horizon 6 at the end of a film (0057); msync's tables no longer move while another
   thread reads them, and freed object numbers are reused in order (0058). Played on device with Forza Horizon 6,
   God of War and TEKKEN 8. Re-download Wine (*Settings → Wine*: remove, then install again) to get them.
+- **Wine: two msync fixes from MetalHorizon X** (Snow Leopard Engine 4.0 Beta 2 and Beta 6), in `wine-cx-26.3.0`:
+  a thread that ended closed whichever file, pipe or socket of the game had the number of its msync alert — the game
+  then read another file's data or none, and failed somewhere unrelated (patch 0060); and setting an event, a
+  semaphore or a mutex wakes only the threads that can go on, with waits for several objects no longer going through
+  the wineserver (0059). Played on device with Forza Horizon 6. Re-download Wine (*Settings → Wine*: remove, then
+  install again) to get them.
 
 ### Changed
 - **God of War on DXMT is faster with upscaling on.** Its shaders were compiled without fast math to keep the
