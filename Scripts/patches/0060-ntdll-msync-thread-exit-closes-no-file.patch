@@ -1,0 +1,107 @@
+Silo Wine patch 0060 — ntdll: a thread that ends closes no file of the program under msync (MetalHorizon mh-0166)
+
+Why (CX 26.3's msync has it): with msync a thread's alert "fd" (get_inproc_alert_fd) is the index of a shared-memory
+object the server owns, not a file descriptor. pthread_exit_wrapper closed it all the same, so every alertable thread
+that ended closed whatever file, pipe or socket of the program had that number. The next open took the number and a
+read got another file's bytes, or none ("Failed to read"), then a crash somewhere unrelated. Every game on Silo's Wine
+with msync (the default) is exposed; most at risk are open-world games that stream data from many short-lived threads.
+MetalHorizon's test: 640 threads + 600 files, 2-3 files closed and up to 16 read wrong per run before, none after.
+
+What: thread.c closes alert_fd only without msync. A read/write whose cached unix fd turns out closed (EBADF) asks the
+server for the file again (server_renew_unix_fd) instead of failing for good, logging the first 20 such cases.
+Not taken from mh-0166: the loader.c message naming the DLL that failed to initialize (diagnostics only).
+
+Source: MetalHorizon (alexandreunitypro), Snow Leopard Engine 4.0 Beta 6, mh-0166, LGPL-2.1-or-later as Wine.
+Rebased on CX 26.3 (our read/write loops have no reads_end; NtReadFile keeps CrossOver hack 14664).
+
+diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+--- a/dlls/ntdll/unix/file.c	2026-12-28 20:45:04
++++ b/dlls/ntdll/unix/file.c	2026-12-28 20:45:04
+@@ -6059,6 +6059,7 @@
+                     continue;
+                 if (errno != EINTR)
+                 {
++                    if (errno == EBADF && server_renew_unix_fd( handle, FILE_READ_DATA, &unix_handle, &needs_close )) continue;
+                     status = errno_to_status( errno );
+                     goto done;
+                 }
+@@ -6378,6 +6379,7 @@
+             {
+                 if (errno != EINTR)
+                 {
++                    if (errno == EBADF && server_renew_unix_fd( handle, append_write ? FILE_APPEND_DATA : FILE_WRITE_DATA, &unix_handle, &needs_close )) continue;
+                     if (errno == EFAULT) status = STATUS_INVALID_USER_BUFFER;
+                     else status = errno_to_status( errno );
+                     goto done;
+diff --git a/dlls/ntdll/unix/server.c b/dlls/ntdll/unix/server.c
+--- a/dlls/ntdll/unix/server.c	2026-12-28 20:45:04
++++ b/dlls/ntdll/unix/server.c	2026-12-28 20:45:04
+@@ -1217,6 +1217,35 @@
+ 
+ 
+ /***********************************************************************
++ *           server_renew_unix_fd
++ *
++ * The cached unix fd of this handle no longer refers to an open file: something in the process closed it. The server still
++ * has the file: the cached number is forgotten (not closed) and the fd asked for again. TRUE when *unix_fd is a new one.
++ * (Silo 0059, from MetalHorizon mh-0166.)
++ */
++BOOL server_renew_unix_fd( HANDLE handle, unsigned int wanted_access, int *unix_fd, int *needs_close )
++{
++    static LONG said;
++    sigset_t sigset;
++    int fd, close_it, was = *unix_fd, saved = errno;
++
++    if (*needs_close || fcntl( was, F_GETFD ) != -1) goto failed;
++    server_enter_uninterrupted_section( &fd_cache_mutex, &sigset );
++    if (!get_cached_fd( handle, &fd, NULL, NULL, NULL ) && fd == was) remove_fd_from_cache( handle );
++    server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
++    if (server_get_unix_fd( handle, wanted_access, &fd, &close_it, NULL, NULL )) goto failed;
++    if (fcntl( fd, F_GETFD ) == -1) goto failed;
++    if (InterlockedIncrement( &said ) <= 20) ERR( "file %d of handle %p was closed behind the program's back: opened again as %d\n", was, handle, fd );
++    *unix_fd = fd;
++    *needs_close = close_it;
++    return TRUE;
++failed:
++    errno = saved;
++    return FALSE;
++}
++
++
++/***********************************************************************
+  *           wine_server_fd_to_handle
+  */
+ NTSTATUS CDECL wine_server_fd_to_handle( int fd, unsigned int access, unsigned int attributes, HANDLE *handle )
+diff --git a/dlls/ntdll/unix/thread.c b/dlls/ntdll/unix/thread.c
+--- a/dlls/ntdll/unix/thread.c	2026-12-28 20:45:04
++++ b/dlls/ntdll/unix/thread.c	2026-12-28 20:45:04
+@@ -76,6 +76,7 @@
+ #include "wine/server.h"
+ #include "wine/debug.h"
+ #include "unix_private.h"
++#include "msync.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(thread);
+ WINE_DECLARE_DEBUG_CHANNEL(seh);
+@@ -1104,7 +1105,9 @@
+  */
+ static DECLSPEC_NORETURN void pthread_exit_wrapper( int status )
+ {
+-    close( ntdll_get_thread_data()->alert_fd );
++    /* with msync the alert "fd" is the index of a shared-memory object the server owns, not a file: closing it closed
++     * whatever file, pipe or socket of the program had that number (Silo 0059, from MetalHorizon mh-0166) */
++    if (!do_msync()) close( ntdll_get_thread_data()->alert_fd );
+     close( ntdll_get_thread_data()->wait_fd[0] );
+     close( ntdll_get_thread_data()->wait_fd[1] );
+     close( ntdll_get_thread_data()->reply_fd );
+diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
+--- a/dlls/ntdll/unix/unix_private.h	2026-12-28 20:45:04
++++ b/dlls/ntdll/unix/unix_private.h	2026-12-28 20:45:04
+@@ -234,6 +234,7 @@
+ extern unsigned int server_wait_for_object( HANDLE handle, BOOL alertable, const LARGE_INTEGER *timeout );
+ extern unsigned int server_queue_process_apc( HANDLE process, const union apc_call *call,
+                                               union apc_result *result );
++extern BOOL server_renew_unix_fd( HANDLE handle, unsigned int wanted_access, int *unix_fd, int *needs_close );
+ extern int server_get_unix_fd( HANDLE handle, unsigned int wanted_access, int *unix_fd,
+                                int *needs_close, enum server_fd_type *type, unsigned int *options );
+ extern int wine_server_receive_fd( obj_handle_t *handle );
