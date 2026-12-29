@@ -7,6 +7,8 @@ import AppKit
 struct LibraryGridView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.openSettings) private var openSettings
+    /// False while another app is frontmost: the toolbar's SF Symbols fade then, the full-colour Steam logo must too.
+    @Environment(\.appearsActive) private var appearsActive
     @ViewState private var settingsTarget: SteamApp?
     @ViewState private var manualSettingsTarget: ManualGame?
     @ViewState private var manualDetailTarget: ManualGame?
@@ -119,6 +121,9 @@ struct LibraryGridView: View {
                                            height: Self.steamIconSize - 2 * Self.steamRing)
                                     .padding(Self.steamRing)
                                     .background(Circle().fill(.white.opacity(0.75)))
+                                    // An image keeps its colours when the window goes inactive (only template
+                                    // symbols are dimmed by the system), so fade it like the buttons next to it.
+                                    .opacity(appearsActive ? 1 : 0.45)
                             }
                         }
                     }
