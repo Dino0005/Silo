@@ -413,6 +413,10 @@ public struct LaunchOrchestrator: Sendable {
                     forLauncher: gameExe, installDir: app.installURL,
                     launchExecutables: steamLaunchEntries(for: app).map(\.executable)))
         }
+        // An ARM64 game never passes through the host, whose registry import is what turns display-mode
+        // emulation on (`ModesetEmulation`) — so it is ensured here, or exclusive full screen captures the displays.
+        let modeset: String? = spawnExecutable == nil ? nil : await ModesetEmulation.ensure(
+            prefix: prefix, wine: launchWine, syncMode: sharedBottle ? .msync : config.envFlags.syncMode, runner: runner)
         let plan = try Self.makePlan(
             config: config, backend: backend, graphics: graphics, wine: launchWine,
             gameExe: gameExe, prefix: prefix, logURL: logURL, sharedBottle: sharedBottle,
@@ -425,7 +429,7 @@ public struct LaunchOrchestrator: Sendable {
             .spawning(spawnExecutable)   // an ARM64 Wine: the game's copy of `wine.app` (`ARM64GameApp`)
         let pagesNote: String? = fourKPages ? "pages: 4 KB (CrossArchitecture)" : nil
         return try await spawn(plan, notes: [hostNote, fix.logLine, uncharted.logLine, forza.logLine, dualSense,
-                                             pagesNote].compactMap { $0 },
+                                             pagesNote, modeset].compactMap { $0 },
                                fourKPages: fourKPages, keepAwake: spawnExecutable != nil)
     }
 
@@ -619,6 +623,9 @@ public struct LaunchOrchestrator: Sendable {
                 syncMode: game.envFlags.syncMode, hostEnvironment: Self.hostEnvironment(for: game.envFlags),
                 serverEnvironment: padEnvironment)
         }
+        // As in `launchInBottle`: no host on ARM64, so display-mode emulation is ensured here.
+        let modeset: String? = spawnExecutable == nil ? nil : await ModesetEmulation.ensure(
+            prefix: prefix, wine: launchWine, syncMode: game.envFlags.syncMode, runner: runner)
         let plan = try Self.makePlan(
             config: game.gameConfig, backend: backend, graphics: graphics, wine: launchWine,
             gameExe: game.executablePath, workingDirectory: game.workingDirectory, prefix: prefix, logURL: logURL,
@@ -627,7 +634,7 @@ public struct LaunchOrchestrator: Sendable {
                 && Self.dxmtDLSS(backend: backend, wine: launchWine, gameExe: game.executablePath))
             .spawning(spawnExecutable)
         let pagesNote: String? = fourKPages ? "pages: 4 KB (CrossArchitecture)" : nil
-        return try await spawn(plan, notes: [hostNote, controllers, dualSense, pagesNote].compactMap { $0 },
+        return try await spawn(plan, notes: [hostNote, controllers, dualSense, pagesNote, modeset].compactMap { $0 },
                                fourKPages: fourKPages, keepAwake: spawnExecutable != nil)
     }
 

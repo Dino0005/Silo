@@ -32,12 +32,42 @@ struct ARM64KeepAwakeTests {
         #expect(try String(contentsOf: log, encoding: .utf8).contains(LaunchOrchestrator.keepAwakeNote))
     }
 
+    /// Measured 2026-12-30 on Batman: Arkham Knight in an ARM64 bottle: exclusive full screen, no Mission Control —
+    /// the bottle had no `EmulateModeset`, which only the host's registry import used to set.
+    @Test("An ARM64 manual game gets display-mode emulation in its bottle before it starts")
+    func arm64ManualGameEmulatesModes() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (fake, orchestrator, backend, game, prefix, log) = try setUp(tmp)
+        try tmp.makeDir("bottle/drive_c")
+        let loader = URL(fileURLWithPath: "/w/lib/wine/aarch64-unix/wine.app/Contents/MacOS/wine")
+        try await orchestrator.launchManualGame(game, backend: backend, graphics: .dxmt, prefix: prefix,
+                                                logURL: log, spawnExecutable: loader)
+        let calls = fake.invocations
+        let regedit = try #require(calls.firstIndex { $0.arguments == ["regedit", "/S", #"C:\silo-modeset.reg"#] })
+        let gameSpawn = try #require(calls.firstIndex { $0.detached && $0.executable == loader })
+        #expect(regedit < gameSpawn)
+        #expect(try String(contentsOf: log, encoding: .utf8).contains("display modes: emulated (set now)"))
+    }
+
+    @Test("Already set in the bottle: no Wine process is started for it")
+    func arm64ModesetAlreadySet() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (fake, orchestrator, backend, game, prefix, log) = try setUp(tmp)
+        try tmp.write("bottle/user.reg", "[Software\\\\Wine\\\\X11 Driver] 1\n\"EmulateModeset\"=\"y\"\n")
+        let loader = URL(fileURLWithPath: "/w/lib/wine/aarch64-unix/wine.app/Contents/MacOS/wine")
+        try await orchestrator.launchManualGame(game, backend: backend, graphics: .dxmt, prefix: prefix,
+                                                logURL: log, spawnExecutable: loader)
+        #expect(!fake.invocations.contains { $0.arguments.first == "regedit" && $0.arguments.last == #"C:\silo-modeset.reg"# })
+        #expect(try String(contentsOf: log, encoding: .utf8).contains("display modes: emulated (already set)"))
+    }
+
     @Test("An Intel launch leaves it to the host: no caffeinate from Silo")
     func intelLaunchHasNone() async throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
         let (fake, orchestrator, backend, game, prefix, log) = try setUp(tmp)
         try await orchestrator.launchManualGame(game, backend: backend, graphics: .gptk, prefix: prefix, logURL: log)
         #expect(!fake.invocations.contains { $0.executable == LaunchOrchestrator.caffeinate })
+        #expect(!fake.invocations.contains { $0.arguments.last == #"C:\silo-modeset.reg"# })   // the host's job
         #expect(try !String(contentsOf: log, encoding: .utf8).contains(LaunchOrchestrator.keepAwakeNote))
     }
 
