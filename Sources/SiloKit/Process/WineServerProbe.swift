@@ -110,8 +110,11 @@ public enum WineServerProbe {
     ///   reads as free — sweeping then would delete the directory out from under a bottle that is starting
     ///   up. A leftover comes from an earlier session by definition, so waiting a minute costs it nothing
     ///   and closes that window.
+    /// - Parameter sparing: `server-*` names to keep although no server holds them — directories whose files
+    ///   processes still have open (orphans of a server that died, see `AppEnvironment.stopBottleProcesses`).
     @discardableResult
     public static func sweepLeftovers(prefixes: [URL],
+                                      sparing: Set<String> = [],
                                       fileManager: FileManager = .default,
                                       gracePeriod: TimeInterval = 60,
                                       now: Date = Date()) -> Int {
@@ -123,7 +126,7 @@ public enum WineServerProbe {
             let wineDir = root.appendingPathComponent(".wine-\(uid)", isDirectory: true)
             let entries = (try? fileManager.contentsOfDirectory(
                 at: wineDir, includingPropertiesForKeys: nil)) ?? []
-            for dir in entries where ours.contains(dir.lastPathComponent) {
+            for dir in entries where ours.contains(dir.lastPathComponent) && !sparing.contains(dir.lastPathComponent) {
                 let lock = dir.appendingPathComponent("lock").path
                 // No lock file at all is a leftover too — a live server always has one.
                 if fileManager.fileExists(atPath: lock), isLockHeld(at: lock) { continue }

@@ -118,6 +118,23 @@ struct WineServerProbeTests {
         #expect(!FileManager.default.fileExists(atPath: dir.path))
     }
 
+    @Test("a dead server's directory that orphans still hold is spared, so Stop All can still find them")
+    func sweepSparesHeldDirectory() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let prefix = tmp.url.appendingPathComponent("Bottle")
+        let leftover = try holdWineServerLock(for: prefix)
+        defer { leftover.release() }
+        leftover.unlock()
+        let dir = try #require(leftover.dir)
+        try backdate(dir)
+        let name = try #require(WineServerProbe.serverDirName(for: prefix))
+
+        WineServerProbe.sweepLeftovers(prefixes: [prefix], sparing: [name])
+        #expect(FileManager.default.fileExists(atPath: dir.path))
+        WineServerProbe.sweepLeftovers(prefixes: [prefix])
+        #expect(!FileManager.default.fileExists(atPath: dir.path))
+    }
+
     @Test("a leftover from a prefix that isn't ours is never touched")
     func sweepIgnoresForeignDirectories() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }

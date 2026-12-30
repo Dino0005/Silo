@@ -86,6 +86,39 @@ struct StopBottleProcessesTests {
         #expect(URL(fileURLWithPath: named).resolvingSymlinksInPath() == bottle.resolvingSymlinksInPath())
     }
 
+    /// Measured 2026-12-30: a bottle whose wineserver died keeps its processes alive, still holding the server
+    /// directory's files. No `-k` can reach them; Stop All finds them through that directory and kills them.
+    @Test("processes orphaned by a dead wineserver are found through its directory and killed, with no -k")
+    func orphansOfADeadServerAreKilled() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let paths = AppPaths(supportDir: tmp.url)
+        let fake = FakeProcessRunner()
+        let env = await AppEnvironment(paths: paths, runner: fake)
+        let wine = try Self.makeWine(tmp)
+        await MainActor.run { env.backendSettings.config.wineBinaryPath = wine }
+
+        let leftover = try holdWineServerLock(for: paths.steamBottle)
+        defer { leftover.release() }
+        leftover.unlock()                      // the server is gone, its directory is not
+        #expect(!WineServerProbe.isLive(prefix: paths.steamBottle))
+
+        // A real process stands in for the orphan, so the kill is observed rather than assumed.
+        let orphan = Process()
+        orphan.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        orphan.arguments = ["30"]
+        try orphan.run()
+        defer { if orphan.isRunning { orphan.terminate() } }
+        fake.queueResult(ProcessResult(exitCode: 0, standardOutput: Data("\(orphan.processIdentifier)\n".utf8)))
+
+        #expect(await env.stopBottleProcesses() == 1)
+        orphan.waitUntilExit()
+        #expect(orphan.terminationReason == .uncaughtSignal && orphan.terminationStatus == SIGKILL)
+        #expect(!fake.invocations.contains { $0.arguments == ["-k"] })
+        let lsof = try #require(fake.invocations.first)
+        #expect(lsof.executable.lastPathComponent == "lsof")
+        #expect(lsof.arguments.first == "-t" && lsof.arguments.dropFirst().first == "+D")
+    }
+
     @Test("which wineserver speaks to which bottle")
     func wineserverPerPrefix() throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }

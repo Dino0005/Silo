@@ -324,24 +324,34 @@ public final class AppEnvironment {
     /// to the bottle a moment after `-k` is killed: a game hung in its graphics stack can outlive its server
     /// (measured 2026-12-30, God of War in an ARM64 bottle survived `-k` until SIGKILL), and the user chose this
     /// command because something wouldn't close.
+    ///
+    /// **A bottle whose wineserver is already gone is not "quiet" if processes are still attached to it.** Measured
+    /// 2026-12-30: with its wineserver killed, a bottle's `services.exe`, `winedevice.exe`, `explorer.exe`… stay
+    /// alive for hours, still holding the server directory's `tmpmap-*` files — `-k` can't reach them (there is no
+    /// server to ask), and the bottle read as stopped. Left there they share the bottle with the next launch's
+    /// processes (in that case on older Wine files: God of War hung before its first frame). So every bottle whose
+    /// server directory is still on disk is checked, and what is attached to it is killed.
     @discardableResult
     public func stopBottleProcesses() async -> Int {
         let fallback = backendSettings.config.wineBinaryPath.map { WineRuntimeLayout(wineBinary: $0).wineserver }
         let leftovers = LaunchLeftovers(runner: runner)
+        let prefixes = allBottlePrefixes()
         var stopped = 0
-        var asked: [URL] = []
-        for prefix in allBottlePrefixes() where WineServerProbe.isLive(prefix: prefix) {
+        var asked = Set<String>()
+        for prefix in prefixes where WineServerProbe.isLive(prefix: prefix) {
             guard let server = Self.wineserver(forPrefix: prefix, paths: paths, fallback: fallback) else { continue }
             let result = try? await runner.run(
                 executable: server, arguments: ["-k"],
                 environment: ["WINEPREFIX": prefix.path], currentDirectory: nil)
             if result != nil { stopped += 1 }
-            asked.append(prefix)
+            asked.insert(prefix.path)
         }
-        guard !asked.isEmpty else { return stopped }
-        try? await Task.sleep(for: .seconds(2))
-        for prefix in asked {
-            await leftovers.forceKill(await leftovers.attachedPIDs(prefix: prefix))
+        if !asked.isEmpty { try? await Task.sleep(for: .seconds(2)) }
+        for prefix in prefixes where WineServerProbe.serverDirectory(for: prefix) != nil {
+            let attached = await leftovers.attachedPIDs(prefix: prefix)
+            guard !attached.isEmpty else { continue }
+            if !asked.contains(prefix.path) { stopped += 1 }   // orphans of a server already gone
+            await leftovers.forceKill(attached)
         }
         return stopped
     }
@@ -511,7 +521,19 @@ public final class AppEnvironment {
         // outlive a crash or a force-quit and nothing else ever removes them. Off the main actor — it's
         // filesystem work — and best-effort, so a failure here never delays startup.
         let ourBottles = allBottlePrefixes()   // computed here: the sweep only touches these
-        Task.detached { WineServerProbe.sweepLeftovers(prefixes: ourBottles) }
+        // A dead server's directory that processes still hold is kept: it is the only thing that ties those orphans
+        // to their bottle, so *Stop All Bottle Processes* can still find them (`stopBottleProcesses`).
+        let leftovers = LaunchLeftovers(runner: runner)
+        Task.detached {
+            var held = Set<String>()
+            for prefix in ourBottles where !WineServerProbe.isLive(prefix: prefix) {
+                guard WineServerProbe.serverDirectory(for: prefix) != nil,
+                      !(await leftovers.attachedPIDs(prefix: prefix)).isEmpty,
+                      let name = WineServerProbe.serverDirName(for: prefix) else { continue }
+                held.insert(name)
+            }
+            WineServerProbe.sweepLeftovers(prefixes: ourBottles, sparing: held)
+        }
         // The games' compiled shaders left under an earlier Silo's identifiers, carried over to ours (APFS clones).
         Task.detached(priority: .utility) { LegacyIdentifiers.migrateMetalCaches() }
         // The depth-fix proxy at its fixed place, for NotProton running Silo's Wine (`AppPaths.depthFixDir`).
