@@ -274,7 +274,33 @@ public final class AppEnvironment {
     nonisolated func allBottlePrefixes() -> [URL] {
         let manual = (try? FileManager.default.contentsOfDirectory(
             at: paths.manualBottlesDir, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
-        return [paths.steamBottle, paths.steamBottleMF] + manual
+        // The bottles of each imported ARM64 Wine: its Windows Steam, and the macOS-Steam games' pair.
+        let arm64 = RuntimeManager.installedARM64Wine(in: paths.runtimesARM64Dir).flatMap {
+            [paths.steamBottleARM64(runtime: $0), paths.nativeSteamBottleARM64(runtime: $0),
+             paths.nativeSteamBottleARM64MF(runtime: $0)]
+        }
+        return [paths.steamBottle, paths.steamBottleMF] + manual + arm64
+    }
+
+    /// The `wineserver` that can talk to `prefix`'s running server: the one of the Wine that booted it.
+    ///
+    /// A wineserver only speaks its own build's protocol, so asking an ARM64 bottle's server to stop with the
+    /// default (Intel) Wine's fails — measured 2026-12-30: God of War hung in an ARM64 bottle and *Stop All
+    /// Bottle Processes* left it running. A manual game's bottle is `<game>@<runtime>` when it has its own Wine
+    /// (`ManualBottleNaming`); the ARM64 Steam bottles sit in a folder named after theirs. Anything else, or a
+    /// runtime no longer installed, gets `fallback` (nil when no default Wine is set).
+    nonisolated static func wineserver(forPrefix prefix: URL, paths: AppPaths, fallback: URL?,
+                                       fileManager fm: FileManager = .default) -> URL? {
+        let name = prefix.lastPathComponent
+        let arm64Parents: Set<String> = ["SteamBottleARM64", "SteamNativeARM64", "SteamNativeARM64MF"]
+        let runtime: String? = arm64Parents.contains(prefix.deletingLastPathComponent().lastPathComponent)
+            ? name : name.range(of: "@").map { String(name[$0.upperBound...]) }
+        guard let runtime, !runtime.isEmpty, !runtime.contains("/") else { return fallback }
+        let candidates = [
+            paths.runtimesARM64Dir.appendingPathComponent(runtime).appendingPathComponent("bin/wineserver-arm64"),
+            paths.runtimesDir.appendingPathComponent(runtime).appendingPathComponent("bin/wineserver"),
+        ]
+        return candidates.first { fm.fileExists(atPath: $0.path) } ?? fallback
     }
 
     /// Whether anything is running in any bottle — the question the quit prompt turns on.
@@ -293,16 +319,29 @@ public final class AppEnvironment {
     ///
     /// Only bottles that read as live are touched: asking a stopped prefix to die would start a wineserver
     /// just to tell it to quit.
+    ///
+    /// Each bottle is asked through its own Wine's wineserver (`wineserver(forPrefix:)`). A process still attached
+    /// to the bottle a moment after `-k` is killed: a game hung in its graphics stack can outlive its server
+    /// (measured 2026-12-30, God of War in an ARM64 bottle survived `-k` until SIGKILL), and the user chose this
+    /// command because something wouldn't close.
     @discardableResult
     public func stopBottleProcesses() async -> Int {
-        guard let wine = backendSettings.config.wineBinaryPath else { return 0 }
-        let server = WineRuntimeLayout(wineBinary: wine).wineserver
+        let fallback = backendSettings.config.wineBinaryPath.map { WineRuntimeLayout(wineBinary: $0).wineserver }
+        let leftovers = LaunchLeftovers(runner: runner)
         var stopped = 0
+        var asked: [URL] = []
         for prefix in allBottlePrefixes() where WineServerProbe.isLive(prefix: prefix) {
+            guard let server = Self.wineserver(forPrefix: prefix, paths: paths, fallback: fallback) else { continue }
             let result = try? await runner.run(
                 executable: server, arguments: ["-k"],
                 environment: ["WINEPREFIX": prefix.path], currentDirectory: nil)
             if result != nil { stopped += 1 }
+            asked.append(prefix)
+        }
+        guard !asked.isEmpty else { return stopped }
+        try? await Task.sleep(for: .seconds(2))
+        for prefix in asked {
+            await leftovers.forceKill(await leftovers.attachedPIDs(prefix: prefix))
         }
         return stopped
     }
