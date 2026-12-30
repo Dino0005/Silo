@@ -426,7 +426,7 @@ public struct LaunchOrchestrator: Sendable {
         let pagesNote: String? = fourKPages ? "pages: 4 KB (CrossArchitecture)" : nil
         return try await spawn(plan, notes: [hostNote, fix.logLine, uncharted.logLine, forza.logLine, dualSense,
                                              pagesNote].compactMap { $0 },
-                               fourKPages: fourKPages)
+                               fourKPages: fourKPages, keepAwake: spawnExecutable != nil)
     }
 
     /// Prepare the alt-loader hand-over for `target`, returning the socket to publish — or `nil`, which
@@ -628,7 +628,7 @@ public struct LaunchOrchestrator: Sendable {
             .spawning(spawnExecutable)
         let pagesNote: String? = fourKPages ? "pages: 4 KB (CrossArchitecture)" : nil
         return try await spawn(plan, notes: [hostNote, controllers, dualSense, pagesNote].compactMap { $0 },
-                               fourKPages: fourKPages)
+                               fourKPages: fourKPages, keepAwake: spawnExecutable != nil)
     }
 
     /// Run an installer (`.exe` or `.msi`) in the bottle prefix and **WAIT for it to finish**. Unlike a game
@@ -663,17 +663,40 @@ public struct LaunchOrchestrator: Sendable {
         return result
     }
 
-    private func spawn(_ plan: LaunchPlan, notes: [String] = [], fourKPages: Bool = false) async throws -> Int32 {
-        writeLogHeader(for: plan, notes: notes)
+    private func spawn(_ plan: LaunchPlan, notes: [String] = [], fourKPages: Bool = false,
+                       keepAwake: Bool = false) async throws -> Int32 {
+        writeLogHeader(for: plan, notes: notes + (keepAwake ? [Self.keepAwakeNote] : []))
+        let pid: Int32
         if fourKPages {
-            return try await runner.spawnDetached4KPages(
+            pid = try await runner.spawnDetached4KPages(
+                executable: plan.executable, arguments: plan.arguments,
+                environment: plan.environment, currentDirectory: plan.currentDirectory, logURL: plan.logURL)
+        } else {
+            pid = try await runner.spawnDetached(
                 executable: plan.executable, arguments: plan.arguments,
                 environment: plan.environment, currentDirectory: plan.currentDirectory, logURL: plan.logURL)
         }
-        return try await runner.spawnDetached(
-            executable: plan.executable, arguments: plan.arguments,
-            environment: plan.environment, currentDirectory: plan.currentDirectory, logURL: plan.logURL)
+        if keepAwake { await keepDisplayAwake(whileRunning: pid, logURL: plan.logURL) }
+        return pid
     }
+
+    /// The display stays awake while an ARM64 game runs. Playing only with a controller, macOS sees no user activity
+    /// and starts the screen saver or sleeps the display mid-session. An Intel game gets this from its host
+    /// (`Scripts/altloader-host/host.c`, `keep_display_awake`), but an ARM64 game starts from its copy of `wine.app`
+    /// (`ARM64GameApp`) and never passes through the host — so Silo starts the same `caffeinate` here, bound to the
+    /// spawned loader, which becomes the game's process. `-w` makes it exit with the game by itself: no lifecycle
+    /// tracking, and it keeps working with Silo closed. Best-effort: a failure never fails the launch.
+    private func keepDisplayAwake(whileRunning pid: Int32, logURL: URL) async {
+        guard pid > 0 else { return }
+        _ = try? await runner.spawnDetached(
+            executable: Self.caffeinate, arguments: Self.keepAwakeArguments(pid: pid),
+            environment: [:], currentDirectory: nil, logURL: logURL)
+    }
+
+    static let caffeinate = URL(fileURLWithPath: "/usr/bin/caffeinate")
+    static let keepAwakeNote = "display: kept awake while the game runs (caffeinate)"
+    /// `-d` the display, `-i` idle sleep, `-w` until that process exits — the host's exact flags.
+    static func keepAwakeArguments(pid: Int32) -> [String] { ["-d", "-i", "-w", String(pid)] }
 
     /// Truncate the log and write the resolved launch context at the top (a fresh log per launch); the
     /// child's stdout/stderr then appends after it (`spawnDetached` seeks to end). Best-effort — a failed

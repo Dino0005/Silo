@@ -52,7 +52,7 @@ struct X86EmulatorTests {
         try await orchestrator.launchManualGame(game, backend: backend, graphics: .dxmt, prefix: prefix, logURL: log,
                                                 spawnExecutable: loader, fourKPages: true)
         #expect(fake.fourKPagesSpawns == 1)
-        #expect(fake.invocations.last { $0.detached }?.executable == loader)
+        #expect(fake.invocations.last { $0.detached && $0.executable != LaunchOrchestrator.caffeinate }?.executable == loader)
         #expect(try String(contentsOf: log, encoding: .utf8).contains("pages: 4 KB"))
     }
 
