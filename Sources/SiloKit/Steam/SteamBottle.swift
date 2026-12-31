@@ -25,6 +25,9 @@ public struct SteamBottle: Sendable {
     /// Which bottle this instance operates on. Everything below — prefix, client dir, exe, CEF dir, log —
     /// follows from it, so the same type drives the normal bottle and its Media Foundation clone.
     public let kind: AppPaths.SteamBottleKind
+    /// The imported ARM64 Wine this bottle belongs to (`AppPaths.steamBottleARM64(runtime:)`), or nil for the
+    /// Intel bottles. Its client runs on that Wine, never on the Intel one.
+    public let arm64Runtime: String?
     /// Where `disableWebHelperWrapperFlag` is read from. Injectable so a test can flip it without touching
     /// the process environment.
     private let environment: [String: String]
@@ -32,6 +35,7 @@ public struct SteamBottle: Sendable {
     public init(
         runner: ProcessRunning, session: URLSession = .shared, paths: AppPaths,
         kind: AppPaths.SteamBottleKind = .standard,
+        arm64Runtime: String? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         coreFontDigests: [String: String] = Silo.coreFontSHA256,
         d3dCabDigests: [String: String] = [
@@ -43,17 +47,27 @@ public struct SteamBottle: Sendable {
         self.session = session
         self.paths = paths
         self.kind = kind
+        self.arm64Runtime = arm64Runtime
         self.environment = environment
         self.coreFontDigests = coreFontDigests
         self.d3dCabDigests = d3dCabDigests
     }
 
-    // The bottle's paths.
-    private var prefixDir: URL { paths.steamBottleRoot(kind) }
-    private var clientDir: URL { paths.steamBottleClientDir(kind) }
-    private var exe: URL { paths.steamBottleExe(kind) }
-    private var cefDir: URL { paths.steamBottleCEFDir(kind) }
-    private var log: URL { paths.steamBottleLog(kind) }
+    // The bottle's paths. The ARM64 bottle has the same layout under its own root.
+    private var prefixDir: URL {
+        arm64Runtime.map { paths.steamBottleARM64(runtime: $0) } ?? paths.steamBottleRoot(kind)
+    }
+    private var clientDir: URL {
+        arm64Runtime.map { Self.arm64ClientDir(paths: paths, runtime: $0) } ?? paths.steamBottleClientDir(kind)
+    }
+
+    /// The Steam client's folder in the ARM64 Wine's bottle (`AppPaths.steamBottleARM64(runtime:)`).
+    static func arm64ClientDir(paths: AppPaths, runtime: String) -> URL {
+        paths.steamBottleARM64(runtime: runtime).appendingPathComponent("drive_c/Program Files (x86)/Steam", isDirectory: true)
+    }
+    private var exe: URL { clientDir.appendingPathComponent("steam.exe") }
+    private var cefDir: URL { clientDir.appendingPathComponent("bin/cef") }
+    private var log: URL { arm64Runtime == nil ? paths.steamBottleLog(kind) : paths.steamBottleARM64Log }
 
     public enum BottleError: Error, Sendable, Equatable {
         case wineNotConfigured
@@ -68,6 +82,8 @@ public struct SteamBottle: Sendable {
 
     /// The bottle's Wine prefix.
     public var prefix: URL { prefixDir }
+    /// The bottle's client log (Settings → Bottle log).
+    public var logURL: URL { log }
 
     /// Steam is installed in the bottle once `steam.exe` exists.
     public var isSteamInstalled: Bool { fileManager.fileExists(atPath: exe.path) }
@@ -82,7 +98,9 @@ public struct SteamBottle: Sendable {
     /// done" — the warm-up ALSO waits for `isUpdateCommitted()` before shutting Steam down, or the
     /// incomplete update rolls back.
     var isClientFullyDownloaded: Bool {
-        Self.hasWarmedClient(paths: paths, fileManager: fileManager)
+        // This bottle's own client dir — the ARM64 bottle's too (it once read the Intel bottle's, so a warmed Intel
+        // client made a fresh ARM64 setup skip its warm-up).
+        Self.hasWarmedClient(clientDir: clientDir, fileManager: fileManager)
     }
 
     /// Whether the bottle has a WARMED Steam client on disk — steamui.dll AND a CEF steamwebhelper.exe —
@@ -94,9 +112,13 @@ public struct SteamBottle: Sendable {
         paths: AppPaths, kind: AppPaths.SteamBottleKind = .standard,
         fileManager: FileManager = .default
     ) -> Bool {
-        let client = paths.steamBottleClientDir(kind)
+        hasWarmedClient(clientDir: paths.steamBottleClientDir(kind), fileManager: fileManager)
+    }
+
+    /// `hasWarmedClient` for the Steam client in `clientDir` (`…/Program Files (x86)/Steam`).
+    static func hasWarmedClient(clientDir client: URL, fileManager: FileManager = .default) -> Bool {
         guard fileManager.fileExists(atPath: client.appendingPathComponent("steamui.dll").path) else { return false }
-        let cef = paths.steamBottleCEFDir(kind)
+        let cef = client.appendingPathComponent("bin/cef")
         let dirs = (try? fileManager.contentsOfDirectory(at: cef, includingPropertiesForKeys: nil)) ?? []
         return dirs.contains { fileManager.fileExists(atPath: $0.appendingPathComponent("steamwebhelper.exe").path) }
     }
@@ -113,9 +135,31 @@ public struct SteamBottle: Sendable {
     /// after downloading, extracting, and committing the NTFS transaction (verified in a real run) — that's
     /// the definitive "the client is installed" signal the warm-up waits for before shutting Steam down;
     /// interrupting any EARLIER rolls the half-applied update all the way back.
-    func isUpdateCommitted() -> Bool {
-        guard let text = try? String(contentsOf: log, encoding: .utf8) else { return false }
-        return text.contains("Update complete")
+    ///
+    /// `Update complete` is English only, though: an Italian client logs "Aggiornamento completato" there, so on a Mac
+    /// set to Italian the warm-up waited out its 20 minutes over a committed client (measured 2026-12-24, a fresh
+    /// ARM64 bottle — and the console copy in Silo's log had stopped mid-download anyway). Steam's own
+    /// `bootstrap_log.txt` is read too, for its `Committing NTFS transaction` line — English in every language (see
+    /// `lastUpdateRestart`) — when dated from `since` on: that file outlives every run.
+    func isUpdateCommitted(since start: Date? = nil) -> Bool {
+        if let text = try? String(contentsOf: log, encoding: .utf8), text.contains("Update complete") { return true }
+        guard let start, let text = try? String(contentsOf: bootstrapLog, encoding: .utf8),
+              let commit = Self.lastCommit(bootstrapLog: text) else { return false }
+        return commit >= start.addingTimeInterval(-5)   // the log's times are whole seconds
+    }
+
+    /// Pure: when Steam last committed a client update, from its bootstrap log; nil without one.
+    static func lastCommit(bootstrapLog text: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        var commit: Date?
+        for line in text.split(whereSeparator: \.isNewline) where line.contains("Committing NTFS transaction") {
+            guard line.hasPrefix("["), line.count > 21,
+                  let date = formatter.date(from: String(line.dropFirst().prefix(19))) else { continue }
+            commit = date
+        }
+        return commit
     }
 
     // MARK: - Provision + install
@@ -720,10 +764,14 @@ public struct SteamBottle: Sendable {
     ///   handed to the host and Steam's window carries the host's name and icon.
     @discardableResult
     public func launchSteam(wine: URL?, desktopGeometry: String? = nil,
-                            altLoaderSocket: URL? = nil) async throws -> Int32 {
+                            altLoaderSocket: URL? = nil, arm64: ARM64Launch? = nil) async throws -> Int32 {
         guard let wine else { throw BottleError.wineNotConfigured }
         let geometry = desktopGeometry.flatMap { $0.isEmpty ? nil : $0 } ?? Self.desktopGeometry
-        let args = ["explorer", "/desktop=Silo,\(geometry)", exe.path]
+        // On an ARM64 Wine the client runs rootless, as CrossOver runs Steam: its own `winemac.drv` paints CEF without
+        // a virtual desktop, and a game started from Silo next to a client in one (measured 2026-12-24, Spider-Man on
+        // CrossOver Preview 41531) came up as an ordinary window pushed under the menu bar — no full screen, the
+        // Window menu's full-screen items disabled — while the same game without that client went full screen.
+        let args = (arm64 == nil ? ["explorer", "/desktop=Silo,\(geometry)"] : []) + [exe.path]
             + Self.cefRenderArgs
         var env = steamEnvironment(wine: wine)
         if let altLoaderSocket {
@@ -732,9 +780,32 @@ public struct SteamBottle: Sendable {
             // `chdir`s here instead of staying in LaunchServices' `/`.
             env["SILO_HOST_CWD"] = clientDir.path
         }
+        if let arm64 {
+            if let value = arm64.emulator.cxValue { env["CX_X86_EMULATOR"] = value }
+            // As measured (2026-12-23): should Wine still find its prefix update pending, it must not stop on the
+            // Mono/Gecko prompts under Steam. `SteamClientARM64.prepareBottle` normally ran it already.
+            env["WINEDLLOVERRIDES"] = Silo.winePrefixInitOverrides
+            if arm64.emulator.needs4KPages {
+                return try await runner.spawnDetached4KPages(
+                    executable: arm64.loader, arguments: args,
+                    environment: env, currentDirectory: clientDir, logURL: log)
+            }
+        }
         return try await runner.spawnDetached(
-            executable: wine, arguments: args,
+            executable: arm64?.loader ?? wine, arguments: args,
             environment: env, currentDirectory: clientDir, logURL: log)
+    }
+
+    /// How the client starts on an imported ARM64 Wine (`SteamClientARM64`): exec'd by the loader in its "Steam"
+    /// copy of `wine.app` (its Dock name and icon — the alt-loader host is x86_64 and can't serve it), under the
+    /// chosen x86 emulator; CrossArchitecture also needs 4 KB pages.
+    public struct ARM64Launch: Sendable, Equatable {
+        public let loader: URL
+        public let emulator: X86Emulator
+        public init(loader: URL, emulator: X86Emulator) {
+            self.loader = loader
+            self.emulator = emulator
+        }
     }
 
     // MARK: - Steam client host (alt loader)
@@ -790,14 +861,25 @@ public struct SteamBottle: Sendable {
     ///   UI and pops the "failed to load steamui.dll" FATAL dialog before quitting. Dropping them lets Steam
     ///   verify → download → repair → install in ONE clean launch, no dialog.
     /// The download needs no window; Steam still registers its `ActiveProcess` pid regardless.
+    /// On an ARM64 Wine (`arm64`) it starts the way `launchSteam` does there: from the "Steam" copy's loader, under
+    /// the client's x86 emulator.
     @discardableResult
-    func launchForUpdate(wine: URL?) async throws -> Int32 {
+    func launchForUpdate(wine: URL?, arm64: ARM64Launch? = nil) async throws -> Int32 {
         guard let wine else { throw BottleError.wineNotConfigured }
         let args = [exe.path] + Self.cefRenderArgs.filter { $0 != "-noverifyfiles" && $0 != "-norepairfiles" }
+        var env = steamEnvironment(wine: wine)
+        if let arm64 {
+            if let value = arm64.emulator.cxValue { env["CX_X86_EMULATOR"] = value }
+            env["WINEDLLOVERRIDES"] = Silo.winePrefixInitOverrides
+            if arm64.emulator.needs4KPages {
+                return try await runner.spawnDetached4KPages(
+                    executable: arm64.loader, arguments: args,
+                    environment: env, currentDirectory: clientDir, logURL: log)
+            }
+        }
         return try await runner.spawnDetached(
-            executable: wine, arguments: args,
-            environment: steamEnvironment(wine: wine),
-            currentDirectory: clientDir, logURL: log)
+            executable: arm64?.loader ?? wine, arguments: args,
+            environment: env, currentDirectory: clientDir, logURL: log)
     }
 
     /// Force-kill every Steam process in this bottle (`wine taskkill /F` on steamwebhelper.exe + steam.exe).
@@ -811,6 +893,16 @@ public struct SteamBottle: Sendable {
             _ = try? await runner.run(
                 executable: wine, arguments: ["taskkill", "/F", "/IM", image],
                 environment: steamEnvironment(wine: wine), currentDirectory: clientDir)
+        }
+    }
+
+    /// Stop every process in the bottle (`wineserver -k`) and wait for its wineserver to exit (`-w`) — for a client
+    /// `taskkill` can't reach: the ARM64 Wine's hung bootstrapper (`SteamClientSession.warmUpUpdate`).
+    func stopWineServer(wine: URL) async {
+        let server = WineRuntimeLayout(wineBinary: wine).wineserver
+        for argument in ["-k", "-w"] {
+            _ = try? await runner.run(executable: server, arguments: [argument], environment: steamEnvironment(wine: wine),
+                                      currentDirectory: prefixDir)
         }
     }
 

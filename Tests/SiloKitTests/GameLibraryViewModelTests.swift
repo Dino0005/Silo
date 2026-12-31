@@ -560,6 +560,45 @@ struct GameLibraryViewModelTests {
         #expect(!fake.invocations.contains { $0.detached })   // nothing spawned (not even Steam)
     }
 
+    @Test("A manual game's Wine tools and Run Program use its own Wine and that Wine's copy of its bottle")
+    func manualToolsUseGameWine() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (vm, fake, paths) = make(tmp)
+        try installSteam(paths)
+        await vm.load()
+        // A second (Intel) Wine installed next to the default one.
+        let other = try tmp.write("Silo/Runtimes/wine-other/bin/wine64", "WINE")
+        let exe = try tmp.write("Games/Cool/Cool.exe", "MZ")
+        // A game sharing an installer's bottle: the tools must open THAT bottle, not one named after the game.
+        let shared = UUID()
+        var game = try #require(await vm.addManualGame(bottleID: shared, name: "Cool", executable: exe))
+        game.wineRuntimeName = "wine-other"
+        let copy = paths.manualBottle(shared, wine: "wine-other").path
+
+        await vm.openManualWinecfg(game)
+        let tool = try #require(fake.invocations.last { $0.detached && $0.arguments == ["winecfg"] })
+        #expect(tool.executable.path == other.path)
+        #expect(tool.environment["WINEPREFIX"] == copy)
+
+        await vm.openManualGameControllers(game)
+        let joy = try #require(fake.invocations.last { $0.detached && $0.arguments == ["control", "joy.cpl"] })
+        #expect(joy.executable.path == other.path)
+        #expect(joy.environment["WINEPREFIX"] == copy)
+
+        let setup = try tmp.write("Games/Cool/setup.exe", "MZ")
+        await vm.runProgram(setup, for: game)
+        let run = try #require(fake.invocations.last { !$0.detached && $0.arguments.first == setup.path })
+        #expect(run.executable.path == other.path)
+        #expect(run.environment["WINEPREFIX"] == copy)
+
+        // On the default Wine they open the normal bottle, as before.
+        game.wineRuntimeName = nil
+        await vm.openManualWinecfg(game)
+        let plain = try #require(fake.invocations.last { $0.detached && $0.arguments == ["winecfg"] })
+        #expect(plain.executable.path == "/w/wine64")
+        #expect(plain.environment["WINEPREFIX"] == paths.manualBottle(shared).path)
+    }
+
     @Test("manual games: add provisions an isolated bottle, play runs in it, remove deletes it")
     func manualGameLifecycle() async throws {
         let tmp = try TempDir(); defer { tmp.cleanup() }
@@ -591,6 +630,25 @@ struct GameLibraryViewModelTests {
         await vm.removeManual(game)
         #expect(vm.manualGames.isEmpty)
         #expect(vm.loadState == .empty)                  // empty again once both lists are empty
+    }
+
+    @Test("removeManual deletes the game's own copies of ARM64 Wines, and only those")
+    func removeManualDeletesARM64Copies() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (vm, _, paths) = make(tmp)
+        let exe = try tmp.write("Games/Cool/Cool.exe", "MZ")
+        let game = try #require(await vm.addManualGame(name: "Cool Game", executable: exe))
+        let mine = ARM64GameApp.directory(runtimesARM64Dir: paths.runtimesARM64Dir, runtime: "wine-arm",
+                                          gameID: game.id.uuidString)
+        let other = ARM64GameApp.directory(runtimesARM64Dir: paths.runtimesARM64Dir, runtime: "wine-arm",
+                                           gameID: UUID().uuidString)
+        for dir in [mine, other] {
+            try FileManager.default.createDirectory(at: dir.appendingPathComponent("lib/wine"),
+                                                    withIntermediateDirectories: true)
+        }
+        await vm.removeManual(game)
+        #expect(!FileManager.default.fileExists(atPath: mine.path))
+        #expect(FileManager.default.fileExists(atPath: other.path))
     }
 
     @Test("discardManualBottle deletes a provisioned-but-unsaved bottle (Add sheet cancel)")

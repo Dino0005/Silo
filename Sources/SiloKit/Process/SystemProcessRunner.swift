@@ -69,7 +69,66 @@ public struct SystemProcessRunner: ProcessRunning {
         }
     }
 
+    public func spawnDetached4KPages(executable: URL, arguments: [String], environment: [String: String],
+                                     currentDirectory: URL?, logURL: URL) async throws -> Int32 {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    continuation.resume(returning: try Self.spawn4KPages(
+                        executable: executable, arguments: arguments, environment: environment,
+                        currentDirectory: currentDirectory, logURL: logURL))
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
     public struct SpawnFailure: Error, Equatable { public let code: Int32 }
+
+    /// posix_spawn with `posix_spawnattr_set_4k_page_size_np` (macOS 26+), otherwise like `spawnSync`: same
+    /// environment, output appended to the log, no new session. Children Wine starts keep running fine under
+    /// CrossArchitecture (measured 2026-12-20), so only the first process needs the attribute.
+    private static func spawn4KPages(executable: URL, arguments: [String], environment: [String: String],
+                                     currentDirectory: URL?, logURL: URL) throws -> Int32 {
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if !fileManager.fileExists(atPath: logURL.path) { fileManager.createFile(atPath: logURL.path, contents: nil) }
+
+        var attributes = posix_spawnattr_t(nil as OpaquePointer?)
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        guard #available(macOS 26.0, *) else { throw SpawnFailure(code: ENOTSUP) }
+        let pages = posix_spawnattr_set_4k_page_size_np(&attributes)
+        guard pages == 0 else { throw SpawnFailure(code: pages) }
+
+        var actions = posix_spawn_file_actions_t(nil as OpaquePointer?)
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_addopen(&actions, 1, logURL.path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
+        posix_spawn_file_actions_adddup2(&actions, 1, 2)
+        if let currentDirectory { posix_spawn_file_actions_addchdir_np(&actions, currentDirectory.path) }
+
+        let argv = ([executable.path] + arguments).map { strdup($0) } + [nil]
+        let envp = mergedEnvironment(environment).map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer { (argv + envp).forEach { free($0) } }
+        var pid: pid_t = 0
+        let status = posix_spawn(&pid, executable.path, &actions, &attributes, argv, envp)
+        guard status == 0 else { throw SpawnFailure(code: status) }
+        reapWhenDone(pid)
+        return pid
+    }
+
+    /// Collects a posix_spawn'd child's exit status once it ends. Without it the child stays a zombie, which
+    /// `isRunning`'s `kill(pid, 0)` still sees as alive — a launcher waiting for the game then never returns
+    /// (measured 2026-12-21: Spider-Man on CrossArchitecture). `Foundation.Process` reaps its own children.
+    static func reapWhenDone(_ pid: pid_t) {
+        Thread.detachNewThread {
+            var status: Int32 = 0
+            while waitpid(pid, &status, 0) == -1 && errno == EINTR {}
+        }
+    }
 
     /// posix_spawn in a new session with `responsibility_spawnattrs_setdisclaim` (libsystem, not in the public
     /// headers — looked up at run time; without it the child is spawned as before).

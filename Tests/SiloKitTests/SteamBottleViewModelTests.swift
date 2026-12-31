@@ -54,6 +54,8 @@ struct SteamBottleViewModelTests {
         vm.updateWine(URL(fileURLWithPath: "/w/wine64"))
         await vm.setUp()
         #expect(vm.steamInstalled && hooked.value)
+        // Steam is there, so its installer isn't fetched again.
+        #expect(!FileManager.default.fileExists(atPath: paths.steamBottle.appendingPathComponent("SteamSetup.exe").path))
     }
 
     @Test("canSetUp is gated on a configured wine binary")

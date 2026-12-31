@@ -32,6 +32,37 @@ public actor RuntimeManager {
         /// The release name/tag couldn't be reduced to a safe single path component (path-traversal
         /// attempt, e.g. a release literally named `../../evil`). See `safeRuntimeComponent`.
         case unsafeRuntimeName(String)
+        /// A bottle made for the Wine being removed is running (its wineserver is up): nothing was removed.
+        case bottleInUse(String)
+    }
+
+    /// The bottles that exist only for the Wine `name`, so they go with it: Windows Steam's bottle on that ARM64 Wine
+    /// (`steamBottleARM64`), the bottle of games launched from Steam for macOS on it (`NativeSteamARM64`) and its Media
+    /// Foundation twin, and every manual game's own copy for it (`<id>@<name>`). Left behind, they were never opened
+    /// again — the 41428 Preview's came to 9 GB (2026-12-24). A bottle shared across Wines (the Steam bottle, a manual game's own) is never here.
+    static func bottles(ofWine name: String, paths: AppPaths, fileManager: FileManager = .default) -> [URL] {
+        let manual = ((try? fileManager.contentsOfDirectory(atPath: paths.manualBottlesDir.path)) ?? [])
+            .filter { $0.hasSuffix("@\(name)") }
+            .sorted()
+            .map { paths.manualBottlesDir.appendingPathComponent($0, isDirectory: true) }
+        let steam = [paths.steamBottleARM64(runtime: name), paths.nativeSteamBottleARM64(runtime: name),
+                     paths.nativeSteamBottleARM64MF(runtime: name)]
+        return (steam + manual).filter { fileManager.fileExists(atPath: $0.path) }
+    }
+
+    /// `bottles(ofWine:)` for this manager's paths.
+    public func bottlesOwned(byWine name: String) -> [URL] {
+        guard let safe = Self.safeRuntimeComponent(name) else { return [] }
+        return Self.bottles(ofWine: safe, paths: paths, fileManager: fileManager)
+    }
+
+    /// Delete `bottles(ofWine:)` — all or none: refused while any of them runs.
+    private func removeBottles(ofWine name: String) throws {
+        let bottles = Self.bottles(ofWine: name, paths: paths, fileManager: fileManager)
+        if let live = bottles.first(where: { WineServerProbe.isLive(prefix: $0, fileManager: fileManager) }) {
+            throw RuntimeError.bottleInUse(live.lastPathComponent)
+        }
+        for bottle in bottles { try fileManager.removeItem(at: bottle) }
     }
 
     /// A release tag is a flat label, never a path. Reduce it to a single safe path component
@@ -46,9 +77,33 @@ public actor RuntimeManager {
     /// Install one of CrossOver's runtimes into `Runtimes/`, returning its name.
     @discardableResult
     public func importFromCrossOver(
-        _ component: CrossOverWineImporter.Component
+        _ component: CrossOverWineImporter.Component,
+        from appPath: String = CrossOverWineImporter.defaultAppPath
     ) async throws -> String {
-        try await CrossOverWineImporter(runner: runner).install(component, into: paths.runtimesDir)
+        let into = component == .wineARM64 ? paths.runtimesARM64Dir : paths.runtimesDir
+        return try await CrossOverWineImporter(runner: runner).install(component, from: appPath, into: into)
+    }
+
+    /// The ARM64 Wine trees imported so far (`AppPaths.runtimesARM64Dir`), newest name first.
+    public func installedARM64Wine() -> [String] { Self.installedARM64Wine(in: paths.runtimesARM64Dir) }
+
+    /// The imported ARM64 Wines in `dir` (`AppPaths.runtimesARM64Dir`), newest name first; also read by the guard.
+    public static func installedARM64Wine(in dir: URL) -> [String] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        return names.filter { !$0.hasPrefix(".") }.sorted(by: >)
+    }
+
+    /// Remove an imported ARM64 Wine, the per-game copies derived from it (`.games/<name>`, a clone of the Wine per
+    /// game — dead weight once the Wine is gone) and the bottles made only for it (`bottles(ofWine:)`; the caller
+    /// asks first, they hold that Wine's Steam sign-in and the saves of games played there).
+    public func removeARM64(name: String) throws {
+        let safe = try Self.requireSafeComponent(name)
+        try removeBottles(ofWine: safe)
+        let dir = paths.runtimesARM64Dir.appendingPathComponent(safe, isDirectory: true)
+        if fileManager.fileExists(atPath: dir.path) { try fileManager.removeItem(at: dir) }
+        let copies = paths.runtimesARM64Dir.appendingPathComponent(".games", isDirectory: true)
+            .appendingPathComponent(safe, isDirectory: true)
+        if fileManager.fileExists(atPath: copies.path) { try fileManager.removeItem(at: copies) }
     }
 
     /// Add the libav + matroska add-on (`GStreamerAddOn`) to an installed runtime in CrossOver's lib64 layout —
@@ -78,6 +133,58 @@ public actor RuntimeManager {
         guard let package = GStreamerAddOn.packageRoot(in: extracted) else { throw GStreamerAddOn.AddOnError.badPackage }
         try GStreamerAddOn.merge(package: package, intoRuntime: runtime, runtimeMinor: minor)
         return release.tagName
+    }
+
+    /// The ARM64 Wines' Steam bridge (`ARM64SteamBridge`).
+    public var arm64BridgeDir: URL { paths.runtimesARM64Dir.appendingPathComponent(".bridge", isDirectory: true) }
+
+    /// Install the ARM64 Wines' Steam bridge from `repo`, or update it when the published package changed (its
+    /// `.sha256` differs from the installed one's). Verified like a runtime (`install`), checked for
+    /// `ARM64SteamBridge.requiredFiles`, then swapped in whole. - Returns: the release tag when it was installed now,
+    /// nil when already current.
+    @discardableResult
+    public func updateARM64Bridge(repo: String, requireDigest: Bool, preferringTag: String?) async throws -> String? {
+        var found: (release: GitHubRelease, asset: GitHubRelease.Asset)?
+        for page in 1...5 {   // the Wine release sits among the app's own and the other runtimes' (availableReleases)
+            let batch: [GitHubRelease]
+            do { batch = try await availableReleases(repo: repo, limit: 30, page: page) } catch {
+                if found != nil { break } else { throw error }   // a later page failing keeps the newest found
+            }
+            if let hit = ARM64SteamBridge.release(in: batch, preferring: preferringTag), found == nil
+                || hit.release.tagName == preferringTag { found = hit }
+            if found?.release.tagName == preferringTag || (found != nil && preferringTag == nil) || batch.count < 30 { break }
+        }
+        guard let found else { throw ARM64SteamBridge.Failure.notPublished }
+
+        let marker = arm64BridgeDir.appendingPathComponent(ARM64SteamBridge.digestFile)
+        let published = await expectedSHA256(for: found.asset.browserDownloadUrl)
+        let installed = (try? String(contentsOf: marker, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let published, published == installed,
+           ARM64SteamBridge.missingFiles(in: arm64BridgeDir, fileManager: fileManager).isEmpty {
+            return nil
+        }
+
+        let scratch = ".arm64-bridge-download"
+        try await install(name: scratch, from: found.asset.browserDownloadUrl, requireDigest: requireDigest)
+        let extracted = paths.runtimesDir.appendingPathComponent(scratch, isDirectory: true)
+        defer { try? fileManager.removeItem(at: extracted) }
+        let missing = ARM64SteamBridge.missingFiles(in: extracted, fileManager: fileManager)
+        guard missing.isEmpty else { throw ARM64SteamBridge.Failure.incomplete(missing) }
+        if let published { try Data(published.utf8).write(to: extracted.appendingPathComponent(ARM64SteamBridge.digestFile)) }
+
+        // Swapped in whole: never a mix of two builds' halves (the DLL and the .so come from one lsteamclient).
+        try fileManager.createDirectory(at: paths.runtimesARM64Dir, withIntermediateDirectories: true)
+        let previous = paths.runtimesARM64Dir.appendingPathComponent(".bridge.previous", isDirectory: true)
+        try? fileManager.removeItem(at: previous)
+        if fileManager.fileExists(atPath: arm64BridgeDir.path) { try fileManager.moveItem(at: arm64BridgeDir, to: previous) }
+        do {
+            try fileManager.moveItem(at: extracted, to: arm64BridgeDir)
+        } catch {
+            if fileManager.fileExists(atPath: previous.path) { try? fileManager.moveItem(at: previous, to: arm64BridgeDir) }
+            throw error
+        }
+        try? fileManager.removeItem(at: previous)
+        return found.release.tagName
     }
 
     /// The latest `limit` releases of `repo` (newest first) — for the Heroic-style Wine list.
@@ -356,6 +463,8 @@ public actor RuntimeManager {
     /// untouched, so a clone whose base was removed can never be re-adopted — leaving it behind is
     /// permanent dead weight. (A launch re-derives a fresh clone from whatever base is current.)
     public func remove(name: String) throws {
+        // A manual game's own copy for this Wine (`bottles(ofWine:)`) goes with it — an Intel Wine has no other.
+        try removeBottles(ofWine: try Self.requireSafeComponent(name))
         let dir = paths.runtimesDir.appendingPathComponent(name, isDirectory: true)
         if fileManager.fileExists(atPath: dir.path) { try fileManager.removeItem(at: dir) }
         for backend in GraphicsBackend.allCases where backend != .gptk {

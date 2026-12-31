@@ -10,6 +10,23 @@ the commit message says why.
 
 ## Unreleased
 
+### Added
+- **Wine from CrossOver Preview.** *Settings → Wine* imports the Wine of an installed CrossOver Preview as well as
+  CrossOver's, from your own licensed copy (a licence notice comes before every import). Its Intel Wine works like
+  the CrossOver one; its GStreamer 1.28.4 gets its own libav add-on, so game videos play.
+- **ARM64 Wine (experimental), from CrossOver Preview.** A game can run on CrossOver Preview's ARM64 Wine instead of
+  the Intel one, chosen per game: in a manual game's settings, and for a game from Steam for macOS in its game
+  settings and on Steam's compatibility page. Each game picks its x86 emulator (FEX, with fast x87 math for 32-bit
+  games, or Apple's CrossArchitecture) and runs in its own copy of the Wine app, with the game's name and icon and a
+  single Dock tile. DXMT games use Silo's own DXMT build for arm64 (64- and 32-bit) or the Wine's, with MetalFX and
+  DLSS; games from Steam for macOS reach Steam through Valve's signed `steamclient64.dll` and Silo's ARM64 Steam
+  bridge (downloaded with the Wine release), and those that need Media Foundation get a bottle of their own. Windows
+  Steam can also run on the ARM64 Wine, in its own bottle cloned from the Intel one, and its games follow it there.
+  ARM64 games keep the display awake and get the same display-mode emulation as Intel ones; the DualSense options and
+  Silo's pipeline cache, which need Silo's own Wine modules, are greyed out with a note.
+- **Manual games: a Wine per game.** A manual game can use any installed Wine, and its Wine tools and *Run Program*
+  use that Wine and the game's bottle. Removing a game or a Wine also removes the copies and bottles made only for it.
+
 ### Fixed
 - **Settings → Wine and Settings → DXMT download the right package again.** The Wine and DXMT releases now also carry
   packages for ARM64 Wines, and Silo took the first archive of a release, which by name could be the ARM64 one. Silo
@@ -36,6 +53,11 @@ the commit message says why.
   its USB audio function, which Wine did not list, so they played every vibration through the Mac's speakers and
   left the pad still. Wine now lists one for each USB output, the DualSense's included over Bluetooth (patch 0061).
   Re-download Wine (*Settings → Wine*: remove, then install again) to get it.
+- **Stop All Bottle Processes** ends each bottle through its own Wine's wineserver, then whatever is left, including
+  processes a crashed wineserver left behind.
+- **"Launching…" lasts until the game's window is on screen**, and a play date just stamped reads "now".
+- **The Steam logo in the toolbar fades with the window** when Silo is not the active app, like the buttons next to
+  it; it has a faint ring, and its loading animation keeps the button's width.
 
 ### Changed
 - **God of War on DXMT is faster with upscaling on.** Its shaders were compiled without fast math to keep the

@@ -11,14 +11,19 @@ public struct SharedSaveLinker: Sendable {
 
     public init() {}
 
+    /// The profiles under `drive_c/users` that are not a user's (compared lowercased).
+    static let notUsers: Set<String> = ["public", "default", "default user", "all users"]
+
     /// The Windows user directory inside a prefix — DISCOVERED, never assumed. Wine names it after whoever
     /// booted the prefix: `crossover` for a CrossOver-derived runtime, the macOS user name for a plain Wine
     /// build, so hard-coding either one breaks the moment the runtime changes. `Public` is Windows' shared
-    /// profile, not a user. Returns nil if the prefix has no user profile yet (never booted).
+    /// profile and `Default` its template for new users (CrossOver 27's ARM64 Wine creates one, which sorts before
+    /// `crossover`: links went there and the games wrote a separate copy, measured 2026-12-27), so neither is a user.
+    /// Returns nil if the prefix has no user profile yet (never booted).
     public func windowsUserDir(inPrefix prefix: URL) -> URL? {
         let users = prefix.appendingPathComponent("drive_c/users", isDirectory: true)
         let names = ((try? fileManager.contentsOfDirectory(atPath: users.path)) ?? [])
-            .filter { $0 != "Public" && !$0.hasPrefix(".") }
+            .filter { !Self.notUsers.contains($0.lowercased()) && !$0.hasPrefix(".") }
             .sorted()
         guard let name = names.first else { return nil }
         return users.appendingPathComponent(name, isDirectory: true)

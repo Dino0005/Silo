@@ -235,6 +235,18 @@ public struct LaunchOrchestrator: Sendable {
                 }
             }
             environment["WINEDLLOVERRIDES"] = mergeOverride(overrides, config.envFlags.extra["WINEDLLOVERRIDES"])
+        } else if graphics == .dxmt, config.envFlags.metalFX {
+            // DXMT that the Wine brings itself (an imported ARM64 Wine, `BackendConfig.usingARM64Wine`: no overlay,
+            // so the block above is skipped). Its DXMT reads the same switch — CrossOver Preview 27's has it — and
+            // MetalFX's spatial upscale of the swapchain is the option's meaning there. Without this the option did
+            // nothing on ARM64 (measured 2026-12-20, Batman: no MetalFX in the HUD). A game that ships DLSS gets it on
+            // that DXMT's own `nvapi64`/`nvngx`, as on Intel (God of War, 2026-12-25: no DLSS offered without it).
+            if dxmtDLSS {
+                environment["WINEDLLOVERRIDES"] = mergeOverride("nvapi64,nvngx=b", environment["WINEDLLOVERRIDES"])
+                environment["DXMT_ENABLE_NVEXT"] = "1"
+            } else {
+                environment["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "1"
+            }
         }
 
         // The hand-over socket for the alt-loader host (`AltLoaderSession`): Wine's `send_to_cx_loader`
@@ -330,14 +342,21 @@ public struct LaunchOrchestrator: Sendable {
 
     /// Whether the installed DXMT was built with its NVIDIA extensions (`nvapi64` + `nvngx`, DLSS → MetalFX),
     /// read from its module dir.
-    static func dxmtShipsNVIDIAExtensions(_ backend: BackendConfig) -> Bool {
-        guard let lib = backend.libDir(for: .dxmt) else { return false }
+    /// With no DXMT overlay, `wine`'s own DXMT is read instead — an imported ARM64 Wine's (`lib/dxmt/aarch64-windows`,
+    /// CrossOver's, which reads `DXMT_ENABLE_NVEXT` too).
+    static func dxmtShipsNVIDIAExtensions(_ backend: BackendConfig, wine: URL? = nil) -> Bool {
+        let lib = backend.libDir(for: .dxmt) ?? wine.map {
+            WineRuntimeLayout(wineBinary: $0).root.appendingPathComponent(arm64DXMTModulesDir, isDirectory: true)
+        }
+        guard let lib else { return false }
         return FileManager.default.fileExists(atPath: lib.appendingPathComponent("nvngx.dll").path)
     }
 
+    static let arm64DXMTModulesDir = "lib/dxmt/aarch64-windows"
+
     /// `makePlan`'s `dxmtDLSS`: the installed DXMT can serve DLSS and the game ships it (`DLSSDetector`).
-    static func dxmtDLSS(backend: BackendConfig, gameExe: URL) -> Bool {
-        dxmtShipsNVIDIAExtensions(backend) && DLSSDetector.gameShipsDLSS(exe: gameExe)
+    static func dxmtDLSS(backend: BackendConfig, wine: URL? = nil, gameExe: URL) -> Bool {
+        dxmtShipsNVIDIAExtensions(backend, wine: wine) && DLSSDetector.gameShipsDLSS(exe: gameExe)
     }
 
     // MARK: - Full pipeline
@@ -357,7 +376,8 @@ public struct LaunchOrchestrator: Sendable {
         graphics: GraphicsBackend, wine: URL? = nil, prefix: URL, logURL: URL,
         gameExe: URL? = nil, desktopGeometry: String? = nil,
         altLoaderSocket: URL? = nil, altLoaderTarget: AltLoaderSession.Target? = nil,
-        steamBridge: NativeSteamBridge? = nil, sharedBottle: Bool = true
+        steamBridge: NativeSteamBridge? = nil, sharedBottle: Bool = true,
+        spawnExecutable: URL? = nil, fourKPages: Bool = false
     ) async throws -> Int32 {
         guard let launchWine = wine ?? backend.wineBinaryPath else { throw LaunchError.wineNotConfigured }
         // The game's default for "DEP from the game's executable" resolved here, so the plan and the host both get it.
@@ -369,7 +389,8 @@ public struct LaunchOrchestrator: Sendable {
         let gameExe = try gameExe ?? resolveExecutable(app: app, config: config)
         try check32BitSupported(gameExe, graphics: graphics)
         try linkGraphics(backendConfig: backend, graphics: graphics, wine: launchWine, prefix: prefix,
-                         depthFix: DepthFix.applies(config.envFlags, gameExe: gameExe))
+                         depthFix: DepthFix.applies(config.envFlags, gameExe: gameExe),
+                         realD3D11Staged: config.envFlags.extra[ARM64ProxyFixes.Module.d3d11.environmentKey] != nil)
         try presenceInstaller.apply(strategy: config.presence, appID: app.appID, gameExe: gameExe)
         // A D3DMetal bug only (the fix rides on D3D12): under DXMT the folder goes back to the game's own files.
         let fix = await spiderMan2Fix.sync(gameExe: gameExe, prefix: prefix,
@@ -392,16 +413,24 @@ public struct LaunchOrchestrator: Sendable {
                     forLauncher: gameExe, installDir: app.installURL,
                     launchExecutables: steamLaunchEntries(for: app).map(\.executable)))
         }
+        // An ARM64 game never passes through the host, whose registry import is what turns display-mode
+        // emulation on (`ModesetEmulation`) — so it is ensured here, or exclusive full screen captures the displays.
+        let modeset: String? = spawnExecutable == nil ? nil : await ModesetEmulation.ensure(
+            prefix: prefix, wine: launchWine, syncMode: sharedBottle ? .msync : config.envFlags.syncMode, runner: runner)
         let plan = try Self.makePlan(
             config: config, backend: backend, graphics: graphics, wine: launchWine,
             gameExe: gameExe, prefix: prefix, logURL: logURL, sharedBottle: sharedBottle,
             desktopGeometry: desktopGeometry,
             steamArguments: steamLaunchEntry(for: app)?.arguments ?? [],
             altLoaderSocket: socket,
-            dxmtDLSS: graphics == .dxmt && config.envFlags.metalFX && Self.dxmtDLSS(backend: backend, gameExe: gameExe),
+            dxmtDLSS: graphics == .dxmt && config.envFlags.metalFX && Self.dxmtDLSS(backend: backend, wine: launchWine, gameExe: gameExe),
             steamBridge: steamBridge, unchartedFix: uncharted.isActive, forzaHorizon6Fix: forza.isActive,
             spiderMan2FixDir: fix.isActive ? spiderMan2Fix.filesDirectory : nil)
-        return try await spawn(plan, notes: [hostNote, fix.logLine, uncharted.logLine, forza.logLine, dualSense].compactMap { $0 })
+            .spawning(spawnExecutable)   // an ARM64 Wine: the game's copy of `wine.app` (`ARM64GameApp`)
+        let pagesNote: String? = fourKPages ? "pages: 4 KB (CrossArchitecture)" : nil
+        return try await spawn(plan, notes: [hostNote, fix.logLine, uncharted.logLine, forza.logLine, dualSense,
+                                             pagesNote, modeset].compactMap { $0 },
+                               fourKPages: fourKPages, keepAwake: spawnExecutable != nil)
     }
 
     /// Prepare the alt-loader hand-over for `target`, returning the socket to publish — or `nil`, which
@@ -558,6 +587,8 @@ public struct LaunchOrchestrator: Sendable {
         _ manualGame: ManualGame, backend: BackendConfig,
         graphics: GraphicsBackend, wine: URL? = nil, prefix: URL, logURL: URL, desktopGeometry: String? = nil,
         altLoaderSocket: URL? = nil,
+        spawnExecutable: URL? = nil,
+        fourKPages: Bool = false,
         altLoaderTarget: AltLoaderSession.Target? = nil
     ) async throws -> Int32 {
         guard let launchWine = wine ?? backend.wineBinaryPath else { throw LaunchError.wineNotConfigured }
@@ -575,7 +606,8 @@ public struct LaunchOrchestrator: Sendable {
         }
         try check32BitSupported(game.executablePath, graphics: graphics)
         try linkGraphics(backendConfig: backend, graphics: graphics, wine: launchWine, prefix: prefix,
-                         depthFix: DepthFix.applies(game.envFlags, gameExe: game.executablePath))
+                         depthFix: DepthFix.applies(game.envFlags, gameExe: game.executablePath),
+                         realD3D11Staged: game.envFlags.extra[ARM64ProxyFixes.Module.d3d11.environmentKey] != nil)
         // "Disable hidraw" in the game's own bottle — before the alt loader's import, and waited out, so the game's
         // wineserver reads it when winebus starts.
         let controllers = await SteamInputControllers.apply(
@@ -591,13 +623,19 @@ public struct LaunchOrchestrator: Sendable {
                 syncMode: game.envFlags.syncMode, hostEnvironment: Self.hostEnvironment(for: game.envFlags),
                 serverEnvironment: padEnvironment)
         }
+        // As in `launchInBottle`: no host on ARM64, so display-mode emulation is ensured here.
+        let modeset: String? = spawnExecutable == nil ? nil : await ModesetEmulation.ensure(
+            prefix: prefix, wine: launchWine, syncMode: game.envFlags.syncMode, runner: runner)
         let plan = try Self.makePlan(
             config: game.gameConfig, backend: backend, graphics: graphics, wine: launchWine,
             gameExe: game.executablePath, workingDirectory: game.workingDirectory, prefix: prefix, logURL: logURL,
             sharedBottle: false, desktopGeometry: desktopGeometry, altLoaderSocket: socket,
             dxmtDLSS: graphics == .dxmt && game.envFlags.metalFX
-                && Self.dxmtDLSS(backend: backend, gameExe: game.executablePath))
-        return try await spawn(plan, notes: [hostNote, controllers, dualSense].compactMap { $0 })
+                && Self.dxmtDLSS(backend: backend, wine: launchWine, gameExe: game.executablePath))
+            .spawning(spawnExecutable)
+        let pagesNote: String? = fourKPages ? "pages: 4 KB (CrossArchitecture)" : nil
+        return try await spawn(plan, notes: [hostNote, controllers, dualSense, pagesNote, modeset].compactMap { $0 },
+                               fourKPages: fourKPages, keepAwake: spawnExecutable != nil)
     }
 
     /// Run an installer (`.exe` or `.msi`) in the bottle prefix and **WAIT for it to finish**. Unlike a game
@@ -632,12 +670,40 @@ public struct LaunchOrchestrator: Sendable {
         return result
     }
 
-    private func spawn(_ plan: LaunchPlan, notes: [String] = []) async throws -> Int32 {
-        writeLogHeader(for: plan, notes: notes)
-        return try await runner.spawnDetached(
-            executable: plan.executable, arguments: plan.arguments,
-            environment: plan.environment, currentDirectory: plan.currentDirectory, logURL: plan.logURL)
+    private func spawn(_ plan: LaunchPlan, notes: [String] = [], fourKPages: Bool = false,
+                       keepAwake: Bool = false) async throws -> Int32 {
+        writeLogHeader(for: plan, notes: notes + (keepAwake ? [Self.keepAwakeNote] : []))
+        let pid: Int32
+        if fourKPages {
+            pid = try await runner.spawnDetached4KPages(
+                executable: plan.executable, arguments: plan.arguments,
+                environment: plan.environment, currentDirectory: plan.currentDirectory, logURL: plan.logURL)
+        } else {
+            pid = try await runner.spawnDetached(
+                executable: plan.executable, arguments: plan.arguments,
+                environment: plan.environment, currentDirectory: plan.currentDirectory, logURL: plan.logURL)
+        }
+        if keepAwake { await keepDisplayAwake(whileRunning: pid, logURL: plan.logURL) }
+        return pid
     }
+
+    /// The display stays awake while an ARM64 game runs. Playing only with a controller, macOS sees no user activity
+    /// and starts the screen saver or sleeps the display mid-session. An Intel game gets this from its host
+    /// (`Scripts/altloader-host/host.c`, `keep_display_awake`), but an ARM64 game starts from its copy of `wine.app`
+    /// (`ARM64GameApp`) and never passes through the host — so Silo starts the same `caffeinate` here, bound to the
+    /// spawned loader, which becomes the game's process. `-w` makes it exit with the game by itself: no lifecycle
+    /// tracking, and it keeps working with Silo closed. Best-effort: a failure never fails the launch.
+    private func keepDisplayAwake(whileRunning pid: Int32, logURL: URL) async {
+        guard pid > 0 else { return }
+        _ = try? await runner.spawnDetached(
+            executable: Self.caffeinate, arguments: Self.keepAwakeArguments(pid: pid),
+            environment: [:], currentDirectory: nil, logURL: logURL)
+    }
+
+    static let caffeinate = URL(fileURLWithPath: "/usr/bin/caffeinate")
+    static let keepAwakeNote = "display: kept awake while the game runs (caffeinate)"
+    /// `-d` the display, `-i` idle sleep, `-w` until that process exits — the host's exact flags.
+    static func keepAwakeArguments(pid: Int32) -> [String] { ["-d", "-i", "-w", String(pid)] }
 
     /// Truncate the log and write the resolved launch context at the top (a fresh log per launch); the
     /// child's stdout/stderr then appends after it (`spawnDetached` seeks to end). Best-effort — a failed
@@ -740,9 +806,16 @@ public struct LaunchOrchestrator: Sendable {
     /// The depth fix's bottle side happens here too: Silo's d3d11 proxy goes into the prefix's system32 for a
     /// GPTK launch with the option on, and comes back out for any other launch (`syncDepthFixProxy`).
     private func linkGraphics(
-        backendConfig: BackendConfig, graphics: GraphicsBackend, wine: URL, prefix: URL, depthFix: Bool = false
+        backendConfig: BackendConfig, graphics: GraphicsBackend, wine: URL, prefix: URL, depthFix: Bool = false,
+        realD3D11Staged: Bool = false
     ) throws {
-        guard let libDir = backendConfig.libDir(for: graphics) else { return }
+        guard let libDir = backendConfig.libDir(for: graphics) else {
+            // No overlay: an unconfigured backend, or an imported ARM64 Wine. The proxy goes in only when the launch
+            // was told where the backend's own d3d11 is (`ARM64ProxyFixes`); otherwise it comes back out.
+            try linker.syncDepthFixProxy(prefix: prefix, enabled: depthFix && realD3D11Staged,
+                                         proxy: GraphicsLinker.bundledDepthFixProxy)
+            return
+        }
         switch graphics {
         case .gptk:
             try linker.overlayGPTK(wineBinary: wine, gptkLibDir: libDir)

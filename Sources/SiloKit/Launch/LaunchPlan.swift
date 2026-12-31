@@ -23,6 +23,19 @@ public struct LaunchPlan: Sendable, Equatable {
         self.logURL = logURL
     }
 
+    /// This plan exec'ing `executable` instead (nil: unchanged) — everything derived from the Wine (its root, its
+    /// modules, the environment) stays what `makePlan` worked out from `wineBinary`.
+    ///
+    /// For an ARM64 game (`ARM64GameApp`): macOS gives a process the identity of the path it was exec'd by, and
+    /// `bin/wine64` is a symlink outside any bundle — exec'd through it the game registered as "wine64" with no
+    /// bundle (measured 2026-12-20: a square "wine" Dock tile, Silo's icon in Stage Manager), while children Wine
+    /// exec'd by the real path got the game's name. The loader resolves its own path, so the root is the same.
+    public func spawning(_ executable: URL?) -> LaunchPlan {
+        guard let executable else { return self }
+        return LaunchPlan(executable: executable, arguments: arguments, environment: environment,
+                          currentDirectory: currentDirectory, logURL: logURL)
+    }
+
     /// A human-readable context block written at the very top of each launch log: the resolved wine
     /// binary, arguments, working directory, and the full Silo-set environment (sorted). Makes a
     /// black-window / "failed to initialize graphics" report self-explanatory — you see exactly what was

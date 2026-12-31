@@ -81,6 +81,33 @@ struct DXMTDLSSTests {
         #expect(!LaunchOrchestrator.dxmtShipsNVIDIAExtensions(none))
     }
 
+    @Test("An ARM64 Wine (no DXMT overlay): its own DXMT's NVIDIA extensions are read, and DLSS goes on there")
+    func arm64Wine() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let wine = try tmp.write("rt/bin/wine64", "")
+        var arm = BackendConfig(); arm.wineBinaryPath = wine
+        #expect(!LaunchOrchestrator.dxmtShipsNVIDIAExtensions(arm, wine: wine))
+        try tmp.write("rt/lib/dxmt/aarch64-windows/nvngx.dll", "PE")
+        #expect(LaunchOrchestrator.dxmtShipsNVIDIAExtensions(arm, wine: wine))
+
+        var cfg = GameConfig(appID: 220)
+        cfg.envFlags.metalFX = true
+        cfg.envFlags.depthFix = false
+        cfg.envFlags.extra = ["WINEDLLOVERRIDES": "d3d11=n,b"]
+        func plan(_ dlss: Bool) throws -> [String: String] {
+            try LaunchOrchestrator.makePlan(config: cfg, backend: arm, graphics: .dxmt, gameExe: exe, prefix: prefix,
+                                            logURL: log, dxmtDLSS: dlss).environment
+        }
+        let on = try plan(true)
+        #expect(on["DXMT_ENABLE_NVEXT"] == "1")
+        #expect(on["WINEDLLOVERRIDES"] == "nvapi64,nvngx=b;d3d11=n,b")   // the game's own entries stay last
+        #expect(on["DXMT_METALFX_SPATIAL_SWAPCHAIN"] == nil)
+        let off = try plan(false)
+        #expect(off["DXMT_ENABLE_NVEXT"] == nil)
+        #expect(off["DXMT_METALFX_SPATIAL_SWAPCHAIN"] == "1")
+        #expect(off["WINEDLLOVERRIDES"] == "d3d11=n,b")
+    }
+
     // MARK: - DLSSDetector
 
     @Test("A game ships DLSS: nvngx_dlss.dll beside the exe (God of War)")

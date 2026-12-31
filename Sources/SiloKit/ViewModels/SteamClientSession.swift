@@ -9,7 +9,8 @@ import Foundation
 @MainActor
 @Observable
 public final class SteamClientSession {
-    private let bottle: SteamBottle
+    /// The bottle this client runs in (`SteamBottleViewModel.setUp` provisions it).
+    let bottle: SteamBottle
     private let orchestrator: LaunchOrchestrator
     private var wineBinary: URL?
 
@@ -45,7 +46,26 @@ public final class SteamClientSession {
         self.bottle = bottle
         self.orchestrator = orchestrator
         self.macSteamRunning = macSteamRunning
+        self.arm64 = nil
+        self.cloner = nil
     }
+
+    /// The client of the Windows Steam bottle on an imported ARM64 Wine (`SteamClientARM64`): `bottle` is that
+    /// bottle (`SteamBottle(arm64Runtime:)`), cloned from the Intel one by `cloner` on the first start. Its Wine is
+    /// the client's own "Steam" copy of the runtime, so `updateWine` doesn't apply to it.
+    public init(arm64: SteamClientARM64, bottle: SteamBottle, cloner: BottleCloner, orchestrator: LaunchOrchestrator,
+                macSteamRunning: @escaping @MainActor () -> Bool = { false }) {
+        self.bottle = bottle
+        self.orchestrator = orchestrator
+        self.macSteamRunning = macSteamRunning
+        self.arm64 = arm64
+        self.cloner = cloner
+        self.wineBinary = arm64.wine
+    }
+
+    /// Set for the ARM64 Wine's client (see the init that takes it); nil for the Intel bottles'.
+    public let arm64: SteamClientARM64?
+    private let cloner: BottleCloner?
 
     /// Defensive teardown: cancel any in-flight launch so it can't outlive the session (a process-lifetime
     /// singleton, so this normally never fires). It deliberately does NOT stop Steam — Silo leaves the client
@@ -63,7 +83,10 @@ public final class SteamClientSession {
     /// log afresh, so a line written before it would be lost.
     private var pendingLogNote: String?
 
-    public func updateWine(_ url: URL?) { wineBinary = url }
+    public func updateWine(_ url: URL?) {
+        guard arm64 == nil else { return }   // the ARM64 client runs on its own copy (`SteamClientARM64.wine`)
+        wineBinary = url
+    }
 
     /// Whether the bottle's Steam client is up right now — detected PID-free, NOT a PID Silo tracks (Silo
     /// launches Steam detached and lets it outlive the app). Two independent signals must BOTH hold, because
@@ -181,6 +204,7 @@ public final class SteamClientSession {
     var warmUpCefSettleSeconds: Double = 6       // CEF dir set unchanged this long ⇒ client finished creating them
     var warmUpBringUpTimeout: Double = 90        // cap on the post-download client bring-up
     var warmUpForceQuitSettle: Double = 2        // pause after force-quit for the wineserver to reap the procs
+    var warmUpMaxUpdateRounds = 3                // ARM64: Steam restarts Silo does after an update (see warmUpUpdate)
 
     func warmUpUpdate(onProgress: @escaping @MainActor (WarmUpPhase) -> Void) async {
         guard let wine = wineBinary, !bottle.isClientFullyDownloaded else { return }
@@ -192,8 +216,10 @@ public final class SteamClientSession {
         try? await Task.sleep(for: .seconds(warmUpForceQuitSettle))
         onProgress(.downloading)
         bottle.resetLog()   // so `committed` reflects THIS run, not a stale marker from a prior setup
+        var started = Date()
+        var updateRounds = 0
         var elapsed = 0.0
-        var pid = try? await bottle.launchForUpdate(wine: wine)
+        var pid = try? await bottle.launchForUpdate(wine: wine, arm64: arm64?.launch)
         var relaunches = 0
         while elapsed < warmUpTimeout {
             try? await Task.sleep(for: .seconds(warmUpPollInterval))
@@ -203,8 +229,25 @@ public final class SteamClientSession {
             // complete"). Only now is it safe to shut Steam down — earlier interrupts a half-applied update
             // and Steam rolls it all back. This is the ONE reliable "done" signal (a single launch does the
             // whole download→install→commit; the files appear mid-download, so their presence alone lies).
-            if bottle.isUpdateCommitted() && bottle.isClientFullyDownloaded {
+            if bottle.isUpdateCommitted(since: started) && bottle.isClientFullyDownloaded {
                 onProgress(.finishing)
+                // On an ARM64 Wine the 32-bit bootstrapper never gets past "Update complete, starting Steam": it
+                // hangs restarting itself (measured 2026-12-24, a fresh bottle on CrossOver Preview 41531, both
+                // times — after the win32 client, then after the win64 one, which brings a 64-bit steam.exe).
+                // So Silo stops the bottle and starts Steam again itself, once per update, until steam.exe is no
+                // longer the 32-bit bootstrapper; the third start reached the login. No CEF bring-up: that is for
+                // Silo's webhelper wrapper, and an ARM64 Wine runs Steam's own webhelper.
+                if arm64 != nil {
+                    await bottle.stopWineServer(wine: wine)
+                    try? await Task.sleep(for: .seconds(warmUpForceQuitSettle))
+                    guard WindowsExecutable.is32Bit(bottle.steamExecutable), updateRounds < warmUpMaxUpdateRounds
+                    else { return }
+                    updateRounds += 1
+                    started = Date()
+                    bottle.resetLog()
+                    pid = try? await bottle.launchForUpdate(wine: wine, arm64: arm64?.launch)
+                    continue
+                }
                 // The download is committed, but the client creates its runtime CEF dir (e.g. cef.win64 —
                 // the one Steam's login UI actually uses) only on its FIRST full run, a beat AFTER the
                 // update. Shutting down + wrapping now would miss it, so the webhelper Steam runs stays
@@ -221,7 +264,7 @@ public final class SteamClientSession {
                 guard relaunches < warmUpMaxRelaunches else { break }
                 relaunches += 1
                 try? await Task.sleep(for: .seconds(3))
-                pid = try? await bottle.launchForUpdate(wine: wine)
+                pid = try? await bottle.launchForUpdate(wine: wine, arm64: arm64?.launch)
             }
         }
         // Failsafe / exhausted — best-effort. Shut down whatever's running; a partial download resumes on the
@@ -264,7 +307,7 @@ public final class SteamClientSession {
         let baseline = bottle.webHelpers().count
         // Ensure a client is up creating cef.win64 (if the updater already re-exec'd one, single-instance
         // forwarding just makes this exit — the running client is what matters, so we don't track the pid).
-        _ = try? await bottle.launchForUpdate(wine: wine)
+        _ = try? await bottle.launchForUpdate(wine: wine, arm64: arm64?.launch)
         var lastCount = baseline, stableFor = 0.0, elapsed = 0.0
         while elapsed < warmUpBringUpTimeout {
             try? await Task.sleep(for: .seconds(warmUpPollInterval)); elapsed += warmUpPollInterval
@@ -409,6 +452,7 @@ public final class SteamClientSession {
             launchError = Self.macSteamOpenMessage
             return nil
         }
+        if let arm64 { return await launchARM64(arm64) }
         do {
             var hostSocket: URL?
             if let wine = wineBinary {
@@ -422,6 +466,62 @@ public final class SteamClientSession {
         } catch {
             launchError = (error as NSError).localizedDescription
             return nil
+        }
+    }
+
+    /// `launchSteamProcess` on an ARM64 Wine: the bottle (cloned once), the client's "Steam" copy of the Wine, the
+    /// bottle's preparation (`SteamClientARM64.prepareBottle`), then Steam — no alt-loader host (it's x86_64).
+    private func launchARM64(_ arm64: SteamClientARM64) async -> Int32? {
+        do {
+            if let cloner, try await arm64.ensureBottle(cloner: cloner) {
+                appendLogNote("bottle cloned from the Intel Steam bottle")
+            }
+            let steamExe = bottle.steamExecutable
+            let wine = try await Task.detached(priority: .userInitiated) { try arm64.prepareWine(steamExe: steamExe) }.value
+            wineBinary = wine
+            for step in try await arm64.prepareBottle(wine: wine) { appendLogNote(step) }
+            try bottle.installWebHelperWrapper(wine: wine)
+            return try await bottle.launchSteam(wine: wine, desktopGeometry: ScreenGeometry.nativeResolution(),
+                                                arm64: arm64.launch)
+        } catch let failure as SteamClientARM64.Failure {
+            launchError = Self.message(for: failure)
+            return nil
+        } catch {
+            launchError = (error as NSError).localizedDescription
+            return nil
+        }
+    }
+
+    /// Setup on the ARM64 Wine (`SteamBottleViewModel.setUp`): the bottle from the Intel one when there is one to clone
+    /// (login and client come along), else left for setup to create from scratch; then the client's "Steam" copy of
+    /// the Wine, whose `bin/wine64` the setup steps run. nil for an Intel bottle's session.
+    func prepareARM64Setup() async throws -> URL? {
+        guard let arm64 else { return nil }
+        if let cloner {
+            do {
+                if try await arm64.ensureBottle(cloner: cloner) { appendLogNote("bottle cloned from the Intel Steam bottle") }
+            } catch SteamClientARM64.Failure.noBottleToClone {
+                appendLogNote("no Intel Steam bottle to clone: bottle created on \(arm64.runtime)")
+            }
+        }
+        let steamExe = bottle.steamExecutable
+        let wine = try await Task.detached(priority: .userInitiated) { try arm64.prepareWine(steamExe: steamExe) }.value
+        wineBinary = wine
+        return wine
+    }
+
+    private func appendLogNote(_ line: String) {
+        pendingLogNote = pendingLogNote.map { $0 + "; " + line } ?? line
+    }
+
+    static func message(for failure: SteamClientARM64.Failure) -> String {
+        switch failure {
+        case .noBottleToClone:
+            String(localized: "Set up Windows Steam first: Settings → Steam → Bottle setup.")
+        case .intelBottleRunning:
+            String(localized: "Windows Steam is running on the Intel Wine. Quit it first: the ARM64 Wine's Steam starts from a copy of that bottle.")
+        case .stepFailed(let step, let status):
+            String(localized: "Preparing the ARM64 Wine's Steam bottle failed (\(step), exit \(status)).")
         }
     }
 }

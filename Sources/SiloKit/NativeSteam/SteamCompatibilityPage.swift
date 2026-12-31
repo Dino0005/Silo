@@ -18,7 +18,7 @@ import Foundation
 /// gets the page with the menu disabled. A Windows-only game set to Default is mapped back to Silo by the guard.
 public enum SteamCompatibilityPage {
     /// Bumped whenever the script changes, so a running Steam gets the new one.
-    public static let version = 17
+    public static let version = 20
 
     /// JavaScript that answers whether this version of the page is live in Steam.
     public static let probe = "String(window.__siloCompat && window.__siloCompat.version === \(version) && window.__siloCompat.installed === true)"
@@ -95,6 +95,9 @@ public enum SteamCompatibilityPage {
         winOnly: 'Gioco solo per Windows: Steam lo installa e lo avvia con lo strumento scelto.',
         dual: 'Predefinito: Steam installa la versione per Mac. Con uno strumento, Steam installa e avvia la versione per Windows (quella installata viene sostituita).',
         silo: 'Silo', graphics: 'Backend grafico', auto: 'Automatico',
+        wine: 'Wine', wineDefault: n => 'Predefinito (' + n + ')', wineARM: n => n + ' (ARM64, sperimentale)',
+        emulator: 'Emulatore x86', dxmtARM: 'DXMT su ARM64', dxmtSilo: 'Quello di Silo (con le correzioni di Silo)', dxmtWine: 'Quello di questo Wine (CrossOver)',
+        wineNote: "Usato quando il gioco parte da Steam per macOS. Un Wine ARM64 avvia il gioco in una bottiglia sua per quel Wine, tradotto dall'emulatore x86 scelto (FEX come predefinito; CrossArchitecture di Apple parte con pagine da 4 KB); i salvataggi di Steam Cloud sono condivisi con il Wine predefinito, le impostazioni no. I giochi a 32 bit usano sempre FEX. Ha effetto al prossimo avvio.",
         graphicsNote: 'La modalità automatica sceglie il miglior livello di traduzione per ogni gioco — i giochi a 32 bit usano DXMT, gli altri partono con GPTK / D3DMetal e passano a DXMT se GPTK non riesce ad avviarli. Per usare DXMT è necessario installarlo in Impostazioni → DXMT. Ha effetto al prossimo avvio.',
         learned: b => 'La modalità automatica sta usando ' + b + ' — GPTK non è riuscito ad avviare questo gioco.',
         shared: 'Sono le stesse impostazioni del gioco in Silo: cambiarle qui o in Silo è la stessa cosa.',
@@ -115,9 +118,12 @@ public enum SteamCompatibilityPage {
         dsXInput: 'DualSense come controller XInput',
         dsDS4: 'DualSense come DualShock 4', dsLightbar: 'Colore della barra luminosa',
         dsNote: 'Con Steam Input spento per il gioco: allora è Wine a leggere il DualSense. Da MacGameFix, di Mathias Kowoll.',
+        dsARM: "Non ancora disponibile su ARM64: il Wine ARM64 del gioco non le legge. Le impostazioni restano per il Wine di Silo.",
         controllers: 'Controller (Steam per macOS)', hidraw: 'Disattiva hidraw',
         hidrawNote: 'Quando Steam Input gestisce un controller, Silo lo nasconde al gioco, così i due non lo usano insieme, e il gioco riceve invece il controller virtuale di Steam, come controller Xbox (i giochi che chiedono a Steam il tipo di controller mostrano comunque i simboli PlayStation). «Disattiva hidraw» fa leggere ogni controller tramite SDL (simboli Xbox), per un pad che non funziona bene: usalo con Steam Input disattivato.',
         protection: 'Protezioni anticopia', rosettaFixes: 'Correzioni CPU di Rosetta',
+        bits32ARM: 'Gioco a 32 bit su ARM64', x87: 'Calcoli x87 veloci (FEX)',
+        x87Note: "Su un Wine ARM64 un gioco a 32 bit gira sotto FEX, che calcola via software i numeri a 80 bit della vecchia unità x87. Acceso, usa invece numeri a 64 bit: molto più veloce nei giochi vecchi che fanno lì i loro calcoli. Spegnilo se nel gioco compaiono errori di fisica o di grafica. Ha effetto al prossimo avvio.",
         rosettaNote: "Fanno sembrare la CPU di Rosetta quella che si aspettano le protezioni anticopia come Denuvo, così quei giochi riescono ad avviarsi. Attive per ogni gioco: disattivale per un gioco che con esse non funziona bene. Solo con il Wine di Silo, non con un Wine importato da CrossOver. Ha effetto al prossimo avvio.",
         bits32: 'Gioco a 32 bit', noExec: "DEP dall'eseguibile del gioco",
         noExecNote: "La DEP (Data Execution Prevention, prevenzione dell'esecuzione dei dati) è la protezione di Windows che impedisce di eseguire come codice i dati di un programma. Alcuni giochi vecchi includono DLL segnate come non compatibili con la DEP, e Wine allora rende eseguibile tutta la memoria del gioco: con Rosetta il gioco scatta e si blocca. Attiva, decide solo il file .exe del gioco, come su Windows. Disattivala se il gioco va in crash. Attiva in automatico per Batman: Arkham Origins. Solo con il Wine di Silo. Ha effetto al prossimo avvio.",
@@ -128,6 +134,9 @@ public enum SteamCompatibilityPage {
         winOnly: 'Windows-only game: Steam installs and starts it with the chosen tool.',
         dual: 'Default: Steam installs the Mac version. With a tool, Steam installs and starts the Windows version (the installed one is replaced).',
         silo: 'Silo', graphics: 'Graphics backend', auto: 'Automatic',
+        wine: 'Wine', wineDefault: n => 'Default (' + n + ')', wineARM: n => n + ' (ARM64, experimental)',
+        emulator: 'x86 emulator', dxmtARM: 'DXMT on ARM64', dxmtSilo: "Silo's (with Silo's fixes)", dxmtWine: "This Wine's (CrossOver)",
+        wineNote: "Used when the game is started from Steam for macOS. An ARM64 Wine runs the game in a bottle of its own for that Wine, translated by the x86 emulator chosen (FEX by default; Apple's CrossArchitecture is started with 4 KB pages); Steam Cloud saves are shared with the default Wine, settings are not. 32-bit games always use FEX. Takes effect next launch.",
         graphicsNote: "Automatic picks the best translation layer per game — 32-bit games use DXMT, others start on GPTK / D3DMetal and switch to DXMT if GPTK can't run them. Using DXMT requires installing it in Settings → DXMT. Takes effect next launch.",
         learned: b => 'Automatic is using ' + b + " — GPTK couldn't run this game.",
         shared: "These are the game's settings in Silo: changing them here or in Silo is the same.",
@@ -148,9 +157,12 @@ public enum SteamCompatibilityPage {
         dsXInput: 'DualSense as an XInput controller',
         dsDS4: 'DualSense as a DualShock 4', dsLightbar: 'Light bar colour',
         dsNote: 'With Steam Input off for the game: then Wine reads the DualSense itself. From MacGameFix, by Mathias Kowoll.',
+        dsARM: "Not available on ARM64 yet: the game's ARM64 Wine doesn't read these. The settings are kept for Silo's Wine.",
         controllers: 'Controllers (macOS Steam)', hidraw: 'Disable hidraw',
         hidrawNote: "While Steam Input handles a controller, Silo hides it from the game so the two don't drive it together, and the game gets Steam's virtual controller instead, as an Xbox controller (games that ask Steam for the controller type still show PlayStation glyphs). \"Disable hidraw\" reads every controller through SDL (Xbox glyphs), for a pad that misbehaves — use it with Steam Input off.",
         protection: 'Copy protection', rosettaFixes: 'Rosetta CPU fixes',
+        bits32ARM: '32-bit game on ARM64', x87: 'Fast x87 math (FEX)',
+        x87Note: "On an ARM64 Wine a 32-bit game runs under FEX, which computes the old x87 unit's 80-bit numbers in software. On, it uses 64-bit numbers instead: much faster in old games that do their math there. Turn it off if the game shows physics or graphics errors. Takes effect next launch.",
         rosettaNote: "Make Rosetta's CPU look like the one copy protection such as Denuvo checks for, so those games can start. On for every game: turn them off for a game that misbehaves with them. Silo's Wine only, not a Wine imported from CrossOver. Takes effect next launch.",
         bits32: '32-bit game', noExec: "DEP from the game's executable",
         noExecNote: "DEP (Data Execution Prevention) is Windows' protection that keeps a program's data from being run as code. Some old games ship DLLs marked as not compatible with it, and Wine then makes all of the game's memory executable — under Rosetta that makes it stutter and freeze. On, only the game's .exe decides, as on Windows. Turn it off if the game crashes. On by default for Batman: Arkham Origins. Silo's Wine only. Takes effect next launch.",
@@ -382,11 +394,43 @@ public enum SteamCompatibilityPage {
         };
 
         header(T.silo);
+        // The game's Wine (GameConfig.wineRuntimeName), as in Silo's sheet: only once an ARM64 Wine is imported; the
+        // options follow the guard's list (S.arm64Wines). A name no longer installed reads as the default.
+        const onARM = () => { const w = valueOf(appid, 'wine'); return w !== '' && (S.arm64Wines || []).includes(w); };
+        {
+          const wineRow = picker('wine', T.wine, []);
+          const wineSelect = wineRow.querySelector('select');
+          const emulatorRow = picker('x86Emulator', T.emulator, [['fex', 'FEX'], ['crossArch', 'CrossArchitecture (Apple)']]);
+          const wineNote = noteEl();
+          wineNote.textContent = T.wineNote;
+          refreshers.unshift(() => {
+            const wines = S.arm64Wines || [];
+            const wanted = [''].concat(wines).join('\n');
+            if (wineSelect.__siloOptions !== wanted) {
+              wineSelect.__siloOptions = wanted;
+              wineSelect.textContent = '';
+              const add = (value, text) => { const o = el('option', null, text); o.value = value; wineSelect.append(o); };
+              add('', T.wineDefault(S.defaultWine || '—'));
+              wines.forEach(w => add(w, T.wineARM(w.replace(/-/g, ' '))));
+            }
+            const shown = wines.length > 0;
+            wineRow.style.display = shown ? 'flex' : 'none';
+            wineNote.style.display = shown ? '' : 'none';
+            emulatorRow.style.display = onARM() ? 'flex' : 'none';
+          });
+          // The refresher above rebuilds the options before the picker's own one selects the value.
+          refreshers.push(() => { wineSelect.value = onARM() ? valueOf(appid, 'wine') : ''; });
+        }
         picker('graphics', T.graphics, [['auto', T.auto], ['gptk', 'GPTK / D3DMetal'], ['dxmt', 'DXMT']]);
         const graphicsNote = noteEl();
         refreshers.push(() => {
           const learned = valueOf(appid, 'learned');
           graphicsNote.textContent = valueOf(appid, 'graphics') === 'auto' && learned ? T.learned(learned) : T.graphicsNote;
+        });
+        // Whose DXMT a game on an ARM64 Wine uses (EnvFlags.arm64DXMT), under DXMT only — like Silo's sheet.
+        const dxmtARMRow = picker('arm64DXMT', T.dxmtARM, [['silo', T.dxmtSilo], ['wine', T.dxmtWine]]);
+        refreshers.push(() => {
+          dxmtARMRow.style.display = onARM() && valueOf(appid, 'graphics') === 'dxmt' ? 'flex' : 'none';
         });
 
         header(T.performance);
@@ -404,9 +448,11 @@ public enum SteamCompatibilityPage {
           perfNote.textContent = dxmt ? T.perfNoteDXMT : T.perfNote;
         });
 
-        header(T.protection);
-        toggle('rosettaCPUFixes', T.rosettaFixes);
-        noteEl().textContent = T.rosettaNote;
+        // Rosetta's fixes are for Silo's (Intel) Wine only, so not offered while an ARM64 Wine is chosen.
+        const protectionParts = [header(T.protection), toggle('rosettaCPUFixes', T.rosettaFixes), noteEl()];
+        protectionParts[2].textContent = T.rosettaNote;
+        const protectionShown = protectionParts.map(p => p.style.display);
+        refreshers.push(() => { protectionParts.forEach((p, i) => { p.style.display = onARM() ? 'none' : protectionShown[i]; }); });
 
         // 32-bit games only (NoExecFromExe), known from the game's last launch (GameConfig.executableIs32Bit).
         const bitsParts = [header(T.bits32), toggle('noExecFromExeOnly', T.noExec), noteEl()];
@@ -415,6 +461,16 @@ public enum SteamCompatibilityPage {
           const shown = valueOf(appid, 'is32') === '1';
           bitsParts.forEach(p => { p.style.display = shown ? '' : 'none'; });
         });
+        // A 32-bit game on an ARM64 Wine runs under FEX: its x87 math (EnvFlags.fexX87ReducedPrecision).
+        {
+          const x87Parts = [header(T.bits32ARM), toggle('fexX87ReducedPrecision', T.x87), noteEl()];
+          x87Parts[2].textContent = T.x87Note;
+          const x87Shown = x87Parts.map(p => p.style.display);
+          refreshers.push(() => {
+            const shown = valueOf(appid, 'is32') === '1' && onARM();
+            x87Parts.forEach((p, i) => { p.style.display = shown ? x87Shown[i] : 'none'; });
+          });
+        }
 
         // Each fix is offered for its own game only; the section only when the game has one.
         if (appid === 1593500 || appid === 2651280 || appid === 1659420 || appid === 2483190) header(T.rendering);
@@ -443,12 +499,16 @@ public enum SteamCompatibilityPage {
         toggle('disableHidraw', T.hidraw);
         noteEl().textContent = T.hidrawNote;
         header(T.dualSense);
-        toggle('dualSenseBluetoothAsWired', T.dsWired);
-        toggle('dualSenseRumbleOnActuators', T.dsActuators);
-        toggle('dualSenseAsDualShock4', T.dsDS4);
+        // As in Silo's sheet: an ARM64 Wine (CrossOver's) doesn't read these, so they are greyed out with a note.
+        const dsARMNote = noteEl();
+        dsARMNote.textContent = T.dsARM;
+        dsARMNote.style.color = '#e8a33d';
+        const dsRows = [toggle('dualSenseBluetoothAsWired', T.dsWired), toggle('dualSenseRumbleOnActuators', T.dsActuators),
+                        toggle('dualSenseAsDualShock4', T.dsDS4)];
         // As in Silo's sheet: a switch, and the colour once it is on ("" = the default blue).
         {
           const row = rowEl(T.dsLightbar);
+          dsRows.push(row);
           const wrap = el('div');
           wrap.style.cssText = 'display:flex;align-items:center;gap:10px';
           const color = el('input');
@@ -469,8 +529,16 @@ public enum SteamCompatibilityPage {
             color.style.display = hex ? 'block' : 'none';
           });
         }
-        toggle('dualSenseAsXInput', T.dsXInput);
+        dsRows.push(toggle('dualSenseAsXInput', T.dsXInput));
         noteEl().textContent = T.dsNote;
+        refreshers.push(() => {
+          const arm = onARM();
+          dsARMNote.style.display = arm ? '' : 'none';
+          dsRows.forEach(r => {
+            r.style.opacity = arm ? '0.45' : '';
+            r.querySelectorAll('input').forEach(i => { i.disabled = arm; });
+          });
+        });
 
         // Only once the Media Foundation bottle exists, like Silo's sheet.
         const mfBox = el('div'); box.append(mfBox);
@@ -497,6 +565,8 @@ public enum SteamCompatibilityPage {
         S.settings = payload.games || {};
         S.defaults = payload.defaults || {};
         S.mediaFoundation = !!payload.mediaFoundation;
+        S.arm64Wines = payload.arm64Wines || [];
+        S.defaultWine = payload.defaultWine || '';
         try {
           for (const p of window.g_PopupManager.GetPopups()) {
             const d = p.m_popup && p.m_popup.document; if (!d) continue;

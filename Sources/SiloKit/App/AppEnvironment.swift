@@ -184,6 +184,19 @@ public final class AppEnvironment {
             mfSession: mfClientSession,
             provisioner: WinePrefixProvisioner(runner: runner))
         self.gameLibrary = gameLibrary
+        // "Launching…" lasts until the game's window is on screen.
+        gameLibrary.windowWatcher = GameWindowWatcher()
+        // Windows Steam on an imported ARM64 Wine (Settings → Steam), in its own bottle per runtime.
+        gameLibrary.makeARM64Session = { runtime, emulator in
+            SteamClientSession(
+                arm64: SteamClientARM64(runtime: runtime, emulator: emulator, paths: paths, runner: runner),
+                bottle: SteamBottle(runner: runner, paths: paths, arm64Runtime: runtime),
+                cloner: BottleCloner(runner: runner), orchestrator: orchestrator,
+                macSteamRunning: { MacSteamProcess.isRunning() })
+        }
+        // Settings → Steam bottle → Launch follows the same choice as the Library's Open Steam.
+        steamBottleVM.arm64Session = { [weak gameLibrary] in gameLibrary?.arm64Session }
+        steamBottleVM.arm64Chosen = { [weak gameLibrary] in gameLibrary?.steamARM64Chosen == true }
         // "Use Steam for macOS in Silo": read at each click, and only while Steam for macOS itself is on.
         let macSteamSetup = NativeSteamSetup(paths: paths)
         gameLibrary.macSteamRoute = {
@@ -214,6 +227,15 @@ public final class AppEnvironment {
         // (all `!= nil` checks) don't stick true against a deleted runtime — every launch would otherwise
         // fail with a dangling path, and onboarding would keep showing the step "Done".
         runtime.onDefaultRemoved = { [weak self] in Task { await self?.backendSettings.clearWineDefault() } }
+        // An ARM64 Wine still set for a game or the Windows Steam client can't be removed (their launch would fail).
+        runtime.manualGameName = { [weak self] id in self?.gameLibrary.manualGames.first { $0.id == id }?.name }
+        runtime.arm64Users = { [weak self] name in
+            guard let self else { return [] }
+            let state = await self.configStore.load()
+            let steamNames = Dictionary(self.gameLibrary.games.map { ($0.appID, $0.name) },
+                                        uniquingKeysWith: { first, _ in first })
+            return ARM64RuntimeUsage.users(of: name, in: state, steamNames: steamNames)
+        }
         gptkManager.onDefaultRemoved = { [weak self] in Task { await self?.backendSettings.clearGPTKDefault() } }
         dxmtRuntime.onDefaultRemoved = { [weak self] in Task { await self?.backendSettings.clearDXMTDefault() } }
         // A fresh Steam install must flip the library's cached `steamReady` gate (it drives onboarding);
@@ -252,7 +274,33 @@ public final class AppEnvironment {
     nonisolated func allBottlePrefixes() -> [URL] {
         let manual = (try? FileManager.default.contentsOfDirectory(
             at: paths.manualBottlesDir, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
-        return [paths.steamBottle, paths.steamBottleMF] + manual
+        // The bottles of each imported ARM64 Wine: its Windows Steam, and the macOS-Steam games' pair.
+        let arm64 = RuntimeManager.installedARM64Wine(in: paths.runtimesARM64Dir).flatMap {
+            [paths.steamBottleARM64(runtime: $0), paths.nativeSteamBottleARM64(runtime: $0),
+             paths.nativeSteamBottleARM64MF(runtime: $0)]
+        }
+        return [paths.steamBottle, paths.steamBottleMF] + manual + arm64
+    }
+
+    /// The `wineserver` that can talk to `prefix`'s running server: the one of the Wine that booted it.
+    ///
+    /// A wineserver only speaks its own build's protocol, so asking an ARM64 bottle's server to stop with the
+    /// default (Intel) Wine's fails — measured 2026-12-30: God of War hung in an ARM64 bottle and *Stop All
+    /// Bottle Processes* left it running. A manual game's bottle is `<game>@<runtime>` when it has its own Wine
+    /// (`ManualBottleNaming`); the ARM64 Steam bottles sit in a folder named after theirs. Anything else, or a
+    /// runtime no longer installed, gets `fallback` (nil when no default Wine is set).
+    nonisolated static func wineserver(forPrefix prefix: URL, paths: AppPaths, fallback: URL?,
+                                       fileManager fm: FileManager = .default) -> URL? {
+        let name = prefix.lastPathComponent
+        let arm64Parents: Set<String> = ["SteamBottleARM64", "SteamNativeARM64", "SteamNativeARM64MF"]
+        let runtime: String? = arm64Parents.contains(prefix.deletingLastPathComponent().lastPathComponent)
+            ? name : name.range(of: "@").map { String(name[$0.upperBound...]) }
+        guard let runtime, !runtime.isEmpty, !runtime.contains("/") else { return fallback }
+        let candidates = [
+            paths.runtimesARM64Dir.appendingPathComponent(runtime).appendingPathComponent("bin/wineserver-arm64"),
+            paths.runtimesDir.appendingPathComponent(runtime).appendingPathComponent("bin/wineserver"),
+        ]
+        return candidates.first { fm.fileExists(atPath: $0.path) } ?? fallback
     }
 
     /// Whether anything is running in any bottle — the question the quit prompt turns on.
@@ -271,16 +319,39 @@ public final class AppEnvironment {
     ///
     /// Only bottles that read as live are touched: asking a stopped prefix to die would start a wineserver
     /// just to tell it to quit.
+    ///
+    /// Each bottle is asked through its own Wine's wineserver (`wineserver(forPrefix:)`). A process still attached
+    /// to the bottle a moment after `-k` is killed: a game hung in its graphics stack can outlive its server
+    /// (measured 2026-12-30, God of War in an ARM64 bottle survived `-k` until SIGKILL), and the user chose this
+    /// command because something wouldn't close.
+    ///
+    /// **A bottle whose wineserver is already gone is not "quiet" if processes are still attached to it.** Measured
+    /// 2026-12-30: with its wineserver killed, a bottle's `services.exe`, `winedevice.exe`, `explorer.exe`… stay
+    /// alive for hours, still holding the server directory's `tmpmap-*` files — `-k` can't reach them (there is no
+    /// server to ask), and the bottle read as stopped. Left there they share the bottle with the next launch's
+    /// processes (in that case on older Wine files: God of War hung before its first frame). So every bottle whose
+    /// server directory is still on disk is checked, and what is attached to it is killed.
     @discardableResult
     public func stopBottleProcesses() async -> Int {
-        guard let wine = backendSettings.config.wineBinaryPath else { return 0 }
-        let server = WineRuntimeLayout(wineBinary: wine).wineserver
+        let fallback = backendSettings.config.wineBinaryPath.map { WineRuntimeLayout(wineBinary: $0).wineserver }
+        let leftovers = LaunchLeftovers(runner: runner)
+        let prefixes = allBottlePrefixes()
         var stopped = 0
-        for prefix in allBottlePrefixes() where WineServerProbe.isLive(prefix: prefix) {
+        var asked = Set<String>()
+        for prefix in prefixes where WineServerProbe.isLive(prefix: prefix) {
+            guard let server = Self.wineserver(forPrefix: prefix, paths: paths, fallback: fallback) else { continue }
             let result = try? await runner.run(
                 executable: server, arguments: ["-k"],
                 environment: ["WINEPREFIX": prefix.path], currentDirectory: nil)
             if result != nil { stopped += 1 }
+            asked.insert(prefix.path)
+        }
+        if !asked.isEmpty { try? await Task.sleep(for: .seconds(2)) }
+        for prefix in prefixes where WineServerProbe.serverDirectory(for: prefix) != nil {
+            let attached = await leftovers.attachedPIDs(prefix: prefix)
+            guard !attached.isEmpty else { continue }
+            if !asked.contains(prefix.path) { stopped += 1 }   // orphans of a server already gone
+            await leftovers.forceKill(attached)
         }
         return stopped
     }
@@ -450,7 +521,19 @@ public final class AppEnvironment {
         // outlive a crash or a force-quit and nothing else ever removes them. Off the main actor — it's
         // filesystem work — and best-effort, so a failure here never delays startup.
         let ourBottles = allBottlePrefixes()   // computed here: the sweep only touches these
-        Task.detached { WineServerProbe.sweepLeftovers(prefixes: ourBottles) }
+        // A dead server's directory that processes still hold is kept: it is the only thing that ties those orphans
+        // to their bottle, so *Stop All Bottle Processes* can still find them (`stopBottleProcesses`).
+        let leftovers = LaunchLeftovers(runner: runner)
+        Task.detached {
+            var held = Set<String>()
+            for prefix in ourBottles where !WineServerProbe.isLive(prefix: prefix) {
+                guard WineServerProbe.serverDirectory(for: prefix) != nil,
+                      !(await leftovers.attachedPIDs(prefix: prefix)).isEmpty,
+                      let name = WineServerProbe.serverDirName(for: prefix) else { continue }
+                held.insert(name)
+            }
+            WineServerProbe.sweepLeftovers(prefixes: ourBottles, sparing: held)
+        }
         // The games' compiled shaders left under an earlier Silo's identifiers, carried over to ours (APFS clones).
         Task.detached(priority: .utility) { LegacyIdentifiers.migrateMetalCaches() }
         // The depth-fix proxy at its fixed place, for NotProton running Silo's Wine (`AppPaths.depthFixDir`).
@@ -472,6 +555,7 @@ public final class AppEnvironment {
         gptkManager.refresh()
         runtime.defaultName = state.backend.wineRuntimeName
         await runtime.refresh()
+        Task { [runtime] in await runtime.updateARM64Bridge() }   // background: a network check, nothing waits on it
         dxmtRuntime.defaultName = state.backend.dxmtRuntimeName
         await dxmtRuntime.refresh()
         warmGStreamer()
@@ -733,6 +817,11 @@ public final class AppEnvironment {
     public func openWineTool(
         _ tool: String, arguments: [String] = [], mediaFoundation: Bool = false
     ) async {
+        // With an ARM64 Wine chosen for Windows Steam, Settings → Steam acts on that client's bottle — Repair too.
+        if !mediaFoundation, let arm64 = await steamBottleVM.arm64ToolTarget() {
+            await orchestrator.runWineTool(tool, arguments: arguments, prefix: arm64.prefix, wine: arm64.wine)
+            return
+        }
         guard let ctx = try? BottleResolver(paths: paths)
             .steamTool(config: backendSettings.config, mediaFoundation: mediaFoundation) else { return }
         await orchestrator.runWineTool(tool, arguments: arguments,

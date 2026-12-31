@@ -105,6 +105,10 @@ public final class RuntimeViewModel {
         // Re-read here rather than from a view body: CrossOver can be installed or removed while Silo is
         // open, and detection touches the filesystem.
         crossOverWine = crossOverSource()
+        // The preview only offers Wine (Intel + ARM64), on the Wine tab.
+        crossOverPreview = kind.crossOverComponent == .wine
+            ? CrossOverWineImporter.detect(at: CrossOverWineImporter.previewAppPath) : nil
+        if kind.crossOverComponent == .wine { installedARM64 = await manager.installedARM64Wine() }
         if let name = defaultName, !installed.contains(where: { $0.name == name }) {
             // The default's runtime is GONE (deleted outside the app, a restore that copied only
             // config.json, or a crash mid-install). Clearing `defaultName` alone left the PERSISTED path
@@ -127,6 +131,11 @@ public final class RuntimeViewModel {
     /// STORED and refreshed by `refresh()`, not computed: detection touches the filesystem, and a computed
     /// property would re-read it on every redraw of the settings pane.
     public private(set) var crossOverWine: CrossOverWineImporter.Found?
+    /// CrossOver's preview, when installed (Wine tab only): its Intel Wine imports like CrossOver 26's, its
+    /// ARM64 Wine into a list of its own (`installedARM64`), never as a game's runtime.
+    public private(set) var crossOverPreview: CrossOverWineImporter.Found?
+    /// ARM64 Wine trees imported from the preview — for trying by hand; games don't use them yet.
+    public private(set) var installedARM64: [String] = []
 
     /// Import CrossOver's Wine instead of downloading one. Returns whether it worked, so a caller that has
     /// more to do (the onboarding runs setup afterwards) can stop on failure rather than carrying on with
@@ -139,14 +148,54 @@ public final class RuntimeViewModel {
         return (component == .dxmt && !found.hasDXMT) ? nil : found
     }
 
+    /// Import from CrossOver's preview: its Intel Wine (a runtime like any other) or its ARM64 one (kept apart).
     @discardableResult
-    public func importFromCrossOver() async -> Bool {
+    public func importFromCrossOverPreview(arm64: Bool) async -> Bool {
+        guard !isInstalling, kind.crossOverComponent == .wine else { return false }
+        if arm64 {
+            isInstalling = true
+            statusMessage = String(localized: "Importing from CrossOver…")
+            defer { isInstalling = false }
+            do {
+                let name = try await manager.importFromCrossOver(.wineARM64,
+                                                                 from: CrossOverWineImporter.previewAppPath)
+                await refresh()
+                statusMessage = String(localized: "Imported \(name) from CrossOver.")
+                Task { await updateARM64Bridge() }   // the first ARM64 Wine: its Steam games need the bridge
+                return true
+            } catch {
+                statusMessage = String(localized:
+                    "Couldn't import from CrossOver: \((error as NSError).localizedDescription)")
+                return false
+            }
+        }
+        return await importFromCrossOver(appPath: CrossOverWineImporter.previewAppPath)
+    }
+
+    /// The ARM64 Wines' Steam bridge (`ARM64SteamBridge`), installed or brought up to date when an ARM64 Wine is
+    /// there — at startup and after an ARM64 import. Taken from the release of the default Wine (built in the same
+    /// run), and verified against its published `.sha256`. Best-effort: without it only Steam games started from
+    /// Steam for macOS on an ARM64 Wine are affected, so a failure is kept in `arm64BridgeError`, not shown.
+    public func updateARM64Bridge() async {
+        guard kind.crossOverComponent == .wine, !installedARM64.isEmpty else { return }
+        do {
+            try await manager.updateARM64Bridge(repo: repo, requireDigest: true, preferringTag: defaultName)
+            arm64BridgeError = nil
+        } catch {
+            arm64BridgeError = String(describing: error)
+        }
+    }
+    /// Why the last `updateARM64Bridge` failed, nil when it didn't.
+    public private(set) var arm64BridgeError: String?
+
+    @discardableResult
+    public func importFromCrossOver(appPath: String = CrossOverWineImporter.defaultAppPath) async -> Bool {
         guard !isInstalling, let component = kind.crossOverComponent else { return false }
         isInstalling = true
         statusMessage = String(localized: "Importing from CrossOver…")
         defer { isInstalling = false }
         do {
-            let name = try await manager.importFromCrossOver(component)
+            let name = try await manager.importFromCrossOver(component, from: appPath)
             await refresh()
             // Adopt it if nothing else is set — the same courtesy `installLatest` does.
             if defaultName == nil, let new = installed.first(where: { $0.name == name }) {
@@ -247,6 +296,51 @@ public final class RuntimeViewModel {
             await refresh()
             if wasDefault { onDefaultRemoved?() }   // clear the dangling path in the persisted config
             statusMessage = String(localized: "Removed \(install.displayName).")
+        } catch {
+            statusMessage = String(localized: "Couldn't remove: \((error as NSError).localizedDescription)")
+        }
+    }
+
+    /// A manual game's name by id (AppEnvironment wires it), for the question before a removal.
+    public var manualGameName: (@MainActor (UUID) -> String?)?
+
+    /// What removing the Wine `name` also deletes (`RuntimeManager.bottles(ofWine:)`), one line per bottle; empty when
+    /// nothing — then the Wine goes without a question, as before.
+    public func bottlesRemoved(with name: String) async -> [String] {
+        let bottles = await manager.bottlesOwned(byWine: name)
+        return bottles.map { Self.describe(bottle: $0, gameName: manualGameName) }
+    }
+
+    /// Pure: how the removal question names a bottle.
+    static func describe(bottle: URL, gameName: (@MainActor (UUID) -> String?)?) -> String {
+        switch bottle.deletingLastPathComponent().lastPathComponent {
+        case "SteamBottleARM64": return String(localized: "Windows Steam, with its sign-in")
+        case "SteamNativeARM64": return String(localized: "The games started from Steam for macOS")
+        case "SteamNativeARM64MF": return String(localized: "The games started from Steam for macOS, with Media Foundation")
+        default:
+            let id = bottle.lastPathComponent.split(separator: "@").first.flatMap { UUID(uuidString: String($0)) }
+            let name = id.flatMap { gameName?($0) }
+            return name.map { String(localized: "\($0), its copy for this Wine") }
+                ?? String(localized: "A manual game's copy for this Wine")
+        }
+    }
+
+    /// What is still set to an ARM64 Wine (`ARM64RuntimeUsage`) — wired by the app; nil = nothing checks.
+    public var arm64Users: (@MainActor (String) async -> [String])?
+
+    /// Remove an imported ARM64 Wine — refused while a game or the Windows Steam client is set to it, since their
+    /// launch would then fail on a missing Wine.
+    public func removeARM64(_ name: String) async {
+        let users = await arm64Users?(name) ?? []
+        guard users.isEmpty else {
+            statusMessage = String(localized:
+                "Can't remove \(name): \(users.joined(separator: ", ")) still use it. Choose another Wine for them first.")
+            return
+        }
+        do {
+            try await manager.removeARM64(name: name)
+            await refresh()
+            statusMessage = String(localized: "Removed \(name).")
         } catch {
             statusMessage = String(localized: "Couldn't remove: \((error as NSError).localizedDescription)")
         }

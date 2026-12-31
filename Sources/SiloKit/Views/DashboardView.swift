@@ -234,11 +234,13 @@ struct DashboardView: View {
         }
     }
 
-    /// "13 hours ago" / "13 ore fa", in the app's language.
-    private static func relative(_ date: Date) -> String {
+    /// "13 hours ago" / "13 ore fa", in the app's language; "now" / "ora" right after a launch.
+    static func relative(_ date: Date, now: Date = Date()) -> String {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .full
-        return formatter.localizedString(for: date, relativeTo: Date())
+        formatter.dateTimeStyle = .named
+        // The play date is stamped a moment after the view's clock can read it; never show "in 0 seconds".
+        return formatter.localizedString(for: min(date, now), relativeTo: now)
     }
 
     @ViewBuilder private func subtitle(_ entry: LibraryEntry) -> some View {

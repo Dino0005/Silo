@@ -94,6 +94,31 @@ struct CopyProtectionSection: View {
     }
 }
 
+/// Which DXMT a DXMT game uses on an ARM64 Wine (`EnvFlags.arm64DXMT`, `ARM64OwnDXMT`), shared by both settings sheets
+/// and shown only when the game runs on an ARM64 Wine with DXMT chosen. Says so when Silo's build isn't installed.
+struct ARM64DXMTSection: View {
+    @Binding var flags: EnvFlags
+    let siloBuildInstalled: Bool
+
+    var body: some View {
+        Section {
+            Picker("DXMT", selection: $flags.arm64DXMT) {
+                ForEach(ARM64DXMTChoice.allCases) { Text(LocalizedStringKey($0.displayName)).tag($0) }
+            }
+            .gamepadOption("DXMT", selection: $flags.arm64DXMT, choices: ARM64DXMTChoice.allCases)
+            if flags.arm64DXMT == .silo, !siloBuildInstalled {
+                Text("Silo's DXMT for ARM64 isn't installed, so the game uses this Wine's for now.")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+        } header: {
+            Text("DXMT on ARM64")
+        } footer: {
+            Text("Silo's DXMT for ARM64 carries the same fixes as Silo's Intel DXMT (God of War's picture with FSR 2, Batman: Arkham Origins' speed, among others). This Wine's is the one CrossOver ships with it. Takes effect next launch.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
 /// "DEP from the game's executable" (`EnvFlags.noExecFromExeOnly`, `NoExecFromExe`), shared by both settings sheets
 /// and offered for 32-bit games only. Shows Silo's default for the game until the user picks a side.
 struct NoExecFromExeSection: View {
@@ -110,6 +135,24 @@ struct NoExecFromExeSection: View {
             Text("32-bit game")
         } footer: {
             Text("DEP (Data Execution Prevention) is Windows' protection that keeps a program's data from being run as code. Some old games ship DLLs marked as not compatible with it, and Wine then makes all of the game's memory executable — under Rosetta that makes it stutter and freeze. On, only the game's .exe decides, as on Windows. Turn it off if the game crashes. On by default for Batman: Arkham Origins. Silo's Wine only. Takes effect next launch.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// "Fast x87 math (FEX)" (`EnvFlags.fexX87ReducedPrecision`), shared by both settings sheets and offered only for a
+/// 32-bit game that runs on an ARM64 Wine, where FEX translates it.
+struct FEXx87Section: View {
+    @Binding var flags: EnvFlags
+
+    var body: some View {
+        Section {
+            Toggle("Fast x87 math (FEX)", isOn: $flags.fexX87ReducedPrecision)
+                .gamepadOption("Fast x87 math (FEX)", isOn: $flags.fexX87ReducedPrecision)
+        } header: {
+            Text("32-bit game on ARM64")
+        } footer: {
+            Text("On an ARM64 Wine a 32-bit game runs under FEX, which computes the old x87 unit's 80-bit numbers in software. On, it uses 64-bit numbers instead: much faster in old games that do their math there. Turn it off if the game shows physics or graphics errors. Takes effect next launch.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -188,6 +231,8 @@ struct ForzaHorizon6FixSection: View {
 /// applied by `SteamInputControllers`). Steam games only: a manual game never runs next to macOS Steam.
 struct ControllersSection: View {
     @Binding var flags: EnvFlags
+    /// No launch of the game uses Silo's Wine: the DualSense options are greyed out (see `DualSenseSection`).
+    var dualSenseUnavailableOnARM64 = false
 
     var body: some View {
         Section {
@@ -199,13 +244,16 @@ struct ControllersSection: View {
             Text("For games started from macOS Steam. While Steam Input handles a controller, Silo hides it from the game so the two don't drive it together, and the game gets Steam's virtual controller instead, as an Xbox controller (games that ask Steam for the controller type still show PlayStation glyphs). \"Disable hidraw\" reads every controller through SDL (Xbox glyphs), for a pad that misbehaves — use it with Steam Input off.")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        DualSenseSection(flags: $flags)
+        DualSenseSection(flags: $flags, unavailableOnARM64: dualSenseUnavailableOnARM64)
     }
 }
 
 /// The DualSense options of Silo's Wine (`DualSenseOptions`), for a Steam game or a manual one with a Steam app id.
 struct DualSenseSection: View {
     @Binding var flags: EnvFlags
+    /// The game runs only on an ARM64 Wine (CrossOver's), whose winebus/winecoreaudio don't read Silo's pad options
+    /// (Wine patches 0019–0035): the switches are greyed out with a note, and their values kept for Silo's Wine.
+    var unavailableOnARM64 = false
 
     /// On when a colour is chosen (`EnvFlags.dualSenseLightbar`); turning it on starts from the DualSense blue.
     private var lightbarChosen: Binding<Bool> {
@@ -228,34 +276,44 @@ struct DualSenseSection: View {
 
     var body: some View {
         Section {
+            if unavailableOnARM64 {
+                Text("Not available on ARM64 yet: the game's ARM64 Wine doesn't read these. The settings are kept for Silo's Wine.")
+                    .font(.caption).foregroundStyle(.orange)
+            }
             Toggle(isOn: $flags.dualSenseBluetoothAsWired) {
                 Text("Bluetooth DualSense as wired")
                 Text("The game reads a DualSense on Bluetooth as if it were on a cable: Sony's code in games such as UNCHARTED then reads it, with its trigger effects.")
             }
             .gamepadOption("Bluetooth DualSense as wired", isOn: $flags.dualSenseBluetoothAsWired)
+            .greyedOut(unavailableOnARM64)
             Toggle(isOn: $flags.dualSenseRumbleOnActuators) {
                 Text("Rumble on the HD actuators")
                 Text("Over Bluetooth, the game's rumble played on the DualSense's HD actuators instead of its motors' emulation: stronger. A game's own haptics come first.")
             }
             .gamepadOption("Rumble on the HD actuators", isOn: $flags.dualSenseRumbleOnActuators)
+            .greyedOut(unavailableOnARM64)
             Toggle(isOn: $flags.dualSenseAsDualShock4) {
                 Text("DualSense as a DualShock 4")
                 Text("For games whose Sony library knows only the PS4's pad, such as Batman: Arkham Knight: the DualSense is shown to them as a DualShock 4, with PlayStation prompts and rumble.")
             }
             .gamepadOption("DualSense as a DualShock 4", isOn: $flags.dualSenseAsDualShock4)
+            .greyedOut(unavailableOnARM64)
             Toggle(isOn: lightbarChosen) {
                 Text("Light bar colour")
                 Text("The DualSense's light bar while the game has it: blue unless you choose a colour here. A colour the game sets itself still wins.")
             }
             .gamepadOption("Light bar colour", isOn: lightbarChosen)
+            .greyedOut(unavailableOnARM64)
             if lightbarChosen.wrappedValue {
                 ColorPicker("Colour", selection: lightbarColor, supportsOpacity: false)
+                    .greyedOut(unavailableOnARM64)
             }
             Toggle(isOn: $flags.dualSenseAsXInput) {
                 Text("DualSense as an XInput controller")
                 Text("For games that read only Xbox controllers, such as TEKKEN 8: the DualSense is offered to them as one, and reported to Steam Input as a DualSense, so games that ask Steam show PlayStation prompts. The game isn't told when Steam's overlay opens (TEKKEN 8 dropped those prompts on it), so it may not pause then.")
             }
             .gamepadOption("DualSense as an XInput controller", isOn: $flags.dualSenseAsXInput)
+            .greyedOut(unavailableOnARM64)
         } header: {
             Text("DualSense")
         } footer: {
@@ -311,6 +369,9 @@ struct ShaderCacheSection: View {
     let gameID: String
     /// The game's `EnvFlags.pipelineCache` — Steam games only (the cache runs in macOS Steam launches).
     var pipelineCache: Binding<Bool>?
+    /// The game starts on an ARM64 Wine, where the cache can't run yet (its loader drops `DYLD_INSERT_LIBRARIES`): the
+    /// toggle is greyed out, its value kept for the Intel Wine.
+    var pipelineCacheUnavailableOnARM64 = false
     /// The game's executable file names, for D3DMetal's cache (`ShaderCache.Kind.translation`).
     var executables: [String] = []
     @ViewState private var status = ShaderCache.Status.empty
@@ -335,8 +396,14 @@ struct ShaderCacheSection: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Toggle("Silo's pipeline cache", isOn: pipelineCache)
                         .gamepadOption("Silo's pipeline cache", isOn: pipelineCache)
+                        .greyedOut(pipelineCacheUnavailableOnARM64)
+                    if pipelineCacheUnavailableOnARM64 {
+                        Text("Not available on ARM64 yet: the game's ARM64 Wine starts without it. The setting is kept for Silo's Wine.")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
                     Text("Keeps the pipelines Metal had to compile — the ones its own cache didn't have, or no longer has room for — in a cache of Silo's own, and uses them at the next launch. After a macOS update it starts again, and the old one is removed by itself at the game's next launch. Launches from Steam for macOS only, GPTK only. Being tested.")
                         .font(.caption).foregroundStyle(.secondary)
+                        .opacity(pipelineCacheUnavailableOnARM64 ? 0.45 : 1)
                 }
             }
             if status.present.isEmpty {
@@ -391,5 +458,13 @@ struct ShaderCacheSection: View {
         } message: {
             Text("The next launch compiles the game's shaders again: it loads slower and stutters for a while.")
         }
+    }
+}
+
+extension View {
+    /// An option that doesn't apply here: disabled, and visibly faded — a grouped Form on macOS barely dims a
+    /// disabled switch's label (seen on device 2026-12-27).
+    func greyedOut(_ off: Bool) -> some View {
+        disabled(off).opacity(off ? 0.45 : 1)
     }
 }

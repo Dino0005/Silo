@@ -127,3 +127,11 @@ public struct UnchartedFix: Sendable {
         }
     }
 }
+
+extension EnvFlags {
+    /// Appends `entry` to the game's own `WINEDLLOVERRIDES` (`extra`), which the launch places after the backend's set.
+    mutating func appendDLLOverride(_ entry: String) {
+        let existing = extra["WINEDLLOVERRIDES"] ?? ""
+        extra["WINEDLLOVERRIDES"] = existing.isEmpty ? entry : existing + ";" + entry
+    }
+}

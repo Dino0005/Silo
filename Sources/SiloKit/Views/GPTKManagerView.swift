@@ -37,11 +37,9 @@ struct GPTKManagerView: View {
                 }
             }
 
-            if let message = vm.statusMessage {
-                Section { Text(LocalizedStringKey(message)).font(.callout).foregroundStyle(.secondary) }
-            }
         }
         .formStyle(.grouped)
+        .settingsStatusBar(vm.statusMessage)
         .task { vm.refresh() }
     }
 }

@@ -27,6 +27,11 @@ public struct BackendConfig: Codable, Sendable, Hashable {
     /// why the option exists. The Desktop stays the default — that's where they landed until now, and
     /// moving them under an existing user would be unwelcome.
     public var shortcutsInApplications: Bool
+    /// The imported ARM64 Wine (`AppPaths.runtimesARM64Dir`) the Windows Steam client runs on, in its own bottle
+    /// (`AppPaths.steamBottleARM64(runtime:)`); nil = the Intel Wine and `SteamBottle`, as before.
+    public var steamARM64Runtime: String?
+    /// The x86 emulator for that client; nil = FEX, the ARM64 Wine's default.
+    public var steamARM64Emulator: X86Emulator?
 
     public init(
         wineBinaryPath: URL? = nil,
@@ -36,7 +41,9 @@ public struct BackendConfig: Codable, Sendable, Hashable {
         dxmtLibDirPath: URL? = nil,
         dxmtRuntimeName: String? = nil,
         retinaMode: Bool = false,
-        shortcutsInApplications: Bool = false
+        shortcutsInApplications: Bool = false,
+        steamARM64Runtime: String? = nil,
+        steamARM64Emulator: X86Emulator? = nil
     ) {
         self.wineBinaryPath = wineBinaryPath
         self.wineRuntimeName = wineRuntimeName
@@ -46,11 +53,14 @@ public struct BackendConfig: Codable, Sendable, Hashable {
         self.dxmtRuntimeName = dxmtRuntimeName
         self.retinaMode = retinaMode
         self.shortcutsInApplications = shortcutsInApplications
+        self.steamARM64Runtime = steamARM64Runtime
+        self.steamARM64Emulator = steamARM64Emulator
     }
 
     private enum CodingKeys: String, CodingKey {
         case wineBinaryPath, wineRuntimeName, gptkLibDirPath, gptkRuntimeName
         case dxmtLibDirPath, dxmtRuntimeName, retinaMode, shortcutsInApplications
+        case steamARM64Runtime, steamARM64Emulator
     }
 
     /// Tolerant decode (mirrors `AppState`): every field defaults if absent, so adding one never makes an
@@ -67,6 +77,53 @@ public struct BackendConfig: Codable, Sendable, Hashable {
         // Absent in anything written before this option existed — default, don't fail the whole document.
         shortcutsInApplications =
             try c.decodeIfPresent(Bool.self, forKey: .shortcutsInApplications) ?? false
+        steamARM64Runtime = try c.decodeIfPresent(String.self, forKey: .steamARM64Runtime)
+        // An emulator this version doesn't know (a later one's) falls back to the default rather than failing.
+        steamARM64Emulator = (try? c.decodeIfPresent(X86Emulator.self, forKey: .steamARM64Emulator)) ?? nil
+    }
+
+    /// This config with the game's own Wine (`ManualGame.wineRuntimeName`) in place of the default one.
+    ///
+    /// A CrossOver Wine carries the DXMT built for it (`lib/dxmt`); when present that one is used rather
+    /// than the default DXMT, whose `winemetal.so` is paired with the default Wine. GPTK stays the configured
+    /// one: D3DMetal is overlaid into whichever runtime launches, as for the default Wine.
+    public func usingWine(name: String, binary: URL) -> BackendConfig {
+        var config = self
+        config.wineBinaryPath = binary
+        config.wineRuntimeName = name
+        let ownDXMT = WineRuntimeLayout(wineBinary: binary).root
+            .appendingPathComponent("lib/dxmt/x86_64-windows", isDirectory: true)
+        if FileManager.default.fileExists(atPath: ownDXMT.appendingPathComponent("winemetal.dll").path) {
+            config.dxmtLibDirPath = ownDXMT
+            config.dxmtRuntimeName = name
+        }
+        return config
+    }
+
+    /// This config with an imported ARM64 Wine (`AppPaths.runtimesARM64Dir`) as the game's Wine.
+    ///
+    /// No graphics overlay: Silo's GPTK and DXMT are x86_64 builds, and the ARM64 Wine carries its own
+    /// arm64 D3DMetal (`lib/apple_gptk`) and DXMT (`lib/dxmt`), which it picks itself from
+    /// `CX_GRAPHICS_BACKEND` (`arm64GraphicsBackend`, set by `playManual`). With no lib dir set, the launch adds
+    /// no graphics overrides and copies nothing into the runtime.
+    public func usingARM64Wine(name: String, binary: URL) -> BackendConfig {
+        var config = self
+        config.wineBinaryPath = binary
+        config.wineRuntimeName = name
+        config.gptkLibDirPath = nil
+        config.gptkRuntimeName = nil
+        config.dxmtLibDirPath = nil
+        config.dxmtRuntimeName = nil
+        return config
+    }
+
+    /// The value CrossOver's ARM64 Wine reads to choose its graphics backend (`cxcompatdb`'s
+    /// `set_graphics_backend`, which also sets D3DMetal's `libd3dshared` path itself).
+    public static func arm64GraphicsBackend(_ backend: GraphicsBackend) -> String {
+        switch backend {
+        case .gptk: "d3dmetal"
+        case .dxmt: "dxmt"
+        }
     }
 
     /// Whether games can be launched (a wine binary is set).

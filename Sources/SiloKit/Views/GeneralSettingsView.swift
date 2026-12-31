@@ -145,9 +145,44 @@ struct GeneralSettingsView: View {
         Section {
             SteamBottleControls(
                 bottle: env.steamBottleVM,
-                logWindowTitle: "Steam Bottle — Log", logURL: env.paths.steamBottleLog)
+                logWindowTitle: "Steam Bottle — Log")
+            if !env.runtime.installedARM64.isEmpty { steamARM64Rows }
         } header: {
             Text("Steam bottle")
+        }
+    }
+
+    /// Windows Steam on an imported ARM64 Wine (experimental): "Open Steam" and Play start the client in a bottle of its own
+    /// for that Wine, copied from the Intel one the first time (`SteamClientARM64`).
+    @ViewBuilder private var steamARM64Rows: some View {
+        Picker(selection: Binding(
+            get: { env.backendSettings.config.steamARM64Runtime },
+            set: { name in
+                env.backendSettings.config.steamARM64Runtime = name
+                Task { await env.backendSettings.save() }
+            })) {
+            Text("Default Wine").tag(String?.none)
+            ForEach(env.runtime.installedARM64, id: \.self) { name in
+                Text("\(name.replacingOccurrences(of: "-", with: " ")) (ARM64, experimental)").tag(Optional(name))
+            }
+        } label: {
+            Text("Windows Steam's Wine")
+            if env.backendSettings.config.steamARM64Runtime.map(env.runtime.installedARM64.contains) != true {
+                // The default (Intel) Wine: the ARM64 text below would describe a choice not made.
+                SettingsDescription("With the default Wine, Windows Steam and its games run in the Steam bottle, translated by Rosetta. Choose an ARM64 Wine to run them in a bottle of its own on that Wine.")
+            } else {
+                SettingsDescription("An ARM64 Wine runs Windows Steam in a bottle of its own: copied from the Intel one the first time, when there is one (sign-in included, and that bottle stays as it is), otherwise created from scratch. Silo then starts Windows Steam games there too, on the same Wine and this x86 emulator unless a game's settings choose another (32-bit games always on FEX).")
+            }
+        }
+        if let name = env.backendSettings.config.steamARM64Runtime, env.runtime.installedARM64.contains(name) {
+            Picker("x86 emulator", selection: Binding(
+                get: { env.backendSettings.config.steamARM64Emulator ?? .fex },
+                set: { emulator in
+                    env.backendSettings.config.steamARM64Emulator = emulator
+                    Task { await env.backendSettings.save() }
+                })) {
+                ForEach(X86Emulator.allCases) { Text(verbatim: $0.displayName).tag($0) }
+            }
         }
     }
 
@@ -321,7 +356,6 @@ struct SteamBottleControls: View {
     let bottle: SteamBottleViewModel
     /// Title of the log window — kept distinct so open log windows are identifiable.
     let logWindowTitle: String
-    let logURL: URL
 
     var body: some View {
         // Each row as in System Settings: what it is and what it does on the left, a short button on the right.
@@ -348,7 +382,7 @@ struct SteamBottleControls: View {
         }
         LabeledContent {
             Button("Open") {
-                openWindow(id: LogTarget.windowID, value: LogTarget(title: logWindowTitle, url: logURL))
+                openWindow(id: LogTarget.windowID, value: LogTarget(title: logWindowTitle, url: bottle.actingBottle.logURL))
             }
         } label: {
             Text("Bottle log")
@@ -378,14 +412,15 @@ struct SteamBottleControls: View {
                 }
             }
             .fixedSize()
-            .disabled(env.wineBinary == nil || !bottle.steamInstalled)
+            .disabled(!bottle.canOpenWineTools)
         } label: {
             Text("Repair")
             SettingsDescription("Settings panels opened inside the bottle: Wine's configuration, the Windows registry, the Control Panel, and the game controllers the bottle sees.")
         }
         LabeledContent {
             Button("Show in Finder") {
-                NSWorkspace.shared.activateFileViewerSelecting([env.paths.steamBottle])
+                // The bottle Settings acts on (the ARM64 Wine's when chosen), as the buttons above.
+                NSWorkspace.shared.activateFileViewerSelecting([SteamBottleViewModel.finderTarget(for: bottle.actingBottle.prefix)])
             }
         } label: {
             Text("Bottle folder")

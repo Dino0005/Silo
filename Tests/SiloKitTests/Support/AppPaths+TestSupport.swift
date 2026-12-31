@@ -5,9 +5,9 @@ extension AppPaths {
     /// Drop every core-font ARTIFACT into the bottle's Fonts dir. `hasCoreFonts` now requires all eleven
     /// witnesses (a single Arial.TTF used to be enough), so any test that wants coreFonts pre-satisfied has
     /// to seed the whole set. Test-only.
-    func createCoreFontArtifacts() {
+    func createCoreFontArtifacts(in prefix: URL? = nil) {
         let fm = FileManager.default
-        let fonts = steamBottle.appendingPathComponent("drive_c/windows/Fonts")
+        let fonts = (prefix ?? steamBottle).appendingPathComponent("drive_c/windows/Fonts")
         try? fm.createDirectory(at: fonts, withIntermediateDirectories: true)
         for witness in Silo.coreFontWitness.values {
             fm.createFile(atPath: fonts.appendingPathComponent(witness).path, contents: Data())
@@ -16,17 +16,18 @@ extension AppPaths {
 
     /// Create a WARMED Steam client on disk — steamui.dll + a CEF steamwebhelper.exe (what
     /// `SteamBottle.hasWarmedClient` / `steamReady` key on), not just the ~2 MB bootstrapper. Test-only.
-    func createWarmedSteamClient() {
+    /// `prefix`: another bottle than the Intel Steam bottle (the ARM64 one), same layout.
+    func createWarmedSteamClient(in prefix: URL? = nil) {
         let fm = FileManager.default
-        let client = steamBottleClientDir
+        let client = prefix.map { $0.appendingPathComponent("drive_c/Program Files (x86)/Steam") } ?? steamBottleClientDir
         try? fm.createDirectory(at: client, withIntermediateDirectories: true)
-        fm.createFile(atPath: steamBottleExe.path, contents: Data())
+        fm.createFile(atPath: client.appendingPathComponent("steam.exe").path, contents: Data())
         fm.createFile(atPath: client.appendingPathComponent("steamui.dll").path, contents: Data())
-        let cef = steamBottleCEFDir.appendingPathComponent("cef.win7x64")
+        let cef = client.appendingPathComponent("bin/cef/cef.win7x64")
         try? fm.createDirectory(at: cef, withIntermediateDirectories: true)
         fm.createFile(atPath: cef.appendingPathComponent("steamwebhelper.exe").path, contents: Data())
         // Core fonts pre-satisfied so setUp() skips installCoreFonts (which would hit the real network).
-        createCoreFontArtifacts()
+        createCoreFontArtifacts(in: prefix)
     }
 
     /// Drop the markers for the NON-Steam bottle components (Core Fonts, Source Han Sans, d3dcompiler_47,
@@ -34,11 +35,12 @@ extension AppPaths {
     /// `setUp` test exercise the Steam path without downloading ~360 MB of fonts etc. Test-only. (Mirrors
     /// `SteamBottle`'s predicates: `Arial.TTF`, `.silo-fonts-installed/<pack>`, `d3dcompiler_47.dll`,
     /// `msvcp140.dll`.)
-    func createComponentMarkers() {
+    func createComponentMarkers(in prefix: URL? = nil) {
         let fm = FileManager.default
-        let driveC = steamBottle.appendingPathComponent("drive_c")
-        createCoreFontArtifacts()                                                                 // coreFonts
-        let markers = steamBottle.appendingPathComponent(".silo-installed")
+        let bottle = prefix ?? steamBottle
+        let driveC = bottle.appendingPathComponent("drive_c")
+        createCoreFontArtifacts(in: prefix)                                                       // coreFonts
+        let markers = bottle.appendingPathComponent(".silo-installed")
         try? fm.createDirectory(at: markers, withIntermediateDirectories: true)
         for pack in Silo.sourceHanSansPacks {
             fm.createFile(atPath: markers.appendingPathComponent(pack).path, contents: Data())      // sourceHanSans

@@ -24,6 +24,9 @@ public struct AppPaths: Sendable, Hashable {
     }
 
     public var runtimesDir: URL { supportDir.appendingPathComponent("Runtimes", isDirectory: true) }
+    /// ARM64 Wine imported from CrossOver's preview: outside `runtimesDir` on purpose, so the Wine list never
+    /// offers one as a game's runtime — Silo's launch path is x86_64 throughout. For trying it by hand.
+    public var runtimesARM64Dir: URL { supportDir.appendingPathComponent("RuntimesARM64", isDirectory: true) }
     /// The single imported Media Foundation package (see `MediaFoundationImporter`). Unversioned, unlike
     /// the Wine/GPTK/DXMT runtimes alongside it — there's only ever one set of MF DLLs to hold.
     public var mediaFoundationDir: URL {
@@ -165,6 +168,32 @@ public struct AppPaths: Sendable, Hashable {
             kind == .standard ? "steam-bottle.log" : "steam-bottle-mf.log")
     }
 
+    /// The Windows Steam client's bottle on an imported ARM64 Wine (`SteamBottle(arm64Runtime:)`): one per runtime,
+    /// cloned from `steamBottle` when that exists. A bottle of its own so the Intel one is never touched and going
+    /// back is always possible (user, 2026-12-23); on the same volume as `steamBottle`, so the clone is copy-on-write.
+    public func steamBottleARM64(runtime: String) -> URL {
+        bottlesRoot.appendingPathComponent("SteamBottleARM64", isDirectory: true)
+            .appendingPathComponent(runtime, isDirectory: true)
+    }
+
+    /// The bottle of the games macOS Steam starts on an imported ARM64 Wine (`NativeSteamARM64`): one per runtime,
+    /// booted by that Wine (an Intel prefix can't become an ARM64 one).
+    public func nativeSteamBottleARM64(runtime: String) -> URL {
+        bottlesRoot.appendingPathComponent("SteamNativeARM64", isDirectory: true)
+            .appendingPathComponent(runtime, isDirectory: true)
+    }
+
+    /// Its Media Foundation twin: a clone of `nativeSteamBottleARM64(runtime:)` with the recipe applied, for the
+    /// games with native Media Foundation on — made at the first such launch. Separate for the reason `steamBottleMF`
+    /// is: Microsoft's MF stack is bottle-wide, and games that play their videos on Wine's own stop working under it.
+    public func nativeSteamBottleARM64MF(runtime: String) -> URL {
+        bottlesRoot.appendingPathComponent("SteamNativeARM64MF", isDirectory: true)
+            .appendingPathComponent(runtime, isDirectory: true)
+    }
+
+    /// The ARM64 Steam bottle's client log (one: only one ARM64 runtime's client runs at a time).
+    public var steamBottleARM64Log: URL { logsDir.appendingPathComponent("steam-bottle-arm64.log") }
+
     // Unchanged spellings for the standard bottle, so existing call sites keep working.
     public var steamBottleClientDir: URL { steamBottleClientDir(.standard) }
     public var steamBottleExe: URL { steamBottleExe(.standard) }
@@ -177,6 +206,24 @@ public struct AppPaths: Sendable, Hashable {
     /// A manual game's own isolated Wine prefix (its private registry + `drive_c`), keyed by its id.
     public func manualBottle(_ id: UUID) -> URL {
         manualBottlesDir.appendingPathComponent(id.uuidString, isDirectory: true)
+    }
+
+    /// The bottle a manual game uses under `wine` — its normal bottle for nil (the default Wine), else its
+    /// own copy for that Wine (`<id>@<wine>`, a sibling, so every enumeration of `manualBottlesDir` — liveness,
+    /// stop-all — covers it too). See `ManualGame.wineRuntimeName`.
+    public func manualBottle(_ id: UUID, wine: String?) -> URL {
+        guard let wine else { return manualBottle(id) }
+        return manualBottlesDir.appendingPathComponent("\(id.uuidString)@\(wine)", isDirectory: true)
+    }
+
+    /// Every bottle that belongs to `id`: its normal one plus its per-Wine copies (whether or not they exist).
+    public func manualBottleCopies(_ id: UUID, fileManager: FileManager = .default) -> [URL] {
+        let prefix = "\(id.uuidString)@"
+        let copies = ((try? fileManager.contentsOfDirectory(atPath: manualBottlesDir.path)) ?? [])
+            .filter { $0.hasPrefix(prefix) }
+            .sorted()
+            .map { manualBottlesDir.appendingPathComponent($0, isDirectory: true) }
+        return [manualBottle(id)] + copies
     }
 
     /// Per-game launch log file (`<appID>.log`).

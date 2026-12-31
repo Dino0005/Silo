@@ -170,6 +170,22 @@ public struct LaunchLeftovers: Sendable {
                              gameExecutables: gameExecutables)
     }
 
+    /// The pids attached to `prefix` right now (holding files in its wineserver directory, as `census` reads
+    /// them); empty when it can't be asked.
+    public func attachedPIDs(prefix: URL) async -> Set<Int32> {
+        guard let dir = WineServerProbe.serverDirectory(for: prefix),
+              let pidList = try? await runner.run(
+                executable: URL(fileURLWithPath: "/usr/sbin/lsof"),
+                arguments: ["-t", "+D", dir.path], environment: [:], currentDirectory: nil)
+        else { return [] }
+        return Self.parsePIDs(pidList.stdoutString)
+    }
+
+    /// `SIGKILL` the given pids — only for *Stop All Bottle Processes*, after `wineserver -k` had its chance.
+    public func forceKill(_ pids: Set<Int32>) async {
+        for pid in pids where pid > 1 { _ = Foundation.kill(pid, SIGKILL) }
+    }
+
     /// Terminate the given processes. `SIGTERM` first — these are Wine processes and Wine's loader handles
     /// it — and that is deliberately all: escalating to `SIGKILL` on a whim risks cutting a write, and the
     /// worst case here is a tile that lingers a little longer.

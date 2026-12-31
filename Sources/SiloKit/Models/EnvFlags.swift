@@ -47,6 +47,23 @@ public enum MetalBackendChoice: String, Codable, Sendable, CaseIterable, Identif
     }
 }
 
+/// Which DXMT a game uses on an imported ARM64 Wine when its graphics backend is DXMT: Silo's own build for arm64
+/// (`ARM64OwnDXMT` — the same DXMT tag and patches as Silo's Intel DXMT, e.g. God of War's right picture with FSR 2),
+/// or the one that comes with the Wine (CrossOver's). Silo's is the default; without it installed the game uses the
+/// Wine's.
+public enum ARM64DXMTChoice: String, Codable, Sendable, CaseIterable, Identifiable {
+    case silo
+    case wine
+
+    public var id: String { rawValue }
+    public var displayName: String {
+        switch self {
+        case .silo: "Silo's (with Silo's fixes)"
+        case .wine: "This Wine's (CrossOver)"
+        }
+    }
+}
+
 public struct EnvFlags: Codable, Sendable, Hashable {
     /// Sync primitive (`WINEMSYNC`/`WINEESYNC`). Defaults to `.msync` on Apple Silicon.
     public var syncMode: SyncMode
@@ -143,6 +160,14 @@ public struct EnvFlags: Codable, Sendable, Hashable {
     /// (Batman: Arkham Origins: 50-80 ms hitches and multi-second freezes, all gone). nil = Silo's default for the game
     /// (`NoExecFromExe.isOn`: on only for the games in `NoExecFromExe.defaultOnAppIDs`); offered for 32-bit games only.
     public var noExecFromExeOnly: Bool?
+    /// The DXMT of a DXMT game on an ARM64 Wine (`ARM64DXMTChoice`).
+    public var arm64DXMT: ARM64DXMTChoice
+    /// "Calcoli x87 veloci (FEX)": a 32-bit game on an ARM64 Wine runs under FEX, which by default computes the x87
+    /// unit's 80-bit numbers in software; on, `FEX_X87REDUCEDPRECISION=1` makes it use 64-bit doubles. Old games do
+    /// much of their math there (Mullion #751: 32-bit Unigine Heaven 94 -> 175 FPS; Batman: Arkham Origins faster on
+    /// device, 2026-12-27). Rarely, a game that needs the full precision misbehaves: then turn it off.
+    /// Applied by `applyFEXx87` on an ARM64 launch of a 32-bit game only.
+    public var fexX87ReducedPrecision: Bool
     /// Free-form extra environment variables — a config.json-only escape hatch (no UI). Merged last in
     /// `environment()`, so it overrides the flags above — EXCEPT the sync keys (`WINEMSYNC`/`WINEESYNC`),
     /// which `LaunchOrchestrator.makePlan` force-overrides afterward for shared-bottle co-residency.
@@ -169,6 +194,8 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         dualSenseLightbar: String = "",
         rosettaCPUFixes: Bool = true,
         noExecFromExeOnly: Bool? = nil,
+        arm64DXMT: ARM64DXMTChoice = .silo,
+        fexX87ReducedPrecision: Bool = true,
         extra: [String: String] = [:]
     ) {
         self.syncMode = syncMode
@@ -191,6 +218,8 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         self.dualSenseLightbar = dualSenseLightbar
         self.rosettaCPUFixes = rosettaCPUFixes
         self.noExecFromExeOnly = noExecFromExeOnly
+        self.arm64DXMT = arm64DXMT
+        self.fexX87ReducedPrecision = fexX87ReducedPrecision
         self.extra = extra
     }
 
@@ -203,6 +232,17 @@ public struct EnvFlags: Codable, Sendable, Hashable {
     public static let rosettaCPUFixesKey = "WINE_ROSETTA_CPUID7_OR"
     /// Read by Silo's Wine (patch 0045) in each process's PE ntdll: "1" = only the main EXE's NX_COMPAT decides no-exec.
     public static let noExecFromExeOnlyKey = "WINE_NX_EXE_ONLY"
+    /// Read by FEX (x87 in 64-bit doubles), see `fexX87ReducedPrecision`.
+    public static let fexX87ReducedPrecisionKey = "FEX_X87REDUCEDPRECISION"
+
+    /// Adds `FEX_X87REDUCEDPRECISION=1` for an ARM64 launch of a 32-bit game with the option on, unless the game's
+    /// own `extra` already sets it. - Returns: whether it was added.
+    @discardableResult
+    public mutating func applyFEXx87(is32Bit: Bool) -> Bool {
+        guard is32Bit, fexX87ReducedPrecision, extra[Self.fexX87ReducedPrecisionKey] == nil else { return false }
+        extra[Self.fexX87ReducedPrecisionKey] = "1"
+        return true
+    }
 
     /// Environment variables contributed by these flags, for the game's graphics backend (the MetalFX /
     /// DXR vars differ between GPTK's D3DMetal and DXMT). `extra` is merged last so it can override anything.
@@ -251,7 +291,7 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         case syncMode, advertiseAVX, metalHUD, metalFX, dxr, metalBackend, mediaFoundationNative, depthFix
         case disableHidraw, spiderMan2Fix, unchartedFix, forzaHorizon6Fix, pipelineCache, extra
         case dualSenseBluetoothAsWired, dualSenseRumbleOnActuators, dualSenseAsXInput, dualSenseAsDualShock4, dualSenseLightbar
-        case rosettaCPUFixes, noExecFromExeOnly
+        case rosettaCPUFixes, noExecFromExeOnly, arm64DXMT, fexX87ReducedPrecision
         case esync, msync   // legacy fields from configs written before the SyncMode enum
     }
 
@@ -289,6 +329,8 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         dualSenseLightbar = try c.decodeIfPresent(String.self, forKey: .dualSenseLightbar) ?? ""
         rosettaCPUFixes = try c.decodeIfPresent(Bool.self, forKey: .rosettaCPUFixes) ?? true
         noExecFromExeOnly = try c.decodeIfPresent(Bool.self, forKey: .noExecFromExeOnly)
+        arm64DXMT = (try c.decodeIfPresent(String.self, forKey: .arm64DXMT)).flatMap(ARM64DXMTChoice.init(rawValue:)) ?? .silo
+        fexX87ReducedPrecision = try c.decodeIfPresent(Bool.self, forKey: .fexX87ReducedPrecision) ?? true
         extra = try c.decodeIfPresent([String: String].self, forKey: .extra) ?? [:]
     }
 
@@ -314,6 +356,26 @@ public struct EnvFlags: Codable, Sendable, Hashable {
         try c.encode(dualSenseLightbar, forKey: .dualSenseLightbar)
         try c.encode(rosettaCPUFixes, forKey: .rosettaCPUFixes)
         try c.encodeIfPresent(noExecFromExeOnly, forKey: .noExecFromExeOnly)
+        try c.encode(arm64DXMT, forKey: .arm64DXMT)
+        try c.encode(fexX87ReducedPrecision, forKey: .fexX87ReducedPrecision)
         try c.encode(extra, forKey: .extra)
+    }
+}
+
+extension EnvFlags {
+    /// The flags for a launch on an imported ARM64 Wine: the per-game graphics proxies off (depth fix, Spider-Man 2,
+    /// UNCHARTED, Forza Horizon 6). Each reaches its backend through the renamed copy Silo makes in an Intel runtime
+    /// (`d3dm_d3d11.dll`/`d3dm_d3d12.dll`), which an ARM64 Wine doesn't have — its D3DMetal is CrossOver's own, picked
+    /// by `CX_GRAPHICS_BACKEND` — so a d3d12 proxy there found no D3D12 and the game could not start, and the d3d11
+    /// override fell back to Wine's d3d11. Off, the fixes' sync takes a proxy left in the ARM64 bottle back out.
+    /// `ARM64ProxyFixes.apply` turns each back on once it has made that copy from CrossOver's own modules.
+    /// The game's own settings keep their values, for its launches on an Intel Wine.
+    public var withoutARM64UnsupportedFixes: EnvFlags {
+        var flags = self
+        flags.depthFix = false
+        flags.spiderMan2Fix = false
+        flags.unchartedFix = false
+        flags.forzaHorizon6Fix = false
+        return flags
     }
 }

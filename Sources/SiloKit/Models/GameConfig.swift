@@ -30,6 +30,12 @@ public struct GameConfig: Codable, Sendable, Hashable, Identifiable {
     /// not known yet. Only for Steam's Compatibility page, which can't read the exe itself and offers 32-bit-only
     /// options (`NoExecFromExe`) from this; Silo's own settings sheet reads the exe.
     public var executableIs32Bit: Bool?
+    /// An imported ARM64 Wine (`AppPaths.runtimesARM64Dir`) this game runs on when macOS Steam starts it
+    /// (`NativeSteamARM64`); nil = the normal Wine. Experimental: set by hand in config.json, no UI yet.
+    /// An Intel Wine name here is ignored — a Steam game shares the default Intel Wine's bottle.
+    public var wineRuntimeName: String?
+    /// The x86 emulator on that ARM64 Wine; nil = FEX (the Wine's default).
+    public var x86Emulator: X86Emulator?
 
     public init(
         appID: Int,
@@ -42,7 +48,9 @@ public struct GameConfig: Codable, Sendable, Hashable, Identifiable {
         customArgs: [String] = [],
         sharedSaveFolders: [SharedSaveFolder] = [],
         lastPlayed: Date? = nil,
-        executableIs32Bit: Bool? = nil
+        executableIs32Bit: Bool? = nil,
+        wineRuntimeName: String? = nil,
+        x86Emulator: X86Emulator? = nil
     ) {
         self.appID = appID
         self.envFlags = envFlags
@@ -55,11 +63,14 @@ public struct GameConfig: Codable, Sendable, Hashable, Identifiable {
         self.sharedSaveFolders = sharedSaveFolders
         self.lastPlayed = lastPlayed
         self.executableIs32Bit = executableIs32Bit
+        self.wineRuntimeName = wineRuntimeName
+        self.x86Emulator = x86Emulator
     }
 
     private enum CodingKeys: String, CodingKey {
         case appID, envFlags, presence, graphics, learnedBackend, learnedUnderRuntime
         case executableRelativePath, customArgs, sharedSaveFolders, lastPlayed, executableIs32Bit
+        case wineRuntimeName, x86Emulator
     }
 
     /// Tolerant decode: every field defaults if absent (the legacy dual-bottle `backend` key is simply
@@ -92,6 +103,9 @@ public struct GameConfig: Codable, Sendable, Hashable, Identifiable {
             .compactMap(\.value) ?? []
         lastPlayed = try c.decodeIfPresent(Date.self, forKey: .lastPlayed)
         executableIs32Bit = try c.decodeIfPresent(Bool.self, forKey: .executableIs32Bit)
+        wineRuntimeName = try c.decodeIfPresent(String.self, forKey: .wineRuntimeName)
+        // A raw string, like `graphics`: an unknown emulator falls back to the default instead of throwing.
+        x86Emulator = (try c.decodeIfPresent(String.self, forKey: .x86Emulator)).flatMap(X86Emulator.init)
     }
 
     /// Decodes an element, or swallows the failure and yields nil — so ONE bad entry in an array doesn't

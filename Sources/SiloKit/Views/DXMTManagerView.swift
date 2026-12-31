@@ -5,6 +5,8 @@ import SwiftUI
 /// installed list. Enables the DXMT graphics backend for manual (non-Steam) games.
 struct DXMTManagerView: View {
     @Environment(AppEnvironment.self) private var env
+    /// An import from CrossOver waiting for the licence notice's OK.
+    @ViewState private var crossOverImport: CrossOverImport?
 
     var body: some View {
         @Bindable var vm = env.dxmtRuntime
@@ -20,7 +22,7 @@ struct DXMTManagerView: View {
                 // than a download and guaranteed to match that Wine's ABI.
                 if let offer = vm.crossOverWine {
                     Button {
-                        Task { await vm.importFromCrossOver() }
+                        crossOverImport = CrossOverImport { await vm.importFromCrossOver() }
                     } label: {
                         Label(String(localized: "Import DXMT from CrossOver \(offer.version)"),
                               systemImage: "square.and.arrow.down.on.square")
@@ -34,11 +36,10 @@ struct DXMTManagerView: View {
 
             RuntimeInstalledSection(title: "Installed DXMT", vm: vm)
 
-            if let message = vm.statusMessage {
-                Section { Text(LocalizedStringKey(message)).font(.callout).foregroundStyle(.secondary) }
-            }
         }
         .formStyle(.grouped)
+        .crossOverLicenceConfirmation($crossOverImport)
+        .settingsStatusBar(vm.statusMessage)
         .task { await vm.refresh() }
     }
 }

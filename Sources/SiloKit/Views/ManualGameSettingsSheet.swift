@@ -154,11 +154,16 @@ struct ManualGameSettingsSheet: View {
                             // String never consults the strings table — the message stayed in English.
                             message: String(localized: "Choose an .exe or .msi to run in this game's bottle — an installer, a configuration tool."),
                             installer: true) {
-                            Task { await env.gameLibrary.runInstaller(installer, forBottle: game.bottleID) }
+                            Task { await env.gameLibrary.runProgram(installer, for: game) }
                         }
                     }
                     Button("Show bottle in Finder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([env.paths.manualBottle(game.bottleID)])
+                        // The bottle the game runs in: its own Wine's copy once that exists, else the normal one.
+                        let copy = env.paths.manualBottle(
+                            game.bottleID, wine: game.wineOverride(defaultWine: env.runtime.defaultName))
+                        let shown = FileManager.default.fileExists(atPath: copy.path)
+                            ? copy : env.paths.manualBottle(game.bottleID)
+                        NSWorkspace.shared.activateFileViewerSelecting([shown])
                     }
                 } header: {
                     Text("Bottle")
@@ -181,17 +186,54 @@ struct ManualGameSettingsSheet: View {
                     Text("Automatic picks the backend per game — 32-bit games use DXMT, others use GPTK / D3DMetal. Using DXMT requires installing it in Settings → DXMT. Takes effect next launch.")
                 }
 
+                Section {
+                    Picker("Wine", selection: $game.wineRuntimeName) {
+                        Text("Default (\(env.runtime.defaultName ?? "—"))").tag(String?.none)
+                        ForEach(env.runtime.installed.filter { $0.isUsable && $0.name != env.runtime.defaultName }) {
+                            Text(verbatim: $0.displayName).tag(Optional($0.name))
+                        }
+                        ForEach(env.runtime.installedARM64, id: \.self) { name in
+                            Text("\(name.replacingOccurrences(of: "-", with: " ")) (ARM64, experimental)")
+                                .tag(Optional(name))
+                        }
+                    }
+                    if let name = game.wineRuntimeName, env.runtime.installedARM64.contains(name) {
+                        Picker("x86 emulator", selection: $game.x86Emulator) {
+                            ForEach(X86Emulator.allCases) { Text(verbatim: $0.displayName).tag($0) }
+                        }
+                        .gamepadOption("x86 emulator", selection: $game.x86Emulator, choices: X86Emulator.allCases)
+                        Text("ARM64 runs the game in a new, empty bottle of its own, translated by the x86 emulator chosen above (FEX by default; Apple's CrossArchitecture is started with 4 KB pages). It uses the D3DMetal that comes with this Wine, and shows the game's name and icon from its own copy of this Wine.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Wine")
+                } footer: {
+                    Text("Another Wine runs the game in its own copy of this bottle, made the first time you play with it — the default Wine's bottle stays as it is. A CrossOver Wine uses the DXMT that comes with it. Takes effect next launch.")
+                }
+
+                if game.graphics == .dxmt, game.wineRuntimeName.map(env.runtime.installedARM64.contains) == true {
+                    ARM64DXMTSection(flags: $game.envFlags, siloBuildInstalled:
+                        ARM64OwnDXMT.isInstalled(runtimesARM64Dir: env.paths.runtimesARM64Dir))
+                }
+
                 PerformanceFlagsSection(flags: $game.envFlags, graphics: game.graphics)
-                CopyProtectionSection(flags: $game.envFlags)
+                // Rosetta's CPU fixes live in Silo's Intel Wine, so an ARM64 Wine has nothing to turn off.
+                if game.wineRuntimeName.map(env.runtime.installedARM64.contains) != true {
+                    CopyProtectionSection(flags: $game.envFlags)
+                }
                 if is32Bit {
                     NoExecFromExeSection(flags: $game.envFlags, steamAppID: game.steamAppID)
+                }
+                if is32Bit, game.wineRuntimeName.map(env.runtime.installedARM64.contains) == true {
+                    FEXx87Section(flags: $game.envFlags)
                 }
                 if DepthFix.offered(steamAppID: game.steamAppID, exe: game.executablePath) {
                     DepthFixSection(flags: $game.envFlags)
                 }
                 ManualControllersSection(flags: $game.envFlags)
                 if game.steamAppID != nil {
-                    DualSenseSection(flags: $game.envFlags)
+                    DualSenseSection(flags: $game.envFlags,
+                                     unavailableOnARM64: game.wineRuntimeName.map(env.runtime.installedARM64.contains) == true)
                 }
                 LaunchOptionsSection(text: $game.launchOptionsString)
                 ShaderCacheSection(gameID: game.id.uuidString, executables: [game.executablePath.lastPathComponent])

@@ -143,6 +143,38 @@ public final class GameLibraryViewModel {
 
     public func updateBackend(_ backend: BackendConfig) { self.backend = backend }
 
+    /// Makes the client session of the Windows Steam bottle on an imported ARM64 Wine (`SteamClientARM64`) for a
+    /// runtime + emulator; AppEnvironment wires it. Unset (tests, or no factory) = no ARM64 client.
+    var makeARM64Session: (@MainActor (String, X86Emulator) -> SteamClientSession)?
+
+    /// Keeps a game's Play button on "Launching…" after a successful launch until the game's window is on screen
+    /// (`GameWindowWatcher`); AppEnvironment wires it. Unset (tests) = the button returns as soon as it's spawned.
+    var windowWatcher: GameWindowWatcher?
+
+    /// Waits for game `id`'s window when a watcher is wired — called while the game's busy flag is still set.
+    private func awaitGameWindow(_ id: String) async {
+        guard let windowWatcher else { return }
+        _ = await windowWatcher.waitForWindow(gameID: id)
+    }
+    private var arm64SessionCache: (key: String, session: SteamClientSession)?
+
+    /// The ARM64 Wine's Steam client, when Settings → Steam chose one (`BackendConfig.steamARM64Runtime`) and that
+    /// Wine is still installed. Kept while the choice is unchanged, so a launch in flight keeps its session.
+    /// Whether Settings → Steam chose an ARM64 Wine for Windows Steam (the config alone — no session is made).
+    var steamARM64Chosen: Bool { backend.steamARM64Runtime != nil }
+
+    var arm64Session: SteamClientSession? {
+        guard let runtime = backend.steamARM64Runtime, let make = makeARM64Session,
+              FileManager.default.fileExists(atPath: paths.runtimesARM64Dir.appendingPathComponent(runtime).path)
+        else { return nil }
+        let emulator = backend.steamARM64Emulator ?? .fex
+        let key = runtime + "|" + emulator.rawValue
+        if let cached = arm64SessionCache, cached.key == key { return cached.session }
+        let session = make(runtime, emulator)
+        arm64SessionCache = (key, session)
+        return session
+    }
+
     /// True while a bottles-location move is in progress (AppEnvironment wires this to `bottles.busy`).
     /// Launches are refused then — the move copies the prefixes off-volume and deletes the originals, so
     /// launching into the old root would orphan the process onto deleted files and corrupt the copy.
@@ -190,9 +222,16 @@ public final class GameLibraryViewModel {
     /// Re-probe whether the bottle has a WARMED Steam client (off the main actor), updating the cache. Keys
     /// on `hasWarmedClient` (steamui.dll + a CEF webhelper), NOT the ~2 MB bootstrapper — so a failed
     /// first-run warm-up can't read as "ready" and let onboarding finish over a non-functional bottle.
+    ///
+    /// With an ARM64 Wine chosen for Windows Steam, that Wine's bottle counts too: set up from scratch there (no Intel
+    /// bottle), onboarding still asked for Set up over a client that was ready (2026-12-24).
     public func refreshSteamInstalled() async {
         let paths = self.paths
-        steamInstalled = await Task.detached { SteamBottle.hasWarmedClient(paths: paths) }.value
+        let arm64Client = backend.steamARM64Runtime.map { SteamBottle.arm64ClientDir(paths: paths, runtime: $0) }
+        steamInstalled = await Task.detached {
+            SteamBottle.hasWarmedClient(paths: paths)
+                || arm64Client.map { SteamBottle.hasWarmedClient(clientDir: $0) } == true
+        }.value
     }
 
     /// Search filter over the installed Steam games (already name-sorted by `DiscoveryEngine`).
@@ -357,6 +396,10 @@ public final class GameLibraryViewModel {
                       actionable: true)
             return
         }
+        if let arm = arm64Session {
+            await openARM64Steam(arm)
+            return
+        }
         // Always say what the click did — it used to be silent, so a click on a slow start (or on a Steam
         // already up) couldn't be told from a missed one. The toolbar spinner (`isSteamLaunching`) is the
         // same signal at the button.
@@ -373,9 +416,31 @@ public final class GameLibraryViewModel {
         }
     }
 
+    /// "Open Steam" with the ARM64 Wine's client chosen: never beside the Intel bottle's client (one account).
+    private func openARM64Steam(_ arm: SteamClientSession) async {
+        if session.isRunning {
+            setStatus(String(localized: "Windows Steam is running on the Intel Wine. Quit it first to open it on the ARM64 Wine."),
+                      actionable: true)
+            return
+        }
+        if arm.isRunning {
+            setStatus(String(localized: "Steam is already open."))
+            try? await arm.sendURL("steam://open/main")
+            return
+        }
+        setStatus(String(localized: "Starting Steam on the ARM64 Wine…"), sticky: true)
+        if await arm.ensureRunning() {
+            setStatus(String(localized: "Steam is open."))
+        } else {
+            setStatus(String(localized: "Couldn't start Steam: \(arm.launchError ?? "")"), actionable: true)
+        }
+    }
+
     /// Whether either bottle's Steam is being brought up — the Library's Steam button shows a spinner (and
     /// ignores further clicks) meanwhile. A Play that starts the client counts too: it's the same wait.
-    public var isSteamLaunching: Bool { session.isLaunching || mfSession.isLaunching || macSteamOpening }
+    public var isSteamLaunching: Bool {
+        session.isLaunching || mfSession.isLaunching || macSteamOpening || (arm64SessionCache?.session.isLaunching ?? false)
+    }
 
     /// Ask the bottle's Steam to uninstall the game, then refresh. (Steam itself declines to uninstall a
     /// title that's running, so no separate guard is needed now that Silo doesn't track game PIDs.)
@@ -442,9 +507,16 @@ public final class GameLibraryViewModel {
             let outcome = await mac.play(appID: game.appID)
             if outcome == .sent { steamLastPlayed[game.appID] = Date() }
             reportMacSteam(outcome, sent: String(localized: "Asked Steam for macOS to start \(game.name)."))
+            if outcome == .sent { await awaitGameWindow(String(game.appID)) }
             return
         }
         let config = await configStore.load().config(for: game.appID)
+        // With Windows Steam on an ARM64 Wine (Settings → Steam), its games run there too: Steamworks is
+        // prefix-scoped, so a game has to share the bottle — and so the Wine — of the client it talks to.
+        if let arm = arm64Session, let runtime = backend.steamARM64Runtime {
+            await playWithARM64Steam(game, config: config, session: arm, runtime: runtime)
+            return
+        }
         let cfg = backend
         let dxmtConfigured = backend.libDir(for: .dxmt) != nil
         // Resolve the exe ONCE off-main (the install-dir scan can be a large walk) and read its bitness; pick
@@ -586,9 +658,105 @@ public final class GameLibraryViewModel {
             let learnAppID = config.graphics == .auto && chosen == .gptk ? game.appID : nil
             watchGraphics(gameID(game), log: paths.log(forAppID: game.appID), name: game.name,
                           backend: chosen, exe: exe, autoLearnAppID: learnAppID)
+            await awaitGameWindow(String(game.appID))
         } catch {
             setStatus(String(localized: "\(game.name): \(Self.resolveMessage(error))"))
         }
+    }
+
+    /// `play` with Windows Steam on an ARM64 Wine: the game in that client's bottle (`SteamClientARM64`), on the same
+    /// Wine, from its own copy of the Wine's `wine.app` (its name and icon in the Dock, as for a manual game on it).
+    /// The Wine picks its own arm64 D3DMetal or DXMT (`CX_GRAPHICS_BACKEND`), 32-bit DXMT included; Valve's client
+    /// in the bottle serves Steamworks, so no bridge is staged. The x86 emulator is the game's (its settings), else the
+    /// client's. Not here (yet): the Media Foundation bottle, the learned DXMT hint (learned on the Intel Wine —
+    /// Automatic is the pure forward choice).
+    private func playWithARM64Steam(_ game: SteamApp, config: GameConfig, session arm: SteamClientSession,
+                                    runtime: String) async {
+        // One account, one client: never beside the Intel bottle's.
+        if session.isRunning || mfSession.isRunning {
+            setStatus(String(localized: "Windows Steam is running on the Intel Wine. Quit it first to play on the ARM64 Wine."),
+                      actionable: true)
+            return
+        }
+        let client = SteamClientARM64(runtime: runtime, emulator: backend.steamARM64Emulator ?? .fex,
+                                      paths: paths, runner: SystemProcessRunner())
+        let (exe, is32): (URL?, Bool) = await Task.detached { [orchestrator] in
+            let exe = orchestrator.resolvedExecutable(app: game, config: config)
+            return (exe, exe.map { WindowsExecutable.is32Bit($0) } ?? false)
+        }.value
+        let chosen = BackendChooser.choose(config.graphics, is32Bit: is32)
+        if let refusal = Self.bitnessRefusal(
+            name: game.name, choice: config.graphics, chosen: chosen,
+            is32: is32, dxmtConfigured: true, dxmtSupports32Bit: true) {
+            setStatus(refusal)
+            return
+        }
+        guard let exe else {
+            setStatus(String(localized: "\(game.name): \(Self.resolveMessage(LaunchOrchestrator.LaunchError.executableNotFound(game.installURL)))"))
+            return
+        }
+        // The game's copy of the Wine, made (or brought up to date with the Wine) off-main.
+        let runtimeRoot = client.runtimeRoot, gameDir = client.gameDirectory(appID: game.appID), name = game.name
+        let ownDXMT = ARM64OwnDXMT.forGame(config.envFlags, is32Bit: is32, runtimesARM64Dir: paths.runtimesARM64Dir)
+        let wine: URL
+        do {
+            wine = try await Task.detached(priority: .userInitiated) {
+                try CrossOverWineImporter.adaptARM64Layout(runtimeRoot)
+                let icon = (try? Data(contentsOf: exe, options: .mappedIfSafe)).flatMap(PEIcon.icoData(fromExecutable:))
+                return try ARM64GameApp.prepare(runtimeRoot: runtimeRoot, at: gameDir, name: name,
+                                                id: String(game.appID), iconICO: icon, ownDXMT: ownDXMT)
+            }.value
+        } catch {
+            setStatus(String(localized:
+                "Couldn't prepare \(game.name)'s ARM64 Wine: \((error as NSError).localizedDescription)"))
+            return
+        }
+        if !arm.isRunning || arm.isLaunching {
+            setStatus(String(localized: "Starting Steam for \(game.name)…"), sticky: true)
+        }
+        guard await arm.ensureReadyForGame() else {
+            let why = arm.launchError.map { ": \($0)" } ?? ""
+            setStatus(String(localized: "\(game.name) needs Steam, which couldn't start\(why)."))
+            return
+        }
+        let launch = SteamClientARM64.gameLaunch(graphics: chosen, gameEmulator: config.x86Emulator,
+                                                 clientEmulator: client.emulator, is32Bit: is32)
+        var launchConfig = config
+        launchConfig.envFlags = launchConfig.envFlags.withoutARM64UnsupportedFixes
+        // The game's graphics proxies on CrossOver's own D3DMetal/DXMT (`ARM64ProxyFixes`), as from Steam for macOS.
+        let fixLines = ARM64ProxyFixes.apply(original: config.envFlags, to: &launchConfig.envFlags, graphics: chosen,
+                                             gameExe: exe, gameDirectory: gameDir,
+                                             spiderMan2FilesDir: paths.spiderMan2FixDir)
+        if let failure = fixLines.first(where: { $0.contains("not staged") }) {
+            setStatus(String(localized: "\(game.name) runs without its graphics fix (\(failure))."))
+        }
+        launchConfig.envFlags.extra.merge(launch.environment) { $1 }
+        launchConfig.envFlags.applyFEXx87(is32Bit: is32)
+        do {
+            try await orchestrator.launchInBottle(
+                app: game, config: launchConfig, backend: backend.usingARM64Wine(name: runtime, binary: wine),
+                graphics: chosen, wine: wine, prefix: client.prefix,
+                logURL: paths.log(forAppID: game.appID), gameExe: exe,
+                spawnExecutable: ARM64GameApp.loader(in: gameDir), fourKPages: launch.fourKPages)
+        } catch {
+            setStatus(String(localized: "\(game.name): \(Self.resolveMessage(error))"))
+            return
+        }
+        let now = Date()
+        if (try? await configStore.updateGame(appID: game.appID, {
+            $0.lastPlayed = now
+            $0.executableIs32Bit = is32
+        })) != nil {
+            steamLastPlayed[game.appID] = now
+            setStatus(config.envFlags.mediaFoundationNative
+                ? String(localized: "Launched \(game.name) on the ARM64 Wine, without the Media Foundation bottle (not available there yet).")
+                : String(localized: "Launched \(game.name)."))
+        } else {
+            setStatus(String(localized: "Launched \(game.name) — play date not saved."))
+        }
+        watchGraphics(gameID(game), log: paths.log(forAppID: game.appID), name: game.name,
+                      backend: chosen, exe: exe, autoLearnAppID: nil)
+        await awaitGameWindow(String(game.appID))
     }
 
     /// Open `winecfg` for the Steam bottle prefix (prefix-wide, so not per-game).
@@ -633,6 +801,53 @@ public final class GameLibraryViewModel {
         }
     }
 
+    /// Make the game's copy of its bottle for `wine` (a Wine other than the default), the first time it's needed.
+    ///
+    /// An APFS clone of the normal bottle (near-free: only what the other Wine then changes takes space), so
+    /// the game keeps its settings and installed runtimes; the normal bottle is never opened by that Wine.
+    /// Refused while the normal bottle is running — a copy taken mid-write could be inconsistent. Then the
+    /// copy is booted with its own Wine (a no-op when the clone is already a booted prefix).
+    /// - Parameter fresh: boot a new, empty bottle instead of copying (an ARM64 Wine: its prefix holds arm64
+    ///   system files, so an Intel bottle can't become one). The game's own files stay where they are.
+    func ensureManualBottleCopy(_ game: ManualGame, wine name: String, binary: URL, fresh: Bool = false) async -> Bool {
+        let original = paths.manualBottle(game.bottleID)
+        let copy = paths.manualBottle(game.bottleID, wine: name)
+        if !fresh, !FileManager.default.fileExists(atPath: copy.path) {
+            guard !WineServerProbe.isLive(prefix: original) else {
+                setStatus(String(localized: "\(game.name) is running — quit it first."))
+                return false
+            }
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try BottleCopier.clone(original, to: copy)
+                }.value
+            } catch {
+                setStatus(String(localized:
+                    "Couldn't copy the game's bottle for \(name): \((error as NSError).localizedDescription)"))
+                return false
+            }
+        }
+        let isNew = !FileManager.default.fileExists(atPath: copy.path)
+        do {
+            try await provisioner.provision(prefix: copy, wine: binary)
+        } catch {
+            setStatus(String(localized: "Couldn't set up the game's bottle: \(Self.resolveMessage(error))"))
+            return false
+        }
+        // A fresh copy (an ARM64 Wine's) starts with the game's saves and settings from the normal bottle.
+        if fresh, isNew, FileManager.default.fileExists(atPath: original.path) {
+            do {
+                _ = try await Task.detached(priority: .userInitiated) {
+                    try BottleUserData.importProfiles(from: original, to: copy)
+                }.value
+            } catch {
+                setStatus(String(localized:
+                    "\(game.name): its saves couldn't be brought over from the game's bottle: \((error as NSError).localizedDescription)"))
+            }
+        }
+        return true
+    }
+
     /// Delete a draft bottle that was provisioned but never added to the library (Add sheet cancel).
     public func discardManualBottle(_ id: UUID) async {
         if await !deleteBottle(id) {
@@ -651,6 +866,20 @@ public final class GameLibraryViewModel {
             // `runInstaller` blocks until the installer window closes, so we're here once setup is done.
             // "Run finished", not "Installer finished": the same call now runs configuration tools and
             // language selectors, and it also reads right for the add-game flow where it IS an installer.
+            setStatus(String(localized: "Run finished."))
+        } catch { setStatus(String(localized: "Couldn't run the installer: \(Self.resolveMessage(error))")) }
+    }
+
+    /// Run a program (an installer, a configuration tool) in the bottle `game` runs in, with its Wine — its own
+    /// Wine's copy of the bottle when it has one. On an ARM64 Wine an x86 program runs on the Wine's default
+    /// emulator (FEX): CrossArchitecture needs a 4 KB-page spawn, which only the game's launch does.
+    public func runProgram(_ program: URL, for game: ManualGame) async {
+        if launchBlockedByBottles() { return }
+        guard let gameWine = await resolveManualWine(game), await prepareManualBottle(game, gameWine) else { return }
+        do {
+            _ = try await orchestrator.runInstaller(
+                exe: program, backend: gameWine.config,
+                prefix: paths.manualBottle(game.bottleID, wine: gameWine.bottleWine), logURL: paths.manualLog(game.id))
             setStatus(String(localized: "Run finished."))
         } catch { setStatus(String(localized: "Couldn't run the installer: \(Self.resolveMessage(error))")) }
     }
@@ -705,7 +934,7 @@ public final class GameLibraryViewModel {
     /// files on disk (outside the bottle) are left untouched. Refuses while the game's bottle is live (a live
     /// wineserver ⇒ the game is running; deleting the prefix under it would corrupt/orphan it).
     public func removeManual(_ game: ManualGame) async {
-        guard !WineServerProbe.isLive(prefix: paths.manualBottle(game.bottleID)) else {
+        guard !paths.manualBottleCopies(game.bottleID).contains(where: { WineServerProbe.isLive(prefix: $0) }) else {
             setStatus(String(localized: "\(game.name) is running — quit it first."))
             return
         }
@@ -713,6 +942,9 @@ public final class GameLibraryViewModel {
         // The cover belongs to the entry, not to the files on disk — dropping the entry drops it too, so
         // Covers/ doesn't accumulate images for games that no longer exist.
         CoverArtStore(coversDir: paths.coversDir).remove(for: game.id)
+        // Its own copies of an ARM64 Wine's `wine.app` (`ARM64GameApp`) are per entry, never shared.
+        let arm64Dir = paths.runtimesARM64Dir, gameID = game.id.uuidString
+        _ = await Task.detached { ARM64GameApp.removeCopies(gameID: gameID, runtimesARM64Dir: arm64Dir) }.value
         manualGames.removeAll { $0.id == game.id }
         if games.isEmpty && availableManualGames.isEmpty { loadState = .empty }
         // Ref-counted: entries installed together share a bottle — only delete the prefix when this was the
@@ -727,6 +959,78 @@ public final class GameLibraryViewModel {
         }
     }
 
+    /// A manual game's own Wine, resolved the same way for a launch and for its Wine tools.
+    struct ManualGameWine {
+        /// The backend config with the game's Wine in place of the default (`BackendConfig.usingWine` & co).
+        let config: BackendConfig
+        /// The game's own Wine when it isn't the default — names its copy of the bottle; nil = the normal one.
+        let bottleWine: String?
+        let isARM64: Bool
+        /// ARM64: the loader inside the game's copy of `wine.app`, exec'd by its real path (`ARM64GameApp.loader`).
+        let arm64Loader: URL?
+    }
+
+    /// Resolve `game`'s Wine (`ManualGame.wineRuntimeName`); nil after saying why in the status bar.
+    func resolveManualWine(_ game: ManualGame) async -> ManualGameWine? {
+        // The game's own Wine, when it isn't the default: that Wine's binary (and its own DXMT), in its own
+        // copy of the bottle — see `ManualGame.wineRuntimeName`.
+        let bottleWine = game.wineOverride(defaultWine: backend.wineRuntimeName)
+        // An imported ARM64 Wine (experimental) lives apart from the Intel ones; it gets a fresh bottle of its
+        // own (an Intel prefix can't be copied into an ARM64 one) and chooses its own graphics modules.
+        let arm64Dir = bottleWine.map { paths.runtimesARM64Dir.appendingPathComponent($0, isDirectory: true) }
+        let isARM64 = arm64Dir.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        let cfg: BackendConfig
+        // ARM64: the loader inside the game's copy of `wine.app`, exec'd by its real path (`ARM64GameApp.loader`).
+        var arm64Loader: URL?
+        if let bottleWine {
+            let dir = isARM64 ? arm64Dir! : paths.runtimesDir.appendingPathComponent(bottleWine, isDirectory: true)
+            if isARM64 { try? CrossOverWineImporter.adaptARM64Layout(dir) }
+            guard let binary = RuntimeManager.locateWineBinary(in: dir) else {
+                setStatus(String(localized:
+                    "\(game.name): its Wine (\(bottleWine)) isn't installed any more — choose another in the game's settings."))
+                return nil
+            }
+            if isARM64 {
+                // The game runs in its own copy of the Wine's signed `wine.app`, named after it (`ARM64GameApp`).
+                let gameDir = ARM64GameApp.directory(
+                    runtimesARM64Dir: paths.runtimesARM64Dir, runtime: bottleWine, gameID: game.id.uuidString)
+                let exe = game.executablePath, name = game.name, id = game.id.uuidString
+                let flags = game.envFlags, arm64Dir = paths.runtimesARM64Dir
+                do {
+                    let loader = try await Task.detached(priority: .userInitiated) {
+                        let ownDXMT = ARM64OwnDXMT.forGame(flags, is32Bit: WindowsExecutable.is32Bit(exe),
+                                                           runtimesARM64Dir: arm64Dir)
+                        let icon = (try? Data(contentsOf: exe, options: .mappedIfSafe))
+                            .flatMap(PEIcon.icoData(fromExecutable:))
+                        return try ARM64GameApp.prepare(runtimeRoot: dir, at: gameDir, name: name, id: id,
+                                                        iconICO: icon, ownDXMT: ownDXMT)
+                    }.value
+                    cfg = backend.usingARM64Wine(name: bottleWine, binary: loader)
+                    arm64Loader = ARM64GameApp.loader(in: gameDir)
+                } catch {
+                    setStatus(String(localized:
+                        "Couldn't prepare \(game.name)'s ARM64 Wine: \((error as NSError).localizedDescription)"))
+                    return nil
+                }
+            } else {
+                cfg = backend.usingWine(name: bottleWine, binary: binary)
+            }
+        } else {
+            cfg = backend
+        }
+        return ManualGameWine(config: cfg, bottleWine: bottleWine, isARM64: isARM64, arm64Loader: arm64Loader)
+    }
+
+    /// The game's bottle, ready for `gameWine`: the normal one booted, and the Wine's own copy made and provisioned.
+    func prepareManualBottle(_ game: ManualGame, _ gameWine: ManualGameWine) async -> Bool {
+        guard await ensureManualBottle(game.bottleID) else { return false }
+        if let bottleWine = gameWine.bottleWine, let wine = gameWine.config.wineBinaryPath {
+            guard await ensureManualBottleCopy(game, wine: bottleWine, binary: wine, fresh: gameWine.isARM64)
+            else { return false }
+        }
+        return true
+    }
+
     /// Launch a manual game in its OWN bottle under its resolved backend (Automatic / GPTK / DXMT; no Steam
     /// needed). Resolves the `graphics` choice with `BackendChooser` exactly like `play` does for Steam games
     /// (32-bit → DXMT, else GPTK), boots the bottle, then routes through `BottleResolver` so the game runs on
@@ -735,24 +1039,48 @@ public final class GameLibraryViewModel {
         guard backend.isWineConfigured, !manualBusyIDs.contains(game.id) else { return }
         if launchBlockedByBottles() { return }
         manualBusyIDs.insert(game.id); defer { manualBusyIDs.remove(game.id) }
-        let cfg = backend
+        guard let gameWine = await resolveManualWine(game) else { return }
+        let cfg = gameWine.config, bottleWine = gameWine.bottleWine
+        let isARM64 = gameWine.isARM64, arm64Loader = gameWine.arm64Loader
         // Read the exe's bitness off-main — a PE-header read on a possibly-slow/external volume must not block
         // the UI (mirrors `play`). Manual games carry no learned hint (that reactive machinery is Steam-only),
         // so Automatic here is the pure forward choice: 32-bit → DXMT, else GPTK.
         let is32 = await Task.detached { WindowsExecutable.is32Bit(game.executablePath) }.value
-        let dxmtConfigured = cfg.libDir(for: .dxmt) != nil
+        // The ARM64 Wine brings both backends, 32-bit DXMT included (`lib/dxmt/i386-windows`).
+        let dxmtConfigured = isARM64 || cfg.libDir(for: .dxmt) != nil
         let chosen = BackendChooser.choose(game.graphics, is32Bit: is32)
         if let refusal = Self.bitnessRefusal(
             name: game.name, choice: game.graphics, chosen: chosen,
-            is32: is32, dxmtConfigured: dxmtConfigured, dxmtSupports32Bit: cfg.dxmtSupports32Bit) {
+            is32: is32, dxmtConfigured: dxmtConfigured, dxmtSupports32Bit: isARM64 || cfg.dxmtSupports32Bit) {
             setStatus(refusal)
             return
         }
-        guard await ensureManualBottle(game.bottleID) else { return }
+        guard await prepareManualBottle(game, gameWine) else { return }
+        // ARM64: the Wine picks the backend's modules itself; Silo resolves on the bare runtime (no overlay).
+        var launchGame = game
+        if isARM64 {
+            launchGame.envFlags = launchGame.envFlags.withoutARM64UnsupportedFixes
+            // God of War's depth fix on CrossOver's own D3DMetal/DXMT (`ARM64ProxyFixes`); the d3d12 proxies are
+            // Steam games' only. Its log line goes to the status bar only when the fix couldn't be applied.
+            if let bottleWine {
+                let gameDir = ARM64GameApp.directory(
+                    runtimesARM64Dir: paths.runtimesARM64Dir, runtime: bottleWine, gameID: game.id.uuidString)
+                let lines = ARM64ProxyFixes.apply(original: game.envFlags, to: &launchGame.envFlags, graphics: chosen,
+                                                  gameExe: game.executablePath, gameDirectory: gameDir,
+                                                  spiderMan2FilesDir: paths.spiderMan2FixDir, d3d12Fixes: false)
+                if let failure = lines.first(where: { $0.contains("not staged") }) {
+                    setStatus(String(localized: "\(game.name) runs without its graphics fix (\(failure))."))
+                }
+            }
+            launchGame.envFlags.extra["CX_GRAPHICS_BACKEND"] = BackendConfig.arm64GraphicsBackend(chosen)
+            if let emulator = game.x86Emulator.cxValue { launchGame.envFlags.extra["CX_X86_EMULATOR"] = emulator }
+            launchGame.envFlags.applyFEXx87(is32Bit: is32)
+        }
         let context: LaunchContext
         do {
-            context = try await Task.detached { [paths] in
-                try BottleResolver(paths: paths).manual(game, backend: chosen, config: cfg)
+            context = try await Task.detached { [paths, isARM64] in
+                try BottleResolver(paths: paths).manual(
+                    game, backend: isARM64 ? .gptk : chosen, config: cfg, bottleWine: bottleWine)
             }.value
         } catch {
             setStatus(String(localized: "\(game.name): \(Self.resolveMessage(error))"))
@@ -760,12 +1088,17 @@ public final class GameLibraryViewModel {
         }
         do {
             // The resolved runtime is the chosen backend's variant; feed it to the orchestrator as the launch wine.
+            // No alt-loader host on ARM64: the host is an x86_64 program that loads the Intel ntdll, and an arm64
+            // one would need Apple's cross-architecture entitlement, which an ad-hoc signed Silo can't carry. The
+            // game's identity comes from its own copy of the signed `wine.app` instead (`ARM64GameApp`).
             try await orchestrator.launchManualGame(
-                game, backend: backend, graphics: context.graphics,
+                launchGame, backend: cfg, graphics: isARM64 ? chosen : context.graphics,
                 wine: context.wineBinary, prefix: context.prefix, logURL: paths.manualLog(game.id),
-                altLoaderTarget: .init(gameName: game.name, gameID: game.id.uuidString,
-                                       hostAppsDir: paths.hostAppsDir,
-                                       playLink: .playManual(id: game.id)))
+                spawnExecutable: arm64Loader,
+                fourKPages: isARM64 && game.x86Emulator.needs4KPages,
+                altLoaderTarget: isARM64 ? nil : .init(gameName: game.name, gameID: game.id.uuidString,
+                                                       hostAppsDir: paths.hostAppsDir,
+                                                       playLink: .playManual(id: game.id)))
             // See the matching NOTE in play(above) — reverted for the same reason.
             do {
                 let now = Date()
@@ -782,6 +1115,7 @@ public final class GameLibraryViewModel {
             // an Automatic manual game GPTK can't drive surfaces the honest "switch to DXMT" fallback message.
             watchGraphics(.manual(game.id), log: paths.manualLog(game.id),
                           name: game.name, backend: chosen, exe: game.executablePath)
+            await awaitGameWindow(game.id.uuidString)
         } catch {
             setStatus(String(localized: "\(game.name): \(Self.resolveMessage(error))"))
         }
@@ -885,9 +1219,13 @@ public final class GameLibraryViewModel {
         await openManualWineTool("control", arguments: ["joy.cpl"], game: game)
     }
 
+    /// In the bottle the game runs in, with its Wine: its own Wine's copy of the bottle when it has one. On an ARM64
+    /// Wine the tools are arm64 programs, so no x86 emulator choice applies. (The bottle is `bottleID`'s — a game
+    /// sharing an installer's bottle used to open a bottle of its own id here.)
     private func openManualWineTool(_ tool: String, arguments: [String] = [], game: ManualGame) async {
-        guard await ensureManualBottle(game.id) else { return }
-        guard let ctx = try? BottleResolver(paths: paths).manualTool(game.id, config: backend) else {
+        guard let gameWine = await resolveManualWine(game), await prepareManualBottle(game, gameWine) else { return }
+        guard let ctx = try? BottleResolver(paths: paths).manualTool(
+            game.bottleID, config: gameWine.config, bottleWine: gameWine.bottleWine) else {
             setStatus("No Wine configured."); return
         }
         await orchestrator.runWineTool(tool, arguments: arguments,
@@ -898,13 +1236,19 @@ public final class GameLibraryViewModel {
     /// installed). Returns whether the bottle is gone — an already-absent dir counts as success (the Add
     /// sheet can cancel before its draft bottle ever provisioned).
     private func deleteBottle(_ id: UUID) async -> Bool {
-        let url = paths.manualBottle(id)
+        // The per-Wine copies go with it (`AppPaths.manualBottle(_:wine:)`).
+        let urls = paths.manualBottleCopies(id)
         return await Task.detached(priority: .utility) {
-            do { try FileManager.default.removeItem(at: url) } catch {
-                let nsError = error as NSError
-                return nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileNoSuchFileError
+            var allGone = true
+            for url in urls {
+                do { try FileManager.default.removeItem(at: url) } catch {
+                    let nsError = error as NSError
+                    if !(nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileNoSuchFileError) {
+                        allGone = false
+                    }
+                }
             }
-            return true
+            return allGone
         }.value
     }
 

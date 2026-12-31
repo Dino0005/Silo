@@ -324,6 +324,9 @@
 "Import from CrossOver" = "Importa da CrossOver";
 "Download" = "Scarica";
 "Import Wine from CrossOver %@" = "Importa Wine da CrossOver %@";
+"Import Intel Wine from CrossOver Preview %@" = "Importa Wine Intel da CrossOver Preview %@";
+"Import ARM64 Wine from CrossOver Preview %@" = "Importa Wine ARM64 da CrossOver Preview %@";
+"ARM64 Wine (experimental)" = "Wine ARM64 (sperimentale)";
 "Import DXMT from CrossOver %@" = "Importa DXMT da CrossOver %@";
 "Importing from CrossOver…" = "Importazione da CrossOver…";
 "Imported %@." = "Importato %@.";
@@ -600,3 +603,59 @@
 "1. Click Open System Settings: it opens “System & App Protection Override”." = "1. Fai clic su Apri Impostazioni di Sistema: si apre «Ignora protezioni di sistema e app».";
 "2. Click + under the list and choose “Steam (Silo)” under “Recently Requested”." = "2. Fai clic su + sotto la lista e scegli «Steam (Silo)» in “Richieste recenti”.";
 "When Silo detects the permission, it closes this window." = "Quando Silo rileva il permesso chiude questa finestra.";
+
+/* Per-game Wine (manual games) */
+"Default (%@)" = "Predefinito (%@)";
+"Another Wine runs the game in its own copy of this bottle, made the first time you play with it — the default Wine's bottle stays as it is. A CrossOver Wine uses the DXMT that comes with it. Takes effect next launch." = "Con un altro Wine il gioco usa una sua copia di questa bottiglia, creata la prima volta che ci giochi: la bottiglia del Wine predefinito resta com’è. Un Wine di CrossOver usa il DXMT che lo accompagna. Vale dal prossimo avvio.";
+"%@: its Wine (%@) isn't installed any more — choose another in the game's settings." = "%@: il suo Wine (%@) non è più installato — scegline un altro nelle impostazioni del gioco.";
+"Couldn't copy the game's bottle for %@: %@" = "Impossibile copiare la bottiglia del gioco per %@: %@";
+"%@ (ARM64, experimental)" = "%@ (ARM64, sperimentale)";
+"Couldn't prepare %@'s ARM64 Wine: %@" = "Impossibile preparare il Wine ARM64 di %@: %@";
+"ARM64 runs the game in a new, empty bottle of its own, translated by the x86 emulator chosen above (FEX by default; Apple's CrossArchitecture is started with 4 KB pages). It uses the D3DMetal that comes with this Wine, and shows the game's name and icon from its own copy of this Wine." = "Con ARM64 il gioco usa una sua bottiglia nuova e vuota, tradotto dall'emulatore x86 scelto sopra (FEX di serie; CrossArchitecture di Apple viene avviato con pagine da 4 KB). Usa il D3DMetal che accompagna questo Wine e mostra nome e icona del gioco grazie a una sua copia di questo Wine.";
+"x86 emulator" = "Emulatore x86";
+"Used when the game is started from Steam for macOS. An ARM64 Wine runs the game in a bottle of its own for that Wine, translated by the x86 emulator chosen above (FEX by default; Apple's CrossArchitecture is started with 4 KB pages); Steam Cloud saves are shared with the default Wine, settings are not. 32-bit games always use FEX. Takes effect next launch." = "Vale quando il gioco viene avviato da Steam per macOS. Un Wine ARM64 avvia il gioco in una bottiglia sua per quel Wine, tradotto dall'emulatore x86 scelto sopra (FEX di base; CrossArchitecture di Apple parte con pagine da 4 KB); i salvataggi di Steam Cloud sono condivisi con il Wine predefinito, le impostazioni no. I giochi a 32 bit usano sempre FEX. Vale dal prossimo avvio.";
+"Default Wine" = "Wine predefinito";
+"Windows Steam's Wine" = "Wine di Steam per Windows";
+"An ARM64 Wine runs Windows Steam in a bottle of its own: copied from the Intel one the first time, when there is one (sign-in included, and that bottle stays as it is), otherwise created from scratch. Silo then starts Windows Steam games there too, on the same Wine and this x86 emulator unless a game's settings choose another (32-bit games always on FEX)." = "Un Wine ARM64 esegue Steam per Windows in una bottiglia sua: la prima volta è copiata da quella Intel, se c'è (accesso compreso, e quella bottiglia resta com'è), altrimenti viene creata da zero. Silo avvia lì anche i giochi di Steam per Windows, con lo stesso Wine e questo emulatore x86, salvo che le impostazioni del gioco ne scelgano un altro (i giochi a 32 bit sempre con FEX).";
+"Windows Steam is running on the Intel Wine. Quit it first to play on the ARM64 Wine." = "Steam per Windows è aperto sul Wine Intel. Chiudilo prima di giocare sul Wine ARM64.";
+"Launched %@ on the ARM64 Wine, without the Media Foundation bottle (not available there yet)." = "%@ avviato sul Wine ARM64, senza la bottiglia Media Foundation (lì non è ancora disponibile).";
+"Windows Steam is running on the Intel Wine. Quit it first to open it on the ARM64 Wine." = "Steam per Windows è aperto sul Wine Intel. Chiudilo prima di aprirlo sul Wine ARM64.";
+"Starting Steam on the ARM64 Wine…" = "Avvio di Steam sul Wine ARM64…";
+"Set up Windows Steam first: Settings → Steam → Bottle setup." = "Configura prima Steam per Windows: Impostazioni → Steam → Configurazione della bottiglia.";
+"Windows Steam is running on the Intel Wine. Quit it first to set up Steam on the ARM64 Wine." = "Steam per Windows è aperto sul Wine Intel. Chiudilo prima di configurare Steam sul Wine ARM64.";
+"Windows Steam is running on the Intel Wine. Quit it first: the ARM64 Wine's Steam starts from a copy of that bottle." = "Steam per Windows è aperto sul Wine Intel. Chiudilo prima: lo Steam del Wine ARM64 parte da una copia di quella bottiglia.";
+"Preparing the ARM64 Wine's Steam bottle failed (%@, exit %d)." = "Preparazione della bottiglia Steam del Wine ARM64 non riuscita (%@, uscita %d).";
+"Used only by the games, and the Windows Steam client, set to it in their settings." = "Usato solo dai giochi, e dallo Steam per Windows, che lo hanno scelto nelle loro impostazioni.";
+"Can't remove %@: %@ still use it. Choose another Wine for them first." = "Impossibile rimuovere %1$@: lo usano ancora %2$@. Scegli prima un altro Wine per loro.";
+"Steam (Windows)" = "Steam (Windows)";
+
+"Windows Steam on ARM64" = "Steam per Windows su ARM64";
+"Windows Steam runs on an ARM64 Wine, so Silo starts this game there, translated by this x86 emulator (by default the one set for Windows Steam). 32-bit games always use FEX. Takes effect next launch." = "Steam per Windows gira su un Wine ARM64, quindi Silo avvia lì questo gioco, tradotto da questo emulatore x86 (di norma quello impostato per Steam per Windows). I giochi a 32 bit usano sempre FEX. Vale dal prossimo avvio.";
+
+/* Removing a Wine deletes the bottles made only for it */
+"Windows Steam, with its sign-in" = "Steam per Windows, con il suo accesso";
+"The games started from Steam for macOS" = "I giochi avviati da Steam per macOS";
+"The games started from Steam for macOS, with Media Foundation" = "I giochi avviati da Steam per macOS, con Media Foundation";
+"%@, its copy for this Wine" = "%@, la sua copia per questo Wine";
+"A manual game's copy for this Wine" = "La copia di un gioco aggiunto a mano per questo Wine";
+"The bottle %@ is running. Quit what runs in it, then remove the Wine again." = "La bottiglia %@ è in uso. Chiudi quello che ci gira, poi rimuovi di nuovo il Wine.";
+"These bottles were made for this Wine and are deleted with it, together with the saves of the games played there:\n%@" = "Queste bottiglie sono state create per questo Wine e vengono eliminate con lui, insieme ai salvataggi dei giochi usati lì:\n%@";
+
+"With the default Wine, Windows Steam and its games run in the Steam bottle, translated by Rosetta. Choose an ARM64 Wine to run them in a bottle of its own on that Wine." = "Con il Wine predefinito, Steam per Windows e i suoi giochi girano nella bottiglia di Steam, tradotti da Rosetta. Scegli un Wine ARM64 per eseguirli in una bottiglia sua, con quel Wine.";
+"%@ runs without its graphics fix (%@)." = "%@ parte senza la sua correzione grafica (%@).";
+"%@: its saves couldn't be brought over from the game's bottle: %@" = "%@: non è stato possibile portare i salvataggi dalla bottiglia del gioco: %@";
+"Silo's (with Silo's fixes)" = "Quello di Silo (con le correzioni di Silo)";
+"This Wine's (CrossOver)" = "Quello di questo Wine (CrossOver)";
+"Silo's DXMT for ARM64 isn't installed, so the game uses this Wine's for now." = "Il DXMT di Silo per ARM64 non è installato, quindi per ora il gioco usa quello di questo Wine.";
+"DXMT on ARM64" = "DXMT su ARM64";
+"Silo's DXMT for ARM64 carries the same fixes as Silo's Intel DXMT (God of War's picture with FSR 2, Batman: Arkham Origins' speed, among others). This Wine's is the one CrossOver ships with it. Takes effect next launch." = "Il DXMT di Silo per ARM64 ha le stesse correzioni del DXMT Intel di Silo (tra le altre, l'immagine di God of War con FSR 2 e la velocità di Batman: Arkham Origins). Quello di questo Wine è quello che CrossOver gli affianca. Vale dal prossimo avvio.";
+
+/* Fast x87 math (per-game, 32-bit on an ARM64 Wine, GameSettingsSections.FEXx87Section) */
+"Fast x87 math (FEX)" = "Calcoli x87 veloci (FEX)";
+"32-bit game on ARM64" = "Gioco a 32 bit su ARM64";
+"On an ARM64 Wine a 32-bit game runs under FEX, which computes the old x87 unit's 80-bit numbers in software. On, it uses 64-bit numbers instead: much faster in old games that do their math there. Turn it off if the game shows physics or graphics errors. Takes effect next launch." = "Su un Wine ARM64 un gioco a 32 bit gira sotto FEX, che calcola via software i numeri a 80 bit della vecchia unità x87. Acceso, usa invece numeri a 64 bit: molto più veloce nei giochi vecchi che fanno lì i loro calcoli. Spegnilo se nel gioco compaiono errori di fisica o di grafica. Ha effetto al prossimo avvio.";
+"Not available on ARM64 yet: the game's ARM64 Wine starts without it. The setting is kept for Silo's Wine." = "Non ancora disponibile su ARM64: il Wine ARM64 del gioco parte senza. L'impostazione resta per il Wine di Silo.";
+"Not available on ARM64 yet: the game's ARM64 Wine doesn't read these. The settings are kept for Silo's Wine." = "Non ancora disponibile su ARM64: il Wine ARM64 del gioco non le legge. Le impostazioni restano per il Wine di Silo.";
+"The import uses the files of your CrossOver installation and requires a valid CrossOver licence." = "L'import usa i file della tua installazione CrossOver e richiede una licenza CrossOver valida.";
+"Import from CrossOver?" = "Importare da CrossOver?";
+"Import" = "Importa";

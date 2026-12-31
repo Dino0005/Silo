@@ -157,4 +157,98 @@ struct CrossOverWineImporterTests {
             #expect(!text.isEmpty)
         }
     }
+
+    // MARK: - CrossOver Preview (27): Intel + ARM64 in one tree
+
+    /// A CrossOver Preview.app skeleton, in its own layout: a date as short version, no bin/wineloader, the
+    /// Intel loader in lib/wine/x86_64-unix, the ARM64 one in a wine.app, two wineservers, lib/x86_64.
+    @discardableResult
+    private func makePreview(_ url: URL, arm64: Bool = true) throws -> URL {
+        try fm.createDirectory(at: url.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        let plist: [String: Any] = ["CFBundleShortVersionString": "20261211", "CFBundleVersion": "27.0.0.41428"]
+        (plist as NSDictionary).write(to: url.appendingPathComponent("Contents/Info.plist"), atomically: true)
+        let root = url.appendingPathComponent("Contents/SharedSupport/CrossOver")
+        for dir in ["bin", "lib/wine/x86_64-unix", "lib/wine/x86_64-windows", "lib/x86_64"] {
+            try fm.createDirectory(at: root.appendingPathComponent(dir), withIntermediateDirectories: true)
+        }
+        fm.createFile(atPath: root.appendingPathComponent("bin/wine").path, contents: Data("#!/usr/bin/perl\n".utf8))
+        fm.createFile(atPath: root.appendingPathComponent("bin/wineserver-x86").path, contents: Data("x86".utf8))
+        fm.createFile(atPath: root.appendingPathComponent("bin/wineserver-arm64").path, contents: Data("arm".utf8))
+        fm.createFile(atPath: root.appendingPathComponent("lib/wine/x86_64-unix/wine").path, contents: Data("MZ".utf8))
+        if arm64 {
+            let macOS = root.appendingPathComponent("lib/wine/aarch64-unix/wine.app/Contents/MacOS")
+            try fm.createDirectory(at: macOS, withIntermediateDirectories: true)
+            fm.createFile(atPath: macOS.appendingPathComponent("wine").path, contents: Data("arm64".utf8))
+            try fm.createDirectory(at: root.appendingPathComponent("lib/aarch64"), withIntermediateDirectories: true)
+        }
+        return url
+    }
+
+    @Test("a date as short version is passed over for the dotted build version")
+    func previewVersion() {
+        #expect(CrossOverWineImporter.version(short: "20261211", build: "27.0.0.41428") == "27.0.0.41428")
+        #expect(CrossOverWineImporter.version(short: "26.3.0", build: "26.3.0.38123") == "26.3.0")
+        #expect(CrossOverWineImporter.version(short: "20261211", build: nil) == "20261211")
+        #expect(CrossOverWineImporter.version(short: nil, build: "27.0.0.41428") == "27.0.0.41428")
+        #expect(CrossOverWineImporter.version(short: " ", build: nil) == nil)
+    }
+
+    @Test("detect finds the preview, its version and its ARM64 Wine")
+    func detectPreview() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let app = try makePreview(tmp.url.appendingPathComponent("CrossOver Preview.app"))
+        let found = try #require(CrossOverWineImporter.detect(at: app.path))
+        #expect(found.version == "27.0.0.41428")
+        #expect(found.hasARM64)
+        let intelOnly = try makePreview(tmp.url.appendingPathComponent("Old Preview.app"), arm64: false)
+        #expect(CrossOverWineImporter.detect(at: intelOnly.path)?.hasARM64 == false)
+    }
+
+    @Test("the preview's Intel Wine gets Silo's layout: wine64, wineserver and lib64 as links")
+    func previewIntelLayout() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let app = try makePreview(tmp.url.appendingPathComponent("CrossOver Preview.app"))
+        let runtimes = tmp.url.appendingPathComponent("Runtimes")
+        let name = try await CrossOverWineImporter(runner: runner()).install(.wine, from: app.path, into: runtimes)
+        #expect(name == "wine-crossover-27.0.0.41428")
+        let root = runtimes.appendingPathComponent(name)
+        #expect(try fm.destinationOfSymbolicLink(atPath: root.appendingPathComponent("bin/wine64").path)
+                == "../lib/wine/x86_64-unix/wine")
+        #expect(try fm.destinationOfSymbolicLink(atPath: root.appendingPathComponent("bin/wineserver").path)
+                == "wineserver-x86")
+        #expect(try fm.destinationOfSymbolicLink(atPath: root.appendingPathComponent("lib64").path) == "lib/x86_64")
+        // The links resolve: the runtime discovery finds the real loader, the server is the Intel one.
+        #expect(try String(contentsOf: root.appendingPathComponent("bin/wine64"), encoding: .utf8) == "MZ")
+        #expect(try String(contentsOf: root.appendingPathComponent("bin/wineserver"), encoding: .utf8) == "x86")
+        #expect(RuntimeManager.locateWineBinary(in: root)?.lastPathComponent == "wine64")
+    }
+
+    @Test("the preview's ARM64 Wine is copied where the Wine list won't look, linked to its own loader and server")
+    func previewARM64Import() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let app = try makePreview(tmp.url.appendingPathComponent("CrossOver Preview.app"))
+        let arm = tmp.url.appendingPathComponent("RuntimesARM64")
+        let name = try await CrossOverWineImporter(runner: runner()).install(.wineARM64, from: app.path, into: arm)
+        #expect(name == "wine-crossover-arm64-27.0.0.41428")
+        let root = arm.appendingPathComponent(name)
+        #expect(fm.fileExists(atPath: root.appendingPathComponent(CrossOverWineImporter.arm64Loader).path))
+        #expect(try fm.destinationOfSymbolicLink(atPath: root.appendingPathComponent("bin/wine64").path)
+                == "../" + CrossOverWineImporter.arm64Loader)
+        #expect(try String(contentsOf: root.appendingPathComponent("bin/wine64"), encoding: .utf8) == "arm64")
+        #expect(try String(contentsOf: root.appendingPathComponent("bin/wineserver"), encoding: .utf8) == "arm")
+        #expect(try fm.destinationOfSymbolicLink(atPath: root.appendingPathComponent("lib64").path) == "lib/aarch64")
+        #expect(RuntimeManager.locateWineBinary(in: root)?.lastPathComponent == "wine64")
+        // Idempotent: run again before a launch, it leaves the links as they are.
+        try CrossOverWineImporter.adaptARM64Layout(root)
+        #expect(try fm.destinationOfSymbolicLink(atPath: root.appendingPathComponent("bin/wineserver").path)
+                == "wineserver-arm64")
+
+        // A tree without the ARM64 loader is refused and leaves nothing behind.
+        let intelOnly = try makePreview(tmp.url.appendingPathComponent("Intel Preview.app"), arm64: false)
+        let other = tmp.url.appendingPathComponent("Other")
+        await #expect(throws: CrossOverWineImporter.ImportError.noLoader) {
+            try await CrossOverWineImporter(runner: runner()).install(.wineARM64, from: intelOnly.path, into: other)
+        }
+        #expect(!fm.fileExists(atPath: other.appendingPathComponent(name).path))
+    }
 }

@@ -13,6 +13,10 @@ public struct NativeSteamBridge: Sendable, Equatable {
     /// The DLL routing the bridge needs: Valve's client DLLs native (they are only trampolines after patch
     /// 0003), `lsteamclient` builtin from the runtime.
     public static let dllOverrides = "steamclient=n;steamclient64=n;lsteamclient=b"
+    /// The routing on an imported ARM64 Wine (`NativeSteamARM64`), which has no patch 0003: `steamclient64.dll` — and
+    /// for a 32-bit game `steamclient.dll` — IS lsteamclient there, staged as a builtin under that name, so it is
+    /// loaded builtin. (A 64-bit game never loads `steamclient.dll`; a 32-bit one starts only once it is staged.)
+    public static let builtinSteamclientOverrides = "steamclient=b;steamclient64=b;lsteamclient=b"
 
     /// macOS Steam's binaries folder, whose `steamclient.dylib` lsteamclient loads. Steam sets
     /// `STEAM_COMPAT_CLIENT_INSTALL_PATH` only for compatibility tools, NOT for the "macOS build" Silo's games
@@ -39,10 +43,13 @@ public struct NativeSteamBridge: Sendable, Equatable {
     /// would otherwise lack them, and the overlay reads them as soon as it loads (measured 2026-11-11: loaded into
     /// TLOU's host without them, Shift+Tab did nothing).
     public var steamEnvironment: [String: String]
+    /// `steamclient64` is lsteamclient staged as a builtin (`builtinSteamclientOverrides`), not Valve's DLL.
+    public var steamclientIsBuiltin: Bool
 
     public init(clientInstallPath: URL, nativeVCRuntime: [String] = [], overlayLibraries: [URL] = [],
-                steamEnvironment: [String: String] = [:]) {
+                steamEnvironment: [String: String] = [:], steamclientIsBuiltin: Bool = false) {
         self.clientInstallPath = clientInstallPath
+        self.steamclientIsBuiltin = steamclientIsBuiltin
         self.nativeVCRuntime = nativeVCRuntime
         self.overlayLibraries = overlayLibraries
         self.steamEnvironment = steamEnvironment.filter {
@@ -100,8 +107,8 @@ public struct NativeSteamBridge: Sendable, Equatable {
 
     /// `dllOverrides` plus `<vc dlls>=n,b` for `nativeVCRuntime`.
     public var dllRouting: String {
-        nativeVCRuntime.isEmpty ? Self.dllOverrides
-            : Self.dllOverrides + ";" + nativeVCRuntime.joined(separator: ",") + "=n,b"
+        let base = steamclientIsBuiltin ? Self.builtinSteamclientOverrides : Self.dllOverrides
+        return nativeVCRuntime.isEmpty ? base : base + ";" + nativeVCRuntime.joined(separator: ",") + "=n,b"
     }
 
     /// The VC++ runtime modules (`msvcp140*`, `vcruntime140*`, `concrt140*`) in `system32` that are real files,

@@ -69,7 +69,7 @@ struct ManualGameMenuItems: View {
             if let program = chooseExecutable(
                 message: String(localized: "Choose an .exe or .msi to run in this game's bottle — an installer, a configuration tool."),
                 installer: true) {
-                Task { await env.gameLibrary.runInstaller(program, forBottle: game.bottleID) }
+                Task { await env.gameLibrary.runProgram(program, for: game) }
             }
         }
         Button("Wine Config…") { Task { await env.gameLibrary.openManualWinecfg(game) } }
