@@ -1,0 +1,229 @@
+Silo Wine patch 0061 — mmdevapi: a USB audio output also lists its USB audio function (RE Engine haptics)
+
+Why: Resident Evil Requiem never played the DualSense's haptics (the RE Engine's vibration) with Steam Input off:
+it reads every render endpoint's container, then looks for the pad's audio among the kernel streaming audio
+interfaces (SetupDiGetClassDevs(KSCATEGORY_AUDIO, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE)), the way Windows lists a
+USB audio device: its USB audio function USB\VID_054C&PID_0CE6&MI_00\..., of the MEDIA class, in the pad's
+container. Wine lists none, so the game found no DualSense output, played everything on the default output and
+sent the pad only "triggers off" reports (measured with +mmdevapi,+setupapi,+hid, 2026-12-30). GE-Proton reached the
+same diagnosis for RE Requiem, PRAGMATA and Monster Hunter Wilds (issue #1102, PROTON_ENABLE_MHWILDS_USB_AUDIO).
+
+What: mmdevapi keeps the output's USB identity in its property store, DEVPKEY_Device_InstanceId
+"{1}.USB\VID_xxxx&PID_xxxx", as CrossOver 27 does; winecoreaudio answers it from the device's transport type and
+model UID "<name>:<vid>:<pid>" (CrossOver 27's FOSS source, the same helper), which Apple's USB audio driver gives
+and the Bluetooth DualSense's output (0023) imitates. For each render endpoint with one, set_setupapi_endpoint (0027)
+now also writes Enum\USB\VID_xxxx&PID_xxxx&MI_00\8&<endpoint id>&0&0000 (class MEDIA, hardware ids, the device's
+name, the endpoint's container in lower case as Windows and winebus give it) with a KSCATEGORY_AUDIO and a
+KSCATEGORY_RENDER interface, linked while the endpoint is active, so a pad that is gone is not found.
+
+Measured 2026-12-30 on the ARM64 Wine (CrossOver 27 source, the same code): a probe listing KSCATEGORY_AUDIO the way
+the game does finds USB\VID_054C&PID_0CE6&MI_00\8&503a519f&0&0000, container {49e98541-27f2-4948-9654-152804af6378}
+(the pad's), "DualSense Wireless Controller"; none with the pad off. RE Requiem then opened the pad's output
+(pad.log "the game plays haptics on the Bluetooth DualSense's output") and the pad vibrated in the rain.
+On wine-cx-26.3.0 (this patch, 2026-12-31) the same probe, pad over Bluetooth with hidraw on, finds
+USB\VID_054C&PID_0CE6&MI_00\8&77966613&0&0000 in the same container, and RE Requiem's pad vibrates in the rain.
+
+Silo's own code (LGPL-2.1-or-later, like Wine). The idea is xzn/proton-ds5-haptic's (0003), which has no licence, so
+nothing of it is copied. dlls/mmdevapi/devenum.c, dlls/winecoreaudio.drv/coreaudio.c.
+
+--- a/dlls/mmdevapi/devenum.c
++++ b/dlls/mmdevapi/devenum.c
+@@ -444,7 +444,103 @@
+ 
+     return NULL;
+ }
++
++/* Silo: on Windows a USB audio output also has its USB audio function in SetupAPI, a device
++ * USB\VID_xxxx&PID_xxxx&MI_00\... of the MEDIA class, in the pad's container, with the kernel
++ * streaming audio and render interfaces. Capcom's RE Engine (Resident Evil Requiem, PRAGMATA,
++ * Monster Hunter Wilds) looks for the DualSense's haptics output among KSCATEGORY_AUDIO
++ * interfaces; with none it plays everything on the default output and the pad never vibrates.
++ * List one for each render endpoint the driver says is a USB device (DEVPKEY_Device_InstanceId
++ * "{1}.USB\VID_xxxx&PID_xxxx", kept in the property store), linked while the endpoint is
++ * active, so a pad that is gone is not found. */
++static void set_setupapi_usb_audio(MMDevice *dev, DWORD linked)
++{
++    static const WCHAR media_class[] = L"{4d36e96c-e325-11ce-bfc1-08002be10318}";
++    static const WCHAR *const iface_classes[] =
++    {
++        L"{6994ad04-93ef-11d0-a3cc-00a0c9223196}", /* KSCATEGORY_AUDIO */
++        L"{65e8773e-8f56-11d0-a3b9-00a0c9223196}", /* KSCATEGORY_RENDER */
++    };
++    WCHAR vidpid[18], instance[MAX_PATH], path[MAX_PATH], symlink[MAX_PATH], container[39], hwids[64];
++    const WCHAR *usb;
++    HKEY key, refstr_key, control_key;
++    PROPVARIANT pv;
++    DWORD i, len;
++
++    if (dev->flow != eRender) return;
++
++    PropVariantInit(&pv);
++    if (FAILED(MMDevice_GetPropValue(&dev->devguid, dev->flow, (const PROPERTYKEY *)&DEVPKEY_Device_InstanceId, &pv))
++            || pv.vt != VT_LPWSTR || !(usb = wcsstr(pv.pwszVal, L"USB\\VID_")) || wcslen(usb) < 4 + 17)
++    {
++        PropVariantClear(&pv);
++        return;
++    }
++    memcpy(vidpid, usb + 4, 17 * sizeof(WCHAR));
++    vidpid[17] = 0;
++    PropVariantClear(&pv);
+ 
++    swprintf(instance, ARRAY_SIZE(instance), L"USB\\%s&MI_00\\8&%08lx&0&0000", vidpid, dev->devguid.Data1);
++    swprintf(path, ARRAY_SIZE(path), L"System\\CurrentControlSet\\Enum\\%s", instance);
++    if (!RegCreateKeyExW(HKEY_LOCAL_MACHINE, path, 0, NULL, 0, KEY_WRITE, NULL, &key, NULL))
++    {
++        RegSetValueExW(key, L"ClassGUID", 0, REG_SZ, (const BYTE *)media_class, sizeof(media_class));
++        RegSetValueExW(key, L"Class", 0, REG_SZ, (const BYTE *)L"MEDIA", sizeof(L"MEDIA"));
++        /* REG_MULTI_SZ: "USB\VID_xxxx&PID_xxxx&MI_00", "USB\VID_xxxx&PID_xxxx", then the empty string */
++        len = swprintf(hwids, ARRAY_SIZE(hwids), L"USB\\%s&MI_00", vidpid) + 1;
++        len += swprintf(hwids + len, ARRAY_SIZE(hwids) - len, L"USB\\%s", vidpid) + 1;
++        hwids[len++] = 0;
++        RegSetValueExW(key, L"HardwareID", 0, REG_MULTI_SZ, (const BYTE *)hwids, len * sizeof(WCHAR));
++
++        /* the USB function's name is the device's, as the driver names the endpoint */
++        if (dev->drv_id)
++        {
++            RegSetValueExW(key, L"FriendlyName", 0, REG_SZ, (const BYTE *)dev->drv_id,
++                    (wcslen(dev->drv_id) + 1) * sizeof(WCHAR));
++            RegSetValueExW(key, L"DeviceDesc", 0, REG_SZ, (const BYTE *)dev->drv_id,
++                    (wcslen(dev->drv_id) + 1) * sizeof(WCHAR));
++        }
++
++        if (linked)
++        {
++            PropVariantInit(&pv);
++            if (SUCCEEDED(get_driver_prop_value(&dev->devguid, (const PROPERTYKEY *)&DEVPKEY_Device_ContainerId, &pv))
++                    && pv.vt == VT_CLSID && pv.puuid)
++            {
++                StringFromGUID2(pv.puuid, container, ARRAY_SIZE(container));
++                wcslwr(container); /* as Windows gives SPDRP_BASE_CONTAINERID, and winebus the pad's */
++                RegSetValueExW(key, L"ContainerId", 0, REG_SZ, (const BYTE *)container,
++                        (wcslen(container) + 1) * sizeof(WCHAR));
++            }
++            PropVariantClear(&pv);
++        }
++        RegCloseKey(key);
++    }
++
++    for (i = 0; i < ARRAY_SIZE(iface_classes); i++)
++    {
++        swprintf(symlink, ARRAY_SIZE(symlink), L"\\\\?\\USB#%s&MI_00#8&%08lx&0&0000#%s", vidpid,
++                dev->devguid.Data1, iface_classes[i]);
++        swprintf(path, ARRAY_SIZE(path), L"System\\CurrentControlSet\\Control\\DeviceClasses\\%s\\##?#USB#%s&MI_00#8&%08lx&0&0000#%s",
++                iface_classes[i], vidpid, dev->devguid.Data1, iface_classes[i]);
++        if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, path, 0, NULL, 0, KEY_WRITE, NULL, &key, NULL)) continue;
++        RegSetValueExW(key, L"DeviceInstance", 0, REG_SZ, (const BYTE *)instance, (wcslen(instance) + 1) * sizeof(WCHAR));
++        if (!RegCreateKeyExW(key, L"#", 0, NULL, 0, KEY_WRITE, NULL, &refstr_key, NULL))
++        {
++            RegSetValueExW(refstr_key, L"SymbolicLink", 0, REG_SZ, (const BYTE *)symlink,
++                    (wcslen(symlink) + 1) * sizeof(WCHAR));
++            if (!RegCreateKeyExW(refstr_key, L"Control", 0, NULL, 0, KEY_WRITE, NULL, &control_key, NULL))
++            {
++                RegSetValueExW(control_key, L"Linked", 0, REG_DWORD, (const BYTE *)&linked, sizeof(linked));
++                RegCloseKey(control_key);
++            }
++            RegCloseKey(refstr_key);
++        }
++        RegCloseKey(key);
++    }
++    TRACE("%s: %s, linked %lu\n", debugstr_guid(&dev->devguid), debugstr_w(instance), linked);
++}
++
+ /* Creates or updates the state of a device
+  * If GUID is null, a random guid will be assigned
+  * and the device will be created
+@@ -513,6 +609,7 @@
+     }
+ 
+     CoTaskMemFree(id);
++    set_setupapi_usb_audio(dev, linked);
+ }
+ 
+ static MMDevice *MMDevice_Create(const WCHAR *name, GUID *id, EDataFlow flow, DWORD state, BOOL setdefault)
+@@ -575,6 +672,10 @@
+             pv.vt = VT_LPWSTR;
+             pv.pwszVal = cur->drv_id;
+ 
++            /* Silo: the output's USB identity, "{1}.USB\\VID_xxxx&PID_xxxx", when the driver knows it
++             * (set_setupapi_usb_audio lists the USB audio function from it), as CrossOver 27 keeps it */
++            set_driver_prop_value(id, flow, (const PROPERTYKEY*)&DEVPKEY_Device_InstanceId);
++
+             if (SUCCEEDED(set_driver_prop_value(id, flow, &devicepath_key))) {
+                 PROPVARIANT pv2;
+ 
+--- a/dlls/winecoreaudio.drv/coreaudio.c
++++ b/dlls/winecoreaudio.drv/coreaudio.c
+@@ -2219,12 +2219,46 @@
+     *guid = usb_location_base;
+     guid->Data1 = location;
+     return TRUE;
++}
++
++/* Silo: a USB output's vendor and product, from its model UID "<name>:<vid>:<pid>" (Apple's USB
++ * audio driver, and the Bluetooth DualSense's output above). As CrossOver 27's FOSS source does. */
++static NTSTATUS get_device_vid_pid(const char *device, EDataFlow flow, DWORD *vid, DWORD *pid)
++{
++    const AudioDeviceID dev_id = dev_id_from_device(device, flow);
++    AudioObjectPropertyAddress addr;
++    CFStringRef model = NULL;
++    UInt32 transport = 0, size;
++    WCHAR uid[255];
++
++    addr.mScope = kAudioObjectPropertyScopeGlobal;
++    addr.mElement = kAudioObjectPropertyElementMain;
++    addr.mSelector = kAudioDevicePropertyTransportType;
++    size = sizeof(transport);
++    if(AudioObjectGetPropertyData(dev_id, &addr, 0, NULL, &size, &transport) || transport != kAudioDeviceTransportTypeUSB)
++        return STATUS_UNSUCCESSFUL;
++
++    addr.mSelector = kAudioDevicePropertyModelUID;
++    size = sizeof(model);
++    if(AudioObjectGetPropertyData(dev_id, &addr, 0, NULL, &size, &model) || !model)
++        return STATUS_UNSUCCESSFUL;
++    size = min(CFStringGetLength(model), ARRAY_SIZE(uid) - 1);
++    CFStringGetCharacters(model, CFRangeMake(0, size), (UniChar *)uid);
++    uid[size] = 0;
++    CFRelease(model);
++
++    if(size <= 10 || uid[size - 5] != ':' || uid[size - 10] != ':')
++        return STATUS_UNSUCCESSFUL;
++    *vid = wcstoul(&uid[size - 9], NULL, 16);
++    *pid = wcstoul(&uid[size - 4], NULL, 16);
++    return STATUS_SUCCESS;
+ }
+ 
+ static NTSTATUS unix_get_prop_value(void *args)
+ {
+     struct get_prop_value_params *params = args;
+     GUID container;
++    DWORD vid, pid;
+ 
+     if(IsEqualPropertyKey(*params->prop, DEVPKEY_Device_ContainerId)
+             && get_usb_container_id(params->device, &container)){
+@@ -2239,6 +2273,26 @@
+         out->vt = VT_CLSID;
+         out->puuid = params->buffer;
+         *out->puuid = container;
++        params->result = S_OK;
++        return STATUS_SUCCESS;
++    }
++
++    /* "{1}.USB\VID_xxxx&PID_xxxx", as CrossOver 27 gives it: mmdevapi lists the output's USB
++     * audio function in SetupAPI from it */
++    if(IsEqualPropertyKey(*params->prop, DEVPKEY_Device_InstanceId)
++            && !get_device_vid_pid(params->device, params->flow, &vid, &pid)){
++        PROPVARIANT *out = params->value;
++        char buf[64];
++        int len = snprintf(buf, sizeof(buf), "{1}.USB\\VID_%04X&PID_%04X", (unsigned int)vid, (unsigned int)pid) + 1;
++
++        if(*params->buffer_size < len * sizeof(WCHAR)){
++            params->result = E_NOT_SUFFICIENT_BUFFER;
++            *params->buffer_size = len * sizeof(WCHAR);
++            return STATUS_SUCCESS;
++        }
++        out->vt = VT_LPWSTR;
++        out->pwszVal = params->buffer;
++        ntdll_umbstowcs(buf, len, out->pwszVal, len);
+         params->result = S_OK;
+         return STATUS_SUCCESS;
+     }

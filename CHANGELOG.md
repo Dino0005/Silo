@@ -31,6 +31,11 @@ the commit message says why.
   semaphore or a mutex wakes only the threads that can go on, with waits for several objects no longer going through
   the wineserver (0059). Played on device with Forza Horizon 6. Re-download Wine (*Settings → Wine*: remove, then
   install again) to get them.
+- **Wine: the DualSense's haptics in RE Engine games** (Resident Evil Requiem, and by the same lookup PRAGMATA and
+  Monster Hunter Wilds) with Steam Input off, in `wine-cx-26.3.0`. These games find the pad's audio output through
+  its USB audio function, which Wine did not list, so they played every vibration through the Mac's speakers and
+  left the pad still. Wine now lists one for each USB output, the DualSense's included over Bluetooth (patch 0061).
+  Re-download Wine (*Settings → Wine*: remove, then install again) to get it.
 
 ### Changed
 - **God of War on DXMT is faster with upscaling on.** Its shaders were compiled without fast math to keep the
