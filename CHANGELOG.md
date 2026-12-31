@@ -8,7 +8,7 @@ Upstream commits are integrated selectively — each one judged on its own, seve
 (DXVK is irrelevant to a library with no DirectX 9 titles). Where a port diverges from upstream's version,
 the commit message says why.
 
-## Unreleased
+## 0.8.9
 
 ### Added
 - **Wine from CrossOver Preview.** *Settings → Wine* imports the Wine of an installed CrossOver Preview as well as
@@ -66,6 +66,10 @@ the commit message says why.
   GPU time per frame drops from about 16.7 ms to about 14.1 ms, with the picture unchanged (Intel and ARM64).
   The rebuilt `dxmt-v0.81-cx26.3.0` is published under the same name: re-download it (*Settings → DXMT*: remove,
   then install again) to get the speed-up.
+
+### Known issues
+- ARM64 Wine is experimental: it needs a licensed CrossOver Preview; the DualSense options and the pipeline cache are
+  not available on it.
 
 ## 0.8.8
 
