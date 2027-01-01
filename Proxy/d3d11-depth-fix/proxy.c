@@ -9,7 +9,8 @@
  * every read-only EQUAL state gets a GREATER_EQUAL twin, and OMSetDepthStencilState binds the twin only for
  * the references 0x01 (small objects, the axe) and 0x03 (characters). 0x05 holds both the grass and leaves and
  * the rocks, which then kept their specks (seen 2026-11-30): it gets the twin only while the bound rasterizer
- * state culls back or front faces — foliage cards are drawn two-sided (CullMode NONE), rocks are not. So
+ * state culls back or front faces — foliage cards are drawn two-sided (CullMode NONE), rocks are not — and then only
+ * under the rocks' pixel shaders (SILO_DEPTH_FIX_CULLED_PS: others draw the far background in blocks). So
  * RSSetState is hooked too, and either call re-decides. Everything else is passed through untouched.
  *
  * Silo puts this file in the game bottle's system32 and launches with d3d11=n,b; the real d3d11 is loaded
@@ -25,8 +26,10 @@
  *                         get the twin anyway: "all", "none" or a list; the default is the brambles' shader — the
  *                         brambles that block chests share 0x05 and CullMode NONE with the foliage (2026-12-07),
  *                         not their shaders
+ *   SILO_DEPTH_FIX_CULLED_PS pixel shaders whose culled draws of a culled-only reference get the twin: "all" or a
+ *                         list; the default is the rocks' shaders (the far background's must not get it, 2027-01-01)
  *   SILO_DEPTH_FIX_XPS    pixel shaders that never get the twin, whatever the reference: a list (none by default)
- *   SILO_DEPTH_FIX_CONTROL DOS path of a file whose "refs=", "culled=", "ps=" and "xps=" lines override the four
+ *   SILO_DEPTH_FIX_CONTROL DOS path of a file whose "refs=", "culled=", "ps=", "cps=" and "xps=" lines override the
  *                         settings above while the game runs (tests)
  *   SILO_DEPTH_FIX_LOG    DOS path of a log file (off when unset); also lists, every 2 s, the binds of EQUAL states
  *                         by reference, culling and pixel shader
@@ -98,6 +101,38 @@ struct ps_list { const char *name; UINT64 hash[MAX_PS_LIST]; volatile LONG n, al
  * (SILO_DEPTH_FIX_XPS or the control file's "xps=" line; none by default). */
 static struct ps_list twin_ps = { "two-sided pixel shaders with the twin" };
 static struct ps_list skip_ps = { "pixel shaders never given the twin" };
+/* The pixel shaders whose CULLED draws of a culled-only reference get the twin (SILO_DEPTH_FIX_CULLED_PS, or the
+ * control file's "cps="): twinning every culled 0x05 draw cleared the rocks but drew the far background (sky, distant
+ * mountains) in blocks — some zone-specific shaders draw it where the depth prepass left nothing, and GREATER_EQUAL
+ * passes there (2027-01-01, D3DMetal on Intel and ARM64). Those shaders differ per zone, so the twin goes only to the
+ * listed ones: the shaders seen drawing culled 0x05 at rocks with specks, in play and in the pause menu, none of the
+ * background's. An unlisted shader keeps EQUAL (at worst a few specks). Verified 2027-01-01: rocks clean, sky and
+ * distant mountains clean. */
+static const char default_culled_ps_list[] =
+    "0000000000000000 0229704115cdd867 03d140356221f2df 043787d84b53b919 05cbc3b9930b9666 "
+    "06061e9efd648901 0772e7ea4ee5a574 0892dce07dc175c5 0a5b3553e7c7c22c 0b53fd0813cb958e "
+    "0b976aa3d2fa1ff5 0e37ddcf61be0770 0e56c6e5c031055b 0f4bc8c41096ebf2 118851cff6206914 "
+    "12b3d40e4a6c5c8d 15e6b0a556e9b098 184a4e764cff559b 18ee1700ae9aaee8 1c560ca8331a2056 "
+    "1d6236f1e0867580 1f6debe753f44620 224e6df170487754 302feee3f439d571 32415fc63007109e "
+    "38b45b1aefde854f 395546cc5baa58f7 3b8b6460cee4e40d 3c4472884fdad00c 3dc895ab5760661b "
+    "3e031b4e2f16d626 3f2ad512cc8ac6a6 407322d803516333 413766d8a2344b9c 474a6f12028d61ec "
+    "4756424f48287c57 4b8fe6674f0ddf69 4e7b9bddb7f6d432 51ad92ca3eb0c85f 563a6f0f9e4d6d87 "
+    "564d42eff33f1b11 592bc2c737058644 59bd171cebd3d5ec 5cf2ec63f1412d9f 5d0010de094e2039 "
+    "5df6b4c61616351a 5e1f691d2028022c 61bf5e93e79edf22 61e63dfa8efb0155 621944f9dd5c08fa "
+    "621cc3c053322c30 64ef617642084074 664e47fa61003a4d 66d4f0cf83f74dfb 68ad6957494ac3ca "
+    "6bf9b7c189a36fe2 6eaad10ad01b59e8 70c799481b35c867 748f9ff82758e6f1 75b9091579eb66c8 "
+    "782f3f14ad9ca10d 7844095bc6763fd1 79e03a14d2a88fc1 823a032cfed64195 836df087cc19c052 "
+    "8436305a17d22c1e 86eaee6d5fcafa0e 8c68b83e048e9121 8e329115abba7802 90d6f7ec3d3b7173 "
+    "916a9bd02a30bf5e 9325471acb73b294 9625521df045a4f7 97e7642ede946810 9a0a08b97e1e3406 "
+    "9a58a28a1aee9762 9c022a40c3710b02 9c0ce5f7e730daa7 a179fca4efd6b452 a1b36fd0be18d0ed "
+    "a39f21cd6b2bcd36 a9aec584d5be4e9e abda625747eb4d5f ac73d09a07d86299 aff18a82422df63d "
+    "b8b07a3ff3cce4f3 bce7aaada106d2e6 beca6fe1da0015fc c4379248d41408b0 c4f4c201bd86b458 "
+    "c52151e1e2ad18e1 c7c670fe8782de4a c9f0e420eb5bdc22 cd439149a28fe593 cfa9e12419c1286c "
+    "d106fe0c312b6ff9 d1945f0dddd5461c d1ba0a8959acf0a5 d68a75e5d45558b2 dd59f0fb6489bdff "
+    "e7b2ce3e9781e68a eaaf8febcb294160 ebe0cb4d9f54a717 ec0af7a02ba0e360 ef2fa9c77af2ab53 "
+    "efccd8d05430f095 f19bed134ae20a6d f23225de79e4b126 f441b02c7d08079e f5c1ed6dc3348fe2 "
+    "fdadeac20e244a5c ffd14bf35d03244b ";
+static struct ps_list culled_ps = { "culled pixel shaders with the twin" };
 static char control_path[MAX_PATH];
 static FILETIME control_time;
 static volatile ULONGLONG control_checked;
@@ -239,6 +274,7 @@ static void check_control(void) {
     while (fgets(line, sizeof line, f)) {
         if (!_strnicmp(line, "ps=", 3)) set_ps_list(&twin_ps, line + 3);
         else if (!_strnicmp(line, "xps=", 4)) set_ps_list(&skip_ps, line + 4);
+        else if (!_strnicmp(line, "cps=", 4)) set_ps_list(&culled_ps, line + 4);
         else if (!_strnicmp(line, "refs=", 5)) set_ref_list(twin_refs, line + 5, "references with the twin");
         else if (!_strnicmp(line, "culled=", 7))
             set_ref_list(culled_refs, line + 7, "references with the twin when culled");
@@ -355,6 +391,8 @@ static HMODULE get_real(void) {
         set_ps_list(&twin_ps, m && m < sizeof list ? list : default_ps_list);
         m = GetEnvironmentVariableA("SILO_DEPTH_FIX_XPS", list, sizeof list);
         set_ps_list(&skip_ps, m && m < sizeof list ? list : "none");
+        m = GetEnvironmentVariableA("SILO_DEPTH_FIX_CULLED_PS", list, sizeof list);
+        set_ps_list(&culled_ps, m && m < sizeof list ? list : default_culled_ps_list);
         m = GetEnvironmentVariableA("SILO_DEPTH_FIX_CONTROL", control_path, sizeof control_path);
         if (!m || m >= sizeof control_path) control_path[0] = 0;
         DWORD n = GetEnvironmentVariableA("SILO_REAL_D3D11", path, sizeof path);
@@ -432,7 +470,7 @@ static ID3D11DepthStencilState *decide(ID3D11DepthStencilState *equal, ID3D11Dep
     if (ps_listed(&skip_ps, ps)) return equal;
     if (ref_twinned(ref)) return twin;
     if (has_ref(culled_refs, ref)) {
-        if (!cull_none) return twin;
+        if (!cull_none) return ps_listed(&culled_ps, ps) ? twin : equal;
         return ps_listed(&twin_ps, ps) ? twin : equal;
     }
     return equal;

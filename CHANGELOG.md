@@ -8,6 +8,13 @@ Upstream commits are integrated selectively — each one judged on its own, seve
 (DXVK is irrelevant to a library with no DirectX 9 titles). Where a port diverges from upstream's version,
 the commit message says why.
 
+## Unreleased
+
+### Fixed
+- **God of War: the far background was drawn in blocks with the depth fix on.** The sky and distant mountains
+  (behind rocks, through arches) showed square blocks. The part of the fix that cleans the rocks now applies only to
+  the rocks' own shaders, so the background stays clean and the rocks keep no white specks.
+
 ## 0.9.0
 
 ### Fixed
