@@ -161,6 +161,25 @@ public struct NativeSteamSetup: Sendable {
         return try await enable(fileManager: fileManager)
     }
 
+    /// At Silo's start: the guard's LaunchAgent is there and runs this app, but launchd has no such job — it is down.
+    /// The guard restarts itself after a Silo update (`NativeSteamGuard.reloadArguments`), and until 0.8.9 that restart
+    /// had no retry: one failed `bootstrap` (EIO, launchd still removing the old job) left it down for good, and Steam
+    /// for macOS unguarded (2026-12-31). Silo opens right after an update, so this brings the guard back up whatever the
+    /// cause, also after an update from a Silo whose guard still had the old restart. Returns whether it restarted it.
+    @discardableResult
+    public func restartGuardIfDown(fileManager: FileManager = .default) async -> Bool {
+        guard SteamLauncherApp(appBundle: siloApp, fileManager: fileManager) != nil,
+              let data = try? Data(contentsOf: guardAgentURL),
+              let agent = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              (agent["ProgramArguments"] as? [String])?.first == siloExecutable.path else { return false }
+        let loaded = try? await runner.run(executable: URL(fileURLWithPath: "/bin/launchctl"),
+                                           arguments: ["print", "gui/\(getuid())/\(NativeSteamGuard.label)"],
+                                           environment: [:], currentDirectory: nil)
+        // launchctl itself couldn't run: nothing known, nothing done.
+        guard let loaded, !loaded.succeeded else { return false }
+        return (try? await installGuard(fileManager: fileManager)) != nil
+    }
+
     // MARK: - Steam (Silo)'s privacy grant
 
     /// Where "Steam (Silo)" writes whether it has its grant (`SteamLauncherApp.requestAccessFlag`).

@@ -574,6 +574,14 @@ public final class AppEnvironment {
                 gameLibrary.setStatus(String(localized: "Silo was moved: Steam for macOS now uses this copy."))
             }
         }
+        // The guard's LaunchAgent is this app's but launchd doesn't run it (a failed restart after an update): up again.
+        // Once now and once a minute later: after an update Silo opens at once, while the old guard notices the new
+        // binary only after `NativeSteamGuard.shouldRestartForUpdate`'s 15 s settle, and its restart can fail then.
+        Task { [paths] in
+            await NativeSteamSetup(paths: paths).restartGuardIfDown()
+            try? await Task.sleep(for: .seconds(60))
+            await NativeSteamSetup(paths: paths).restartGuardIfDown()
+        }
         // Steam (Silo) without its grant (rewritten just now, or never allowed): guide the user. In the background —
         // the answer takes up to ~5 s when the grant is missing.
         Task { await checkSteamLauncherAccess() }

@@ -13,7 +13,8 @@ the commit message says why.
 ### Fixed
 - **The Steam for macOS guard could stay off after a Silo update.** It restarts itself with the new version, and
   macOS sometimes refused that restart because the old one hadn't been fully removed yet; the guard then stayed off
-  until Silo set it up again. It now tries again for a few seconds.
+  until Silo set it up again. It now tries again for a few seconds, and Silo itself checks, when it opens and a minute
+  later, that the guard is running, and starts it again if not — so an update from 0.8.9 is covered too.
 
 ## 0.8.9
 

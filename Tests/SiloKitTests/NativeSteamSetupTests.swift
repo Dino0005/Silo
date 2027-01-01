@@ -253,4 +253,34 @@ struct NativeSteamSettingsModelTests {
         }
         #expect(setup.status().wineBridge == true)
     }
+
+    @Test("At start, a guard whose job launchd doesn't have is installed again; a loaded one, or another app's, is left")
+    func guardDownRestarted() async throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let (setup, fake) = try NativeSteamSetupTests.fixture(tmp)
+        func bootstraps() -> Int { fake.invocations.filter { $0.arguments.first == "bootstrap" }.count }
+        // No LaunchAgent (Steam for macOS never set up): nothing to do, launchctl not even asked.
+        #expect(await setup.restartGuardIfDown() == false)
+        #expect(fake.invocations.isEmpty)
+
+        try await setup.installGuard()
+        let installed = bootstraps()
+        // Loaded: `launchctl print` succeeds, nothing changes.
+        fake.queueResult(ProcessResult(exitCode: 0))
+        #expect(await setup.restartGuardIfDown() == false)
+        #expect(bootstraps() == installed)
+        // Down: `launchctl print` fails (113, no such service) → written again and bootstrapped.
+        fake.queueResult(ProcessResult(exitCode: 113))
+        #expect(await setup.restartGuardIfDown())
+        #expect(bootstraps() == installed + 1)
+        #expect(fake.invocations.contains { $0.arguments == ["print", "gui/\(getuid())/\(NativeSteamGuard.label)"] })
+
+        // The agent runs another Silo (this one was moved): left to repointIfMoved.
+        let other = NativeSteamSetup(paths: setup.paths, runner: fake, home: setup.home,
+                                     siloApp: tmp.url.appendingPathComponent("Elsewhere/Silo.app"),
+                                     systemApplicationsDir: tmp.url.appendingPathComponent("SystemApplications"),
+                                     isSteamRunning: { false })
+        fake.queueResult(ProcessResult(exitCode: 113))
+        #expect(await other.restartGuardIfDown() == false)
+    }
 }
