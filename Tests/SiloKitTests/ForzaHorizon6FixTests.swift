@@ -154,4 +154,28 @@ struct ForzaHorizon6FixTests {
             prefix: URL(fileURLWithPath: "/p"), logURL: URL(fileURLWithPath: "/p.log")).environment
         #expect(user["BW_PACER"] == "30")
     }
+
+    @Test("WINENCPU=8 only under Rosetta on a Mac with more than 8 cores; the game's own value wins")
+    func rosettaProcessorCount() throws {
+        var b = BackendConfig()
+        b.wineBinaryPath = URL(fileURLWithPath: "/w/bin/wine64")
+        func env(_ host: HostCPU, _ config: GameConfig = GameConfig(appID: ForzaHorizon6Fix.appID),
+                 exe: String = "forzahorizon6.exe") throws -> [String: String] {
+            try LaunchOrchestrator.makePlan(
+                config: config, backend: b, gameExe: URL(fileURLWithPath: "/lib/game/\(exe)"),
+                prefix: URL(fileURLWithPath: "/p"), logURL: URL(fileURLWithPath: "/p.log"), host: host).environment
+        }
+        #expect(try env(HostCPU(rosetta: true, cores: 12))["WINENCPU"] == "8")
+        #expect(try env(HostCPU(rosetta: true, cores: 8))["WINENCPU"] == nil)
+        #expect(try env(HostCPU(rosetta: false, cores: 16))["WINENCPU"] == nil)
+        #expect(HostCPU.forLaunch(arm64Wine: true).rosetta == false)
+        #expect(try env(HostCPU(rosetta: true, cores: 12))["BW_PACER"] == "auto")
+        #expect(try env(HostCPU(rosetta: true, cores: 12), GameConfig(appID: 1), exe: "other.exe")["WINENCPU"] == nil)
+        var off = GameConfig(appID: ForzaHorizon6Fix.appID)
+        off.envFlags.forzaHorizon6Fix = false
+        #expect(try env(HostCPU(rosetta: true, cores: 12), off)["WINENCPU"] == nil)
+        var mine = GameConfig(appID: ForzaHorizon6Fix.appID)
+        mine.envFlags.extra["WINENCPU"] = "6"
+        #expect(try env(HostCPU(rosetta: true, cores: 12), mine)["WINENCPU"] == "6")
+    }
 }

@@ -22,6 +22,9 @@ the commit message says why.
   the queue's iterator, and swapping two queues did nothing; a program that used either crashed or silently kept the
   wrong contents (Forza Horizon 6 showed its FHE21 crash). Both are now in Wine (patch 0063). **Needs the Wine
   reinstalled** once the new Wine build is out.
+- **Forza Horizon 6 crashes less often while loading on Apple-Silicon Macs with more than 8 cores.** Under Rosetta the
+  game now sees 8 processors, as other Mac launchers for the game already do: fewer of its threads compete with the
+  stutter fix for Rosetta. The crash on loading an event is rarer, not gone.
 
 ## 0.9.0
 

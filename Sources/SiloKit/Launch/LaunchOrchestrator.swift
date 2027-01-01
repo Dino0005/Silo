@@ -136,7 +136,8 @@ public struct LaunchOrchestrator: Sendable {
         steamBridge: NativeSteamBridge? = nil,
         unchartedFix: Bool = false,
         forzaHorizon6Fix: Bool = false,
-        spiderMan2FixDir: URL? = nil
+        spiderMan2FixDir: URL? = nil,
+        host: HostCPU = .current
     ) throws -> LaunchPlan {
         guard let wine = wine ?? backend.wineBinaryPath else {
             throw LaunchError.wineNotConfigured
@@ -165,9 +166,10 @@ public struct LaunchOrchestrator: Sendable {
         // Forza Horizon 6 under Rosetta (Wine patch 0053, MetalHorizon's Blackwell Pacer + Trap Boost): its
         // protection keeps rewriting code, Rosetta's translation store fills and is emptied in one go — a hitch at
         // a regular beat of under 10 s. On either backend, with the game's fix on; a value in the game's own extra
-        // environment wins. A Wine without the patch ignores both.
+        // environment wins. A Wine without the patch ignores both. Under Rosetta on a Mac with many cores the game
+        // is also shown 8 processors (`WINENCPU`, `ForzaHorizon6Fix.environment(host:)`).
         if config.envFlags.forzaHorizon6Fix, ForzaHorizon6Fix.isThisGame(gameExe) {
-            for (key, value) in ForzaHorizon6Fix.rosettaEnvironment where environment[key] == nil {
+            for (key, value) in ForzaHorizon6Fix.environment(host: host) where environment[key] == nil {
                 environment[key] = value
             }
         }
@@ -425,7 +427,8 @@ public struct LaunchOrchestrator: Sendable {
             altLoaderSocket: socket,
             dxmtDLSS: graphics == .dxmt && config.envFlags.metalFX && Self.dxmtDLSS(backend: backend, wine: launchWine, gameExe: gameExe),
             steamBridge: steamBridge, unchartedFix: uncharted.isActive, forzaHorizon6Fix: forza.isActive,
-            spiderMan2FixDir: fix.isActive ? spiderMan2Fix.filesDirectory : nil)
+            spiderMan2FixDir: fix.isActive ? spiderMan2Fix.filesDirectory : nil,
+            host: .forLaunch(arm64Wine: spawnExecutable != nil))
             .spawning(spawnExecutable)   // an ARM64 Wine: the game's copy of `wine.app` (`ARM64GameApp`)
         let pagesNote: String? = fourKPages ? "pages: 4 KB (CrossArchitecture)" : nil
         return try await spawn(plan, notes: [hostNote, fix.logLine, uncharted.logLine, forza.logLine, dualSense,
@@ -631,7 +634,8 @@ public struct LaunchOrchestrator: Sendable {
             gameExe: game.executablePath, workingDirectory: game.workingDirectory, prefix: prefix, logURL: logURL,
             sharedBottle: false, desktopGeometry: desktopGeometry, altLoaderSocket: socket,
             dxmtDLSS: graphics == .dxmt && game.envFlags.metalFX
-                && Self.dxmtDLSS(backend: backend, wine: launchWine, gameExe: game.executablePath))
+                && Self.dxmtDLSS(backend: backend, wine: launchWine, gameExe: game.executablePath),
+            host: .forLaunch(arm64Wine: spawnExecutable != nil))
             .spawning(spawnExecutable)
         let pagesNote: String? = fourKPages ? "pages: 4 KB (CrossArchitecture)" : nil
         return try await spawn(plan, notes: [hostNote, controllers, dualSense, pagesNote, modeset].compactMap { $0 },

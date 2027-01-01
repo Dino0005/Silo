@@ -37,6 +37,22 @@ public struct ForzaHorizon6Fix: Sendable {
     /// only in `forzahorizon6.exe` under Rosetta. Set by `LaunchOrchestrator.makePlan` with the fix on.
     public static let rosettaEnvironment: [String: String] = ["BW_PACER": "auto", "BW_TRAP_BOOST": "1"]
 
+    /// The processor count Wine reports to the game under Rosetta, on a Mac with more cores than this
+    /// (`WINENCPU`, read by CrossOver's ntdll). MetalHorizon X and MacGameFix both pair it with the pacer for this
+    /// game: fewer of the game's worker threads compete with the pacer for Rosetta's translator. Measured here
+    /// 2027-01-01 (M3 Pro, 12 cores, auto pacer): the crash on loading that came after 2 and 7 min came after 31.
+    static let rosettaProcessorCount = 8
+
+    /// What `LaunchOrchestrator.makePlan` adds for this game with the fix on: the pacer's variables, plus
+    /// `WINENCPU` only under Rosetta on a Mac with more cores than `rosettaProcessorCount` (never raising the count).
+    public static func environment(host: HostCPU) -> [String: String] {
+        var environment = rosettaEnvironment
+        if host.rosetta, host.cores > rosettaProcessorCount {
+            environment["WINENCPU"] = String(rosettaProcessorCount)
+        }
+        return environment
+    }
+
     /// Silo's proxy, built by `Scripts/build-fh6-fix.sh` into the resources.
     public static func bundledProxy() -> Data? {
         Bundle.module.url(forResource: "silo-fh6-fix-d3d12", withExtension: "dll")
