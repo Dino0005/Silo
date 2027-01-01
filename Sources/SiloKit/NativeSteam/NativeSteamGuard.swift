@@ -109,10 +109,14 @@ public enum NativeSteamGuard {
     /// Invalid / Launch Constraint Violation" report and the "can run in background" notice); the second try, 10 s
     /// later, works. Measured 2026-12-23 with three installs: the same cdhash restarts clean; a new cdhash crashes on
     /// both exit and kickstart, and starts clean after `bootout` + `bootstrap`. The 1 s pause lets the guard log first.
+    /// `bootout` returns before launchd has finished removing the job, and a `bootstrap` too soon fails with EIO
+    /// ("Bootstrap failed: 5"): the guard then stayed down until it was installed again (2026-12-31 → 2027-01-01). So
+    /// `bootstrap` is tried up to 10 times, half a second apart, as `NativeSteamSetup.installGuard` does.
     public static func reloadArguments(uid: uid_t, plist: URL) -> [String] {
         let target = "gui/\(uid)/\(label)"
-        return ["-c", #"sleep 1; /bin/launchctl bootout "$1"; /bin/launchctl bootstrap "$2" "$3""#, "sh",
-                target, "gui/\(uid)", plist.path]
+        return ["-c", #"sleep 1; /bin/launchctl bootout "$1"; "#
+                    + #"i=0; until /bin/launchctl bootstrap "$2" "$3"; do i=$((i+1)); [ $i -ge 10 ] && exit 1; sleep 0.5; done"#,
+                "sh", target, "gui/\(uid)", plist.path]
     }
 
     /// Decides, from successive "is Steam running" samples, when to protect: on the first sample with Steam
