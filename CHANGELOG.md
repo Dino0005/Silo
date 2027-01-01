@@ -8,7 +8,7 @@ Upstream commits are integrated selectively — each one judged on its own, seve
 (DXVK is irrelevant to a library with no DirectX 9 titles). Where a port diverges from upstream's version,
 the commit message says why.
 
-## Unreleased
+## 0.9.0
 
 ### Fixed
 - **The Steam for macOS guard could stay off after a Silo update.** It restarts itself with the new version, and
