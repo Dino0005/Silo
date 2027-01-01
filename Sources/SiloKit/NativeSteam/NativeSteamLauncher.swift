@@ -362,10 +362,12 @@ public struct NativeSteamLauncher: Sendable {
         // The wine launcher lives as long as the stand-in client, which waits for the game. Meanwhile the guard
         // keeps away from Steam's UI.
         let playing = NativeSteamPlaying(paths: paths)
-        playing.begin(appID: app.appID)
+        playing.begin(appID: app.appID, prefix: prefix)
         defer { playing.end(appID: app.appID) }
         // Steam's Stop reaches no process of ours: Silo watches Steam's log for it (`SteamStopWatch`) and ends the game —
-        // a quit request first, then SIGTERM and Wine's own shutdown of the bottle if it is still there 10 s later.
+        // a quit request first, then SIGTERM and Wine's own shutdown of the bottle if it is still there 10 s later. The
+        // shutdown ends every process of the bottle, so it is skipped while another game Silo started may be running
+        // there: TEKKEN 8 and Batman AO open together in SteamNative both closed on Batman's Stop (2026-12-31).
         var stopWatch = SteamStopWatch(log: steamContentLog, appID: app.appID)
         let clock = ContinuousClock()
         var stopAsked: ContinuousClock.Instant?
@@ -378,10 +380,17 @@ public struct NativeSteamLauncher: Sendable {
             } else if let asked = stopAsked, !forced, clock.now - asked > .seconds(10) {
                 forced = true
                 let killed = await MainActor.run { SteamStopWatch.terminate(appID: app.appID) }
-                let server = WineRuntimeLayout(wineBinary: wine).wineserver
-                _ = try? await self.runner.run(executable: server, arguments: ["-k"],
-                                               environment: ["WINEPREFIX": prefix.path], currentDirectory: nil)
-                log("the game ignored the quit request: SIGTERM to \(killed) app(s), wineserver -k")
+                let others = playing.playingAppIDs(inPrefix: prefix).filter { $0 != app.appID }
+                if others.isEmpty {
+                    let server = WineRuntimeLayout(wineBinary: wine).wineserver
+                    _ = try? await self.runner.run(executable: server, arguments: ["-k"],
+                                                   environment: ["WINEPREFIX": prefix.path], currentDirectory: nil)
+                    log("the game ignored the quit request: SIGTERM to \(killed) app(s), wineserver -k")
+                } else {
+                    log("the game ignored the quit request: SIGTERM to \(killed) app(s); the bottle is NOT shut down, "
+                        + "app(s) \(others.map(String.init).joined(separator: ", ")) may be running in it too — "
+                        + "close the game from its menu or with Force Quit")
+                }
             }
             try? await Task.sleep(for: pollInterval)
         }

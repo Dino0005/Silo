@@ -78,6 +78,28 @@ struct NativeSteamPlayingTests {
         #expect(!playing.isPlaying())
     }
 
+    @Test("Games are told apart by bottle; a file without one (an older Silo) may be in any")
+    func byBottle() throws {
+        let tmp = try TempDir(); defer { tmp.cleanup() }
+        let playing = NativeSteamPlaying(paths: AppPaths(supportDir: tmp.url))
+        let native = tmp.url.appendingPathComponent("SteamNative"), mf = tmp.url.appendingPathComponent("SteamNativeMF")
+        playing.begin(appID: 1_778_820, prefix: native, pid: 11)
+        playing.begin(appID: 209_000, prefix: native, pid: 12)
+        playing.begin(appID: 544_750, prefix: mf, pid: 13)
+        let alive: (Int32) -> Bool = { _ in true }
+        #expect(playing.playingAppIDs(isAlive: alive) == [209_000, 544_750, 1_778_820])
+        #expect(playing.playingAppIDs(inPrefix: native, isAlive: alive) == [209_000, 1_778_820])
+        #expect(playing.playingAppIDs(inPrefix: mf, isAlive: alive) == [544_750])
+        try Data("14".utf8).write(to: playing.dir.appendingPathComponent("7"))   // pid only
+        #expect(playing.playingAppIDs(inPrefix: mf, isAlive: alive) == [7, 544_750])
+        #expect(playing.playingAppIDs(inPrefix: native, isAlive: { $0 != 12 }) == [7, 1_778_820])
+        #expect(!FileManager.default.fileExists(atPath: playing.dir.appendingPathComponent("209000.bottle").path))
+        // The pid file is a bare pid, as every earlier Silo reads it.
+        #expect(try String(contentsOf: playing.dir.appendingPathComponent("1778820"), encoding: .utf8) == "11")
+        playing.end(appID: 1_778_820)
+        #expect(!FileManager.default.fileExists(atPath: playing.dir.appendingPathComponent("1778820.bottle").path))
+    }
+
     @Test("The pause call reaches the injected script and is harmless without it")
     func pauseScript() {
         #expect(SteamLibraryFilters.pause(true).contains("pause(true)"))

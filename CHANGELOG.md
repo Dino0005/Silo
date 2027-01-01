@@ -14,6 +14,10 @@ the commit message says why.
 - **God of War: the far background was drawn in blocks with the depth fix on.** The sky and distant mountains
   (behind rocks, through arches) showed square blocks. The part of the fix that cleans the rocks now applies only to
   the rocks' own shaders, so the background stays clean and the rocks keep no white specks.
+- **Stopping a game from macOS Steam no longer closes another game running in the same bottle.** When a game
+  ignores the quit request, Silo force-closes it and used to shut its whole bottle down too, which also closed any
+  other Silo game open in that bottle. Now the bottle is shut down only if no other game is running in it; otherwise a
+  game that ignores the quit request stays open and is closed from its own menu or with Force Quit.
 
 ## 0.9.0
 
