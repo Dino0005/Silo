@@ -25,9 +25,11 @@
  *                         get the twin anyway: "all", "none" or a list; the default is the brambles' shader — the
  *                         brambles that block chests share 0x05 and CullMode NONE with the foliage (2026-12-07),
  *                         not their shaders
- *   SILO_DEPTH_FIX_CONTROL DOS path of a file whose "ps=" line overrides that list while the game runs (tests)
- *   SILO_DEPTH_FIX_LOG    DOS path of a log file (off when unset); also lists, every 2 s, the pixel shaders of
- *                         the two-sided culled-only binds
+ *   SILO_DEPTH_FIX_XPS    pixel shaders that never get the twin, whatever the reference: a list (none by default)
+ *   SILO_DEPTH_FIX_CONTROL DOS path of a file whose "refs=", "culled=", "ps=" and "xps=" lines override the four
+ *                         settings above while the game runs (tests)
+ *   SILO_DEPTH_FIX_LOG    DOS path of a log file (off when unset); also lists, every 2 s, the binds of EQUAL states
+ *                         by reference, culling and pixel shader
  * Built by Scripts/build-depth-proxy.sh. Verified on God of War (GPTK) 2026-10-12; stencil filter 2026-11-30. */
 #define COBJMACROS
 #define INITGUID
@@ -91,16 +93,21 @@ static volatile UINT64 ps_hash[PS_SLOTS];
 /* The brambles that block chests (found 2026-12-07 on DXMT by bisecting the 55 shaders drawn two-sided with 0x05
  * at a chest but not near foliage: this one alone clears their specks; foliage untouched). */
 static const char default_ps_list[] = "437edf538539f467";
-static UINT64 ps_list[MAX_PS_LIST];
-static volatile LONG ps_list_n;
-static volatile LONG ps_list_all;
+struct ps_list { const char *name; UINT64 hash[MAX_PS_LIST]; volatile LONG n, all; };
+/* twin_ps: the list above. skip_ps: pixel shaders that never get the twin, whatever the reference
+ * (SILO_DEPTH_FIX_XPS or the control file's "xps=" line; none by default). */
+static struct ps_list twin_ps = { "two-sided pixel shaders with the twin" };
+static struct ps_list skip_ps = { "pixel shaders never given the twin" };
 static char control_path[MAX_PATH];
 static FILETIME control_time;
 static volatile ULONGLONG control_checked;
 
-/* Pixel shaders seen in two-sided binds of a culled-only reference since the last dump (log only). */
-#define MAX_SEEN 512
+/* Decisions taken for an EQUAL state with a twin since the last dump, by reference, culling and pixel shader
+ * (log only). */
+#define MAX_SEEN 1024
 static volatile UINT64 seen_hash[MAX_SEEN];
+static volatile UINT seen_ref[MAX_SEEN];
+static volatile LONG seen_cull_none[MAX_SEEN];
 static volatile LONG seen_count[MAX_SEEN], seen_twinned[MAX_SEEN];
 static volatile LONG nseen;
 static volatile ULONGLONG seen_dumped;
@@ -121,6 +128,7 @@ static volatile LONG binds_culled_on, binds_culled_off;
 struct ctx_state {
     ID3D11DeviceContext *ctx;
     ID3D11DepthStencilState *equal;     /* the game's state, as it asked */
+    ID3D11DepthStencilState *twin;      /* its twin, NULL when it has none */
     ID3D11DepthStencilState *bound;     /* what was actually bound for it (the twin or the state itself) */
     UINT ref;
     int cull_none;
@@ -144,30 +152,45 @@ static void set_ref(unsigned char *bits, unsigned long r) { if (r < 256) bits[r 
 static int has_ref(const unsigned char *bits, UINT r) { return r < 256 && (bits[r >> 3] >> (r & 7)) & 1; }
 static int ref_twinned(UINT r) { return has_ref(twin_refs, r); }
 
-/* A reference list from `name`: "all", "none", or numbers; `fallback` (a list, ended by -1) when unset. */
-static void read_ref_list(const char *name, unsigned char *bits, const int *fallback) {
+/* A reference list: "all", "none", or numbers such as "0x01,0x03". Built aside, then copied in under the lock; a
+ * reader racing the copy at worst decides one bind with a mix of the two lists. */
+static void set_ref_list(unsigned char *bits, const char *v, const char *what) {
+    unsigned char next[32] = { 0 };
+    while (*v == ' ' || *v == '\t') v++;
+    if (!_strnicmp(v, "all", 3)) memset(next, 0xff, sizeof next);
+    else if (_strnicmp(v, "none", 4)) {
+        for (const char *p = v; *p && *p != '\r' && *p != '\n'; ) {
+            char *end;
+            unsigned long r = strtoul(p, &end, 0);
+            if (end == p) { p++; continue; }
+            set_ref(next, r);
+            p = end;
+        }
+    }
+    EnterCriticalSection(&lock);
+    memcpy(bits, next, sizeof next);
+    LeaveCriticalSection(&lock);
+    plog("silo-depth-fix: %s:", what);
+    for (unsigned r = 0; r < 256; r++) if (has_ref(bits, r)) plog(" 0x%02x", r);
+    plog("\n");
+}
+
+/* The list in the variable `name`, or `fallback` (a list, ended by -1) when it is unset. */
+static void read_ref_list(const char *name, unsigned char *bits, const int *fallback, const char *what) {
     char v[256];
     DWORD n = GetEnvironmentVariableA(name, v, sizeof v);
-    if (!n || n >= sizeof v) { for (; *fallback >= 0; fallback++) set_ref(bits, (unsigned long)*fallback); return; }
-    if (!lstrcmpiA(v, "all")) { memset(bits, 0xff, 32); return; }
-    if (!lstrcmpiA(v, "none")) return;
-    for (char *p = v; *p; ) {
-        char *end;
-        unsigned long r = strtoul(p, &end, 0);
-        if (end == p) { p++; continue; }
-        set_ref(bits, r);
-        p = end;
-    }
+    if (n && n < sizeof v) { set_ref_list(bits, v, what); return; }
+    for (; *fallback >= 0; fallback++) set_ref(bits, (unsigned long)*fallback);
 }
 
 static void read_refs(void) {
     static const int twin_default[] = { 0x01, 0x03, -1 }, culled_default[] = { 0x05, -1 };
-    read_ref_list("SILO_DEPTH_FIX_REFS", twin_refs, twin_default);
-    read_ref_list("SILO_DEPTH_FIX_CULLED_REFS", culled_refs, culled_default);
+    read_ref_list("SILO_DEPTH_FIX_REFS", twin_refs, twin_default, "references with the twin");
+    read_ref_list("SILO_DEPTH_FIX_CULLED_REFS", culled_refs, culled_default, "references with the twin when culled");
 }
 
 /* A pixel-shader list: "all", "none", or 16-digit hex hashes separated by anything else. Swapped under the lock. */
-static void set_ps_list(const char *v) {
+static void set_ps_list(struct ps_list *l, const char *v) {
     UINT64 list[MAX_PS_LIST];
     LONG n = 0, all = 0;
     while (*v == ' ' || *v == '\t') v++;
@@ -182,24 +205,25 @@ static void set_ps_list(const char *v) {
         }
     }
     EnterCriticalSection(&lock);
-    ps_list_n = 0;
+    l->n = 0;
     MemoryBarrier();
-    memcpy(ps_list, list, (size_t)n * sizeof *list);
-    ps_list_all = all;
+    memcpy(l->hash, list, (size_t)n * sizeof *list);
+    l->all = all;
     MemoryBarrier();
-    ps_list_n = n;
+    l->n = n;
     LeaveCriticalSection(&lock);
-    plog("silo-depth-fix: two-sided pixel shaders with the twin: %s (%ld listed)\n", all ? "all" : "list", n);
+    plog("silo-depth-fix: %s: %s (%ld listed)\n", l->name, all ? "all" : "list", n);
 }
 
-static int ps_twinned(UINT64 ps) {
-    if (ps_list_all) return 1;
-    LONG n = ps_list_n;
-    for (LONG i = 0; i < n; i++) if (ps_list[i] == ps) return 1;
+static int ps_listed(const struct ps_list *l, UINT64 ps) {
+    if (l->all) return 1;
+    LONG n = l->n;
+    for (LONG i = 0; i < n; i++) if (l->hash[i] == ps) return 1;
     return 0;
 }
 
-/* The control file's "ps=" line, re-read at most twice a second and only when the file changed. */
+/* The control file, re-read at most twice a second and only when it changed; each line it has replaces its
+ * setting: "refs=", "culled=" (reference lists), "ps=", "xps=" (pixel-shader lists). For live A/B tests. */
 static void check_control(void) {
     if (!control_path[0]) return;
     ULONGLONG now = GetTickCount64();
@@ -212,8 +236,13 @@ static void check_control(void) {
     FILE *f = fopen(control_path, "r");
     if (!f) return;
     char line[8192];
-    while (fgets(line, sizeof line, f))
-        if (!_strnicmp(line, "ps=", 3)) { set_ps_list(line + 3); break; }
+    while (fgets(line, sizeof line, f)) {
+        if (!_strnicmp(line, "ps=", 3)) set_ps_list(&twin_ps, line + 3);
+        else if (!_strnicmp(line, "xps=", 4)) set_ps_list(&skip_ps, line + 4);
+        else if (!_strnicmp(line, "refs=", 5)) set_ref_list(twin_refs, line + 5, "references with the twin");
+        else if (!_strnicmp(line, "culled=", 7))
+            set_ref_list(culled_refs, line + 7, "references with the twin when culled");
+    }
     fclose(f);
 }
 
@@ -250,19 +279,26 @@ static UINT64 hash_of_ps(ID3D11PixelShader *ps) {
     return 0;
 }
 
-/* Counts a two-sided bind of a culled-only reference by pixel shader, and every two seconds logs what was seen
- * (hash, binds, how many got the twin) — the list to pick the brambles' shaders from. */
-static void note_seen(UINT64 ps, int twinned) {
+/* Counts a decision for an EQUAL state with a twin by reference, culling and pixel shader, and every two seconds
+ * logs what was seen (binds, how many got the twin) — the lists to pick shaders from. */
+static void note_seen(UINT ref, int cull_none, UINT64 ps, int twinned) {
     if (!log_path[0]) return;
     LONG n = nseen, i;
-    for (i = 0; i < n; i++) if (seen_hash[i] == ps) break;
+#define SEEN_IS(k) (seen_hash[k] == ps && seen_ref[k] == ref && seen_cull_none[k] == cull_none)
+    for (i = 0; i < n; i++) if (SEEN_IS(i)) break;
     if (i == n) {
         EnterCriticalSection(&lock);
-        for (i = 0; i < nseen; i++) if (seen_hash[i] == ps) break;
-        if (i == nseen && nseen < MAX_SEEN) { seen_hash[i] = ps; seen_count[i] = 0; seen_twinned[i] = 0; MemoryBarrier(); nseen++; }
+        for (i = 0; i < nseen; i++) if (SEEN_IS(i)) break;
+        if (i == nseen && nseen < MAX_SEEN) {
+            seen_hash[i] = ps; seen_ref[i] = ref; seen_cull_none[i] = cull_none;
+            seen_count[i] = 0; seen_twinned[i] = 0;
+            MemoryBarrier();
+            nseen++;
+        }
         LeaveCriticalSection(&lock);
         if (i >= MAX_SEEN) return;
     }
+#undef SEEN_IS
     InterlockedIncrement(&seen_count[i]);
     if (twinned) InterlockedIncrement(&seen_twinned[i]);
     ULONGLONG now = GetTickCount64();
@@ -270,10 +306,11 @@ static void note_seen(UINT64 ps, int twinned) {
     EnterCriticalSection(&lock);
     if (now - seen_dumped >= 2000) {
         seen_dumped = now;
-        plog("silo-depth-fix: two-sided culled-only binds in the last 2 s, by pixel shader:\n");
+        plog("silo-depth-fix: binds of an EQUAL state in the last 2 s, by reference, culling and pixel shader:\n");
         for (LONG k = 0; k < nseen; k++) {
             LONG c = InterlockedExchange(&seen_count[k], 0), t = InterlockedExchange(&seen_twinned[k], 0);
-            if (c) plog("  ps %016llx  %ld binds, %ld with the twin\n", (unsigned long long)seen_hash[k], c, t);
+            if (c) plog("  ref 0x%02x %s ps %016llx  %ld binds, %ld with the twin\n", seen_ref[k],
+                        seen_cull_none[k] ? "two-sided" : "culled   ", (unsigned long long)seen_hash[k], c, t);
         }
     }
     LeaveCriticalSection(&lock);
@@ -315,7 +352,9 @@ static HMODULE get_real(void) {
         read_refs();
         char list[4096];
         DWORD m = GetEnvironmentVariableA("SILO_DEPTH_FIX_PS", list, sizeof list);
-        set_ps_list(m && m < sizeof list ? list : default_ps_list);
+        set_ps_list(&twin_ps, m && m < sizeof list ? list : default_ps_list);
+        m = GetEnvironmentVariableA("SILO_DEPTH_FIX_XPS", list, sizeof list);
+        set_ps_list(&skip_ps, m && m < sizeof list ? list : "none");
         m = GetEnvironmentVariableA("SILO_DEPTH_FIX_CONTROL", control_path, sizeof control_path);
         if (!m || m >= sizeof control_path) control_path[0] = 0;
         DWORD n = GetEnvironmentVariableA("SILO_REAL_D3D11", path, sizeof path);
@@ -385,19 +424,25 @@ static struct ctx_state *ctx_of(ID3D11DeviceContext *ctx) {
     return found;
 }
 
-/* What to bind for an EQUAL state that has a twin: the twin for the chosen references; for the culled-only ones,
- * the twin while faces are culled, and when drawn two-sided only under a listed pixel shader; the game's own
- * state otherwise. */
-static ID3D11DepthStencilState *choose(ID3D11DepthStencilState *equal, ID3D11DepthStencilState *twin, UINT ref,
+/* What to bind for an EQUAL state that has a twin: never the twin under an excluded pixel shader; otherwise the
+ * twin for the chosen references; for the culled-only ones, the twin while faces are culled, and when drawn
+ * two-sided only under a listed pixel shader; the game's own state otherwise. */
+static ID3D11DepthStencilState *decide(ID3D11DepthStencilState *equal, ID3D11DepthStencilState *twin, UINT ref,
                                        int cull_none, UINT64 ps) {
+    if (ps_listed(&skip_ps, ps)) return equal;
     if (ref_twinned(ref)) return twin;
     if (has_ref(culled_refs, ref)) {
         if (!cull_none) return twin;
-        int twinned = ps_twinned(ps);
-        note_seen(ps, twinned);
-        return twinned ? twin : equal;
+        return ps_listed(&twin_ps, ps) ? twin : equal;
     }
     return equal;
+}
+
+static ID3D11DepthStencilState *choose(ID3D11DepthStencilState *equal, ID3D11DepthStencilState *twin, UINT ref,
+                                       int cull_none, UINT64 ps) {
+    ID3D11DepthStencilState *chosen = decide(equal, twin, ref, cull_none, ps);
+    note_seen(ref, cull_none, ps, chosen == twin);
+    return chosen;
 }
 
 static void count_bind(ID3D11DepthStencilState *chosen, ID3D11DepthStencilState *twin, UINT ref, int cull_none) {
@@ -411,13 +456,13 @@ static void count_bind(ID3D11DepthStencilState *chosen, ID3D11DepthStencilState 
              "%ld two-sided\n", total, binds_twinned, binds_culled_on, binds_culled_off);
 }
 
-/* The rasterizer state or the pixel shader changed while a culled-only reference's EQUAL state is bound: bind
- * again if the decision changes. */
+/* The rasterizer state or the pixel shader changed while an EQUAL state with a twin is bound: bind again if the
+ * decision changes. */
 static void redecide(ID3D11DeviceContext *This, struct ctx_state *st) {
-    if (!st->equal || ref_twinned(st->ref) || !has_ref(culled_refs, st->ref)) return;
-    ID3D11DepthStencilState *twin = twin_of(st->equal);
+    ID3D11DepthStencilState *twin = st->twin;
+    if (!st->equal || !twin) return;
     PFN_OMSDSS om = (PFN_OMSDSS)find_orig(omsdss_hooks, &nomsdss, *(void ***)This);
-    if (!twin || !om) return;
+    if (!om) return;
     ID3D11DepthStencilState *chosen = choose(st->equal, twin, st->ref, st->cull_none, st->ps);
     if (chosen == st->bound) return;
     count_bind(chosen, twin, st->ref, st->cull_none);
@@ -435,6 +480,7 @@ static void WINAPI hooked_omsdss(ID3D11DeviceContext *This, ID3D11DepthStencilSt
     if (equal) state = equal;       /* a twin got back from OMGetDepthStencilState */
     if (st) { st->equal = state; st->ref = ref; }
     ID3D11DepthStencilState *twin = state && ntwins ? twin_of(state) : NULL;
+    if (st) st->twin = twin;
     if (twin) {
         int cull_none = st ? st->cull_none : 0;
         state = choose(state, twin, ref, cull_none, st ? st->ps : 0);
@@ -469,7 +515,7 @@ static void WINAPI hooked_psss(ID3D11DeviceContext *This, ID3D11PixelShader *ps,
     UINT64 h = hash_of_ps(ps);
     if (!st || st->ps == h) return;
     st->ps = h;
-    if (st->cull_none) redecide(This, st);
+    redecide(This, st);
 }
 
 /* Each pixel shader is remembered by a hash of its bytecode. */
