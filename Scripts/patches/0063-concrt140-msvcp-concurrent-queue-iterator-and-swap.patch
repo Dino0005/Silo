@@ -1,0 +1,547 @@
+Silo Wine patch 0063 — concrt140, msvcp100-120: concurrent_queue's iterator and _Internal_swap
+
+Why: Forza Horizon 6 stopped with its crash dialog FHE21 on the ARM64 Wine (2027-01-01), and Wine's log named
+the cause: an unimplemented function concrt140.dll.??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@...
+The four entry points behind Concurrency::concurrent_queue's unsafe_begin()/unsafe_end() iterators (constructor,
+destructor, _Advance, _Assign) were spec stubs in concrt140 and in msvcp100/110/120/120_app, the same code on
+every Wine, Intel included; any program that walks a concurrent_queue (debug output, a clear, a copy) hits them.
+In the same session the game also called _Concurrent_queue_base_v4::_Internal_swap, which was a FIXME stub that
+returned without swapping, so the two queues silently kept their old contents.
+
+What: the iterator follows the algorithm of the original implementation, on Wine's own queue layout
+(queue_data: QUEUES_NO sub-queues of pages, item id -> sub-queue id % QUEUES_NO, slot (id / QUEUES_NO) &
+(alloc_count - 1)). The iterator owns a private rep: the queue, the global position it is at and a snapshot of every
+sub-queue's head page; the constructor starts at the queue's head_pos, _Advance moves to the next page after the
+last slot of one and skips slots whose push failed (mask bit clear), the end is item NULL at tail_pos; _Assign gives
+each iterator its own copy of the rep (the destructor frees it). _Internal_swap swaps the queue_data pointers with
+alloc_count and item_size. The specs export the functions in concrt140/msvcp100/110/120; msvcp120_app forwards to
+msvcp120 like its other entries.
+
+Measured 2027-01-01 with an x86_64 probe (~/Silo-eval/concrt-iter/qtest.c) driving the exports of the ARM64 Wine's
+concrt140 the way the MS template does: 1000 ints pushed per round, 137 popped, the rest walked in order across
+page boundaries, a copy made half-way (_Assign) walking on to the end, rounds starting mid-page, an empty queue
+giving the end at once, a swap of a 50-item and a 7-item queue: 0 failures. FH6 then passed FHE21 and played.
+On wine-cx-26.3.0 (Intel) the same probe stops at once with "unimplemented function concrt140.dll.??0_Concurrent_
+queue_iterator_base_v4..."; with this patch (concrt140 built from the full series 0001-0063) it passes, 0 failures.
+
+--- a/dlls/concrt140/details.c
++++ b/dlls/concrt140/details.c
+@@ -344,7 +344,139 @@
+ void __thiscall _Concurrent_queue_base_v4__Internal_swap(
+         _Concurrent_queue_base_v4 *this, _Concurrent_queue_base_v4 *r)
+ {
+-    FIXME("(%p %p) stub\n", this, r);
++    queue_data *data;
++    size_t tmp;
++
++    TRACE("(%p %p)\n", this, r);
++
++    /* The items live in pages owned by queue_data, so swapping the data
++     * pointers (and the page geometry that goes with them) swaps the queues.
++     * The vtable stays: both queues hold the same item type. */
++    data = this->data;
++    this->data = r->data;
++    r->data = data;
++
++    tmp = this->alloc_count;
++    this->alloc_count = r->alloc_count;
++    r->alloc_count = tmp;
++
++    tmp = this->item_size;
++    this->item_size = r->item_size;
++    r->item_size = tmp;
++}
++
++/* Iterator over a concurrent_queue (unsafe_begin/unsafe_end). It follows the
++ * algorithm of the original implementation: the iterator keeps a private
++ * snapshot of every sub-queue's head page plus the global head position and
++ * walks the items in push order, skipping slots whose push failed. */
++typedef struct
++{
++    const _Concurrent_queue_base_v4 *queue;
++    size_t head_pos;
++    _Page *pages[QUEUES_NO];
++} queue_iterator_rep;
++
++typedef struct
++{
++    queue_iterator_rep *rep;
++    void *item;
++} _Concurrent_queue_iterator_base_v4;
++
++static BOOL queue_iterator_get_item(queue_iterator_rep *rep, size_t id, void **item)
++{
++    const _Concurrent_queue_base_v4 *queue = rep->queue;
++    size_t i;
++    _Page *p;
++
++    if(id == queue->data->tail_pos)
++    {
++        *item = NULL;
++        return TRUE;
++    }
++
++    p = rep->pages[id % QUEUES_NO];
++    i = (id / QUEUES_NO) & (queue->alloc_count-1);
++    *item = p->data + queue->item_size*i;
++    return (p->_Mask & ((size_t)1 << i)) != 0;
++}
++
++/* ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXXZ */
++/* ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXXZ */
++DEFINE_THISCALL_WRAPPER(_Concurrent_queue_iterator_base_v4__Advance, 4)
++void __thiscall _Concurrent_queue_iterator_base_v4__Advance(
++        _Concurrent_queue_iterator_base_v4 *this)
++{
++    queue_iterator_rep *rep = this->rep;
++    size_t id;
++
++    TRACE("(%p)\n", this);
++
++    if(!rep) return;
++    do
++    {
++        id = rep->head_pos;
++        if(((id / QUEUES_NO) & (rep->queue->alloc_count-1)) == rep->queue->alloc_count-1)
++            rep->pages[id % QUEUES_NO] = rep->pages[id % QUEUES_NO]->_Next;
++        rep->head_pos = ++id;
++    } while(!queue_iterator_get_item(rep, id, &this->item));
++}
++
++/* ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@ABV_Concurrent_queue_base_v4@12@@Z */
++/* ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@AEBV_Concurrent_queue_base_v4@12@@Z */
++DEFINE_THISCALL_WRAPPER(_Concurrent_queue_iterator_base_v4_ctor, 8)
++_Concurrent_queue_iterator_base_v4* __thiscall _Concurrent_queue_iterator_base_v4_ctor(
++        _Concurrent_queue_iterator_base_v4 *this, const _Concurrent_queue_base_v4 *queue)
++{
++    queue_iterator_rep *rep;
++    int i;
++
++    TRACE("(%p %p)\n", this, queue);
++
++    rep = operator_new(sizeof(*rep));
++    rep->queue = queue;
++    rep->head_pos = queue->data->head_pos;
++    for(i=0; i<QUEUES_NO; i++)
++        rep->pages[i] = queue->data->queues[i].head;
++    this->rep = rep;
++    this->item = NULL;
++
++    if(!queue_iterator_get_item(rep, rep->head_pos, &this->item))
++        _Concurrent_queue_iterator_base_v4__Advance(this);
++    return this;
++}
++
++/* ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@XZ */
++/* ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@XZ */
++DEFINE_THISCALL_WRAPPER(_Concurrent_queue_iterator_base_v4_dtor, 4)
++void __thiscall _Concurrent_queue_iterator_base_v4_dtor(
++        _Concurrent_queue_iterator_base_v4 *this)
++{
++    TRACE("(%p)\n", this);
++    operator_delete(this->rep);
++    this->rep = NULL;
++}
++
++/* ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXABV123@@Z */
++/* ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXAEBV123@@Z */
++DEFINE_THISCALL_WRAPPER(_Concurrent_queue_iterator_base_v4__Assign, 8)
++void __thiscall _Concurrent_queue_iterator_base_v4__Assign(
++        _Concurrent_queue_iterator_base_v4 *this,
++        const _Concurrent_queue_iterator_base_v4 *r)
++{
++    TRACE("(%p %p)\n", this, r);
++
++    /* every iterator owns its own rep: the destructor frees it */
++    if(this->rep != r->rep)
++    {
++        operator_delete(this->rep);
++        this->rep = NULL;
++        if(r->rep)
++        {
++            this->rep = operator_new(sizeof(*this->rep));
++            *this->rep = *r->rep;
++        }
++    }
++    this->item = r->item;
+ }
+ 
+ DEFINE_THISCALL_WRAPPER(_Concurrent_queue_base_v4_dummy, 4)
+--- a/dlls/msvcp90/details.c
++++ b/dlls/msvcp90/details.c
+@@ -358,7 +358,139 @@
+ void __thiscall _Concurrent_queue_base_v4__Internal_swap(
+         _Concurrent_queue_base_v4 *this, _Concurrent_queue_base_v4 *r)
+ {
+-    FIXME("(%p %p) stub\n", this, r);
++    queue_data *data;
++    size_t tmp;
++
++    TRACE("(%p %p)\n", this, r);
++
++    /* The items live in pages owned by queue_data, so swapping the data
++     * pointers (and the page geometry that goes with them) swaps the queues.
++     * The vtable stays: both queues hold the same item type. */
++    data = this->data;
++    this->data = r->data;
++    r->data = data;
++
++    tmp = this->alloc_count;
++    this->alloc_count = r->alloc_count;
++    r->alloc_count = tmp;
++
++    tmp = this->item_size;
++    this->item_size = r->item_size;
++    r->item_size = tmp;
++}
++
++/* Iterator over a concurrent_queue (unsafe_begin/unsafe_end). It follows the
++ * algorithm of the original implementation: the iterator keeps a private
++ * snapshot of every sub-queue's head page plus the global head position and
++ * walks the items in push order, skipping slots whose push failed. */
++typedef struct
++{
++    const _Concurrent_queue_base_v4 *queue;
++    size_t head_pos;
++    _Page *pages[QUEUES_NO];
++} queue_iterator_rep;
++
++typedef struct
++{
++    queue_iterator_rep *rep;
++    void *item;
++} _Concurrent_queue_iterator_base_v4;
++
++static BOOL queue_iterator_get_item(queue_iterator_rep *rep, size_t id, void **item)
++{
++    const _Concurrent_queue_base_v4 *queue = rep->queue;
++    size_t i;
++    _Page *p;
++
++    if(id == queue->data->tail_pos)
++    {
++        *item = NULL;
++        return TRUE;
++    }
++
++    p = rep->pages[id % QUEUES_NO];
++    i = (id / QUEUES_NO) & (queue->alloc_count-1);
++    *item = p->data + queue->item_size*i;
++    return (p->_Mask & ((size_t)1 << i)) != 0;
++}
++
++/* ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXXZ */
++/* ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXXZ */
++DEFINE_THISCALL_WRAPPER(_Concurrent_queue_iterator_base_v4__Advance, 4)
++void __thiscall _Concurrent_queue_iterator_base_v4__Advance(
++        _Concurrent_queue_iterator_base_v4 *this)
++{
++    queue_iterator_rep *rep = this->rep;
++    size_t id;
++
++    TRACE("(%p)\n", this);
++
++    if(!rep) return;
++    do
++    {
++        id = rep->head_pos;
++        if(((id / QUEUES_NO) & (rep->queue->alloc_count-1)) == rep->queue->alloc_count-1)
++            rep->pages[id % QUEUES_NO] = rep->pages[id % QUEUES_NO]->_Next;
++        rep->head_pos = ++id;
++    } while(!queue_iterator_get_item(rep, id, &this->item));
++}
++
++/* ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@ABV_Concurrent_queue_base_v4@12@@Z */
++/* ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@AEBV_Concurrent_queue_base_v4@12@@Z */
++DEFINE_THISCALL_WRAPPER(_Concurrent_queue_iterator_base_v4_ctor, 8)
++_Concurrent_queue_iterator_base_v4* __thiscall _Concurrent_queue_iterator_base_v4_ctor(
++        _Concurrent_queue_iterator_base_v4 *this, const _Concurrent_queue_base_v4 *queue)
++{
++    queue_iterator_rep *rep;
++    int i;
++
++    TRACE("(%p %p)\n", this, queue);
++
++    rep = operator_new(sizeof(*rep));
++    rep->queue = queue;
++    rep->head_pos = queue->data->head_pos;
++    for(i=0; i<QUEUES_NO; i++)
++        rep->pages[i] = queue->data->queues[i].head;
++    this->rep = rep;
++    this->item = NULL;
++
++    if(!queue_iterator_get_item(rep, rep->head_pos, &this->item))
++        _Concurrent_queue_iterator_base_v4__Advance(this);
++    return this;
++}
++
++/* ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@XZ */
++/* ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@XZ */
++DEFINE_THISCALL_WRAPPER(_Concurrent_queue_iterator_base_v4_dtor, 4)
++void __thiscall _Concurrent_queue_iterator_base_v4_dtor(
++        _Concurrent_queue_iterator_base_v4 *this)
++{
++    TRACE("(%p)\n", this);
++    operator_delete(this->rep);
++    this->rep = NULL;
++}
++
++/* ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXABV123@@Z */
++/* ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXAEBV123@@Z */
++DEFINE_THISCALL_WRAPPER(_Concurrent_queue_iterator_base_v4__Assign, 8)
++void __thiscall _Concurrent_queue_iterator_base_v4__Assign(
++        _Concurrent_queue_iterator_base_v4 *this,
++        const _Concurrent_queue_iterator_base_v4 *r)
++{
++    TRACE("(%p %p)\n", this, r);
++
++    /* every iterator owns its own rep: the destructor frees it */
++    if(this->rep != r->rep)
++    {
++        operator_delete(this->rep);
++        this->rep = NULL;
++        if(r->rep)
++        {
++            this->rep = operator_new(sizeof(*this->rep));
++            *this->rep = *r->rep;
++        }
++    }
++    this->item = r->item;
+ }
+ 
+ DEFINE_THISCALL_WRAPPER(_Concurrent_queue_base_v4_dummy, 4)
+--- a/dlls/concrt140/concrt140.spec
++++ b/dlls/concrt140/concrt140.spec
+@@ -18,9 +18,9 @@
+ @ cdecl -arch=arm ??0_Concurrent_queue_base_v4@details@Concurrency@@IAA@I@Z(ptr long) _Concurrent_queue_base_v4_ctor
+ @ thiscall -arch=i386 ??0_Concurrent_queue_base_v4@details@Concurrency@@IAE@I@Z(ptr long) _Concurrent_queue_base_v4_ctor
+ @ cdecl -arch=win64 ??0_Concurrent_queue_base_v4@details@Concurrency@@IEAA@_K@Z(ptr long) _Concurrent_queue_base_v4_ctor
+-@ stub -arch=arm ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAA@ABV_Concurrent_queue_base_v4@12@@Z
+-@ stub -arch=i386 ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@ABV_Concurrent_queue_base_v4@12@@Z
+-@ stub -arch=win64 ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@AEBV_Concurrent_queue_base_v4@12@@Z
++@ cdecl -arch=arm ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAA@ABV_Concurrent_queue_base_v4@12@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4_ctor
++@ thiscall -arch=i386 ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@ABV_Concurrent_queue_base_v4@12@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4_ctor
++@ cdecl -arch=win64 ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@AEBV_Concurrent_queue_base_v4@12@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4_ctor
+ @ cdecl -arch=arm ??0_Condition_variable@details@Concurrency@@QAA@XZ(ptr) _Condition_variable_ctor
+ @ thiscall -arch=i386 ??0_Condition_variable@details@Concurrency@@QAE@XZ(ptr) _Condition_variable_ctor
+ @ cdecl -arch=win64 ??0_Condition_variable@details@Concurrency@@QEAA@XZ(ptr) _Condition_variable_ctor
+@@ -243,9 +243,9 @@
+ @ cdecl -arch=arm ??1_Concurrent_queue_base_v4@details@Concurrency@@MAA@XZ(ptr) _Concurrent_queue_base_v4_dtor
+ @ thiscall -arch=i386 ??1_Concurrent_queue_base_v4@details@Concurrency@@MAE@XZ(ptr) _Concurrent_queue_base_v4_dtor
+ @ cdecl -arch=win64 ??1_Concurrent_queue_base_v4@details@Concurrency@@MEAA@XZ(ptr) _Concurrent_queue_base_v4_dtor
+-@ stub -arch=arm ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAA@XZ
+-@ stub -arch=i386 ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@XZ
+-@ stub -arch=win64 ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@XZ
++@ cdecl -arch=arm ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAA@XZ(ptr) _Concurrent_queue_iterator_base_v4_dtor
++@ thiscall -arch=i386 ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@XZ(ptr) _Concurrent_queue_iterator_base_v4_dtor
++@ cdecl -arch=win64 ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@XZ(ptr) _Concurrent_queue_iterator_base_v4_dtor
+ @ cdecl -arch=arm ??1_Concurrent_vector_base_v4@details@Concurrency@@IAA@XZ(ptr) _Concurrent_vector_base_v4_dtor
+ @ thiscall -arch=i386 ??1_Concurrent_vector_base_v4@details@Concurrency@@IAE@XZ(ptr) _Concurrent_vector_base_v4_dtor
+ @ cdecl -arch=win64 ??1_Concurrent_vector_base_v4@details@Concurrency@@IEAA@XZ(ptr) _Concurrent_vector_base_v4_dtor
+@@ -427,12 +427,12 @@
+ @ stub -arch=arm ?_AcquireWrite@_ReaderWriterLock@details@Concurrency@@QAAXXZ
+ @ stub -arch=i386 ?_AcquireWrite@_ReaderWriterLock@details@Concurrency@@QAEXXZ
+ @ stub -arch=win64 ?_AcquireWrite@_ReaderWriterLock@details@Concurrency@@QEAAXXZ
+-@ stub -arch=arm ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAAXXZ
+-@ stub -arch=i386 ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXXZ
+-@ stub -arch=win64 ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXXZ
+-@ stub -arch=arm ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAAXABV123@@Z
+-@ stub -arch=i386 ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXABV123@@Z
+-@ stub -arch=win64 ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXAEBV123@@Z
++@ cdecl -arch=arm ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAAXXZ(ptr) _Concurrent_queue_iterator_base_v4__Advance
++@ thiscall -arch=i386 ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXXZ(ptr) _Concurrent_queue_iterator_base_v4__Advance
++@ cdecl -arch=win64 ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXXZ(ptr) _Concurrent_queue_iterator_base_v4__Advance
++@ cdecl -arch=arm ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAAXABV123@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4__Assign
++@ thiscall -arch=i386 ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXABV123@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4__Assign
++@ cdecl -arch=win64 ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXAEBV123@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4__Assign
+ @ extern ?_Byte_reverse_table@details@Concurrency@@3QBEB byte_reverse_table
+ @ cdecl -arch=arm ?_Cancel@_StructuredTaskCollection@details@Concurrency@@QAAXXZ(ptr) _StructuredTaskCollection__Cancel
+ @ thiscall -arch=i386 ?_Cancel@_StructuredTaskCollection@details@Concurrency@@QAEXXZ(ptr) _StructuredTaskCollection__Cancel
+--- a/dlls/msvcp100/msvcp100.spec
++++ b/dlls/msvcp100/msvcp100.spec
+@@ -262,9 +262,9 @@
+ @ cdecl -arch=arm ??0_Concurrent_queue_base_v4@details@Concurrency@@IAA@I@Z(ptr long) _Concurrent_queue_base_v4_ctor
+ @ thiscall -arch=i386 ??0_Concurrent_queue_base_v4@details@Concurrency@@IAE@I@Z(ptr long) _Concurrent_queue_base_v4_ctor
+ @ cdecl -arch=win64 ??0_Concurrent_queue_base_v4@details@Concurrency@@IEAA@_K@Z(ptr long) _Concurrent_queue_base_v4_ctor
+-@ stub -arch=arm ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAA@ABV_Concurrent_queue_base_v4@12@@Z
+-@ stub -arch=i386 ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@ABV_Concurrent_queue_base_v4@12@@Z
+-@ stub -arch=win64 ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@AEBV_Concurrent_queue_base_v4@12@@Z
++@ cdecl -arch=arm ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAA@ABV_Concurrent_queue_base_v4@12@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4_ctor
++@ thiscall -arch=i386 ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@ABV_Concurrent_queue_base_v4@12@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4_ctor
++@ cdecl -arch=win64 ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@AEBV_Concurrent_queue_base_v4@12@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4_ctor
+ @ cdecl -arch=arm ??0_Container_base12@std@@QAA@ABU01@@Z(ptr ptr) _Container_base12_copy_ctor
+ @ thiscall -arch=i386 ??0_Container_base12@std@@QAE@ABU01@@Z(ptr ptr) _Container_base12_copy_ctor
+ @ cdecl -arch=win64 ??0_Container_base12@std@@QEAA@AEBU01@@Z(ptr ptr) _Container_base12_copy_ctor
+@@ -454,9 +454,9 @@
+ @ cdecl -arch=arm ??1_Concurrent_queue_base_v4@details@Concurrency@@MAA@XZ(ptr) _Concurrent_queue_base_v4_dtor
+ @ thiscall -arch=i386 ??1_Concurrent_queue_base_v4@details@Concurrency@@MAE@XZ(ptr) _Concurrent_queue_base_v4_dtor
+ @ cdecl -arch=win64 ??1_Concurrent_queue_base_v4@details@Concurrency@@MEAA@XZ(ptr) _Concurrent_queue_base_v4_dtor
+-@ stub -arch=arm ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAA@XZ
+-@ stub -arch=i386 ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@XZ
+-@ stub -arch=win64 ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@XZ
++@ cdecl -arch=arm ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAA@XZ(ptr) _Concurrent_queue_iterator_base_v4_dtor
++@ thiscall -arch=i386 ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@XZ(ptr) _Concurrent_queue_iterator_base_v4_dtor
++@ cdecl -arch=win64 ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@XZ(ptr) _Concurrent_queue_iterator_base_v4_dtor
+ @ cdecl -arch=arm ??1_Concurrent_vector_base_v4@details@Concurrency@@IAA@XZ(ptr) _Concurrent_vector_base_v4_dtor
+ @ thiscall -arch=i386 ??1_Concurrent_vector_base_v4@details@Concurrency@@IAE@XZ(ptr) _Concurrent_vector_base_v4_dtor
+ @ cdecl -arch=win64 ??1_Concurrent_vector_base_v4@details@Concurrency@@IEAA@XZ(ptr) _Concurrent_vector_base_v4_dtor
+@@ -1115,12 +1115,12 @@
+ @ cdecl -arch=win64 ?_Addfac@_Locimp@locale@std@@AEAAXPEAVfacet@23@_K@Z(ptr ptr long) locale__Locimp__Addfac
+ @ cdecl -arch=win32 ?_Addstd@ios_base@std@@SAXPAV12@@Z(ptr) ios_base_Addstd
+ @ cdecl -arch=win64 ?_Addstd@ios_base@std@@SAXPEAV12@@Z(ptr) ios_base_Addstd
+-@ stub -arch=arm ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAAXXZ
+-@ stub -arch=i386 ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXXZ
+-@ stub -arch=win64 ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXXZ
+-@ stub -arch=arm ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAAXABV123@@Z
+-@ stub -arch=i386 ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXABV123@@Z
+-@ stub -arch=win64 ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXAEBV123@@Z
++@ cdecl -arch=arm ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAAXXZ(ptr) _Concurrent_queue_iterator_base_v4__Advance
++@ thiscall -arch=i386 ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXXZ(ptr) _Concurrent_queue_iterator_base_v4__Advance
++@ cdecl -arch=win64 ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXXZ(ptr) _Concurrent_queue_iterator_base_v4__Advance
++@ cdecl -arch=arm ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAAXABV123@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4__Assign
++@ thiscall -arch=i386 ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXABV123@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4__Assign
++@ cdecl -arch=win64 ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXAEBV123@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4__Assign
+ @ stub ?_Atexit@@YAXP6AXXZ@Z
+ @ extern ?_BADOFF@std@@3_JB std_BADOFF
+ @ cdecl -arch=arm ?_C_str@?$_Yarn@D@std@@QBAPBDXZ(ptr) _Yarn_char_c_str
+--- a/dlls/msvcp110/msvcp110.spec
++++ b/dlls/msvcp110/msvcp110.spec
+@@ -274,9 +274,9 @@
+ @ cdecl -arch=arm ??0_Concurrent_queue_base_v4@details@Concurrency@@IAA@I@Z(ptr long) _Concurrent_queue_base_v4_ctor
+ @ thiscall -arch=i386 ??0_Concurrent_queue_base_v4@details@Concurrency@@IAE@I@Z(ptr long) _Concurrent_queue_base_v4_ctor
+ @ cdecl -arch=win64 ??0_Concurrent_queue_base_v4@details@Concurrency@@IEAA@_K@Z(ptr long) _Concurrent_queue_base_v4_ctor
+-@ stub -arch=arm ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAA@ABV_Concurrent_queue_base_v4@12@@Z
+-@ stub -arch=i386 ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@ABV_Concurrent_queue_base_v4@12@@Z
+-@ stub -arch=win64 ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@AEBV_Concurrent_queue_base_v4@12@@Z
++@ cdecl -arch=arm ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAA@ABV_Concurrent_queue_base_v4@12@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4_ctor
++@ thiscall -arch=i386 ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@ABV_Concurrent_queue_base_v4@12@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4_ctor
++@ cdecl -arch=win64 ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@AEBV_Concurrent_queue_base_v4@12@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4_ctor
+ @ cdecl -arch=arm ??0_Container_base12@std@@QAA@ABU01@@Z(ptr ptr) _Container_base12_copy_ctor
+ @ thiscall -arch=i386 ??0_Container_base12@std@@QAE@ABU01@@Z(ptr ptr) _Container_base12_copy_ctor
+ @ cdecl -arch=win64 ??0_Container_base12@std@@QEAA@AEBU01@@Z(ptr ptr) _Container_base12_copy_ctor
+@@ -472,9 +472,9 @@
+ @ cdecl -arch=arm ??1_Concurrent_queue_base_v4@details@Concurrency@@MAA@XZ(ptr) _Concurrent_queue_base_v4_dtor
+ @ thiscall -arch=i386 ??1_Concurrent_queue_base_v4@details@Concurrency@@MAE@XZ(ptr) _Concurrent_queue_base_v4_dtor
+ @ cdecl -arch=win64 ??1_Concurrent_queue_base_v4@details@Concurrency@@MEAA@XZ(ptr) _Concurrent_queue_base_v4_dtor
+-@ stub -arch=arm ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAA@XZ
+-@ stub -arch=i386 ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@XZ
+-@ stub -arch=win64 ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@XZ
++@ cdecl -arch=arm ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAA@XZ(ptr) _Concurrent_queue_iterator_base_v4_dtor
++@ thiscall -arch=i386 ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@XZ(ptr) _Concurrent_queue_iterator_base_v4_dtor
++@ cdecl -arch=win64 ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@XZ(ptr) _Concurrent_queue_iterator_base_v4_dtor
+ @ cdecl -arch=arm ??1_Concurrent_vector_base_v4@details@Concurrency@@IAA@XZ(ptr) _Concurrent_vector_base_v4_dtor
+ @ thiscall -arch=i386 ??1_Concurrent_vector_base_v4@details@Concurrency@@IAE@XZ(ptr) _Concurrent_vector_base_v4_dtor
+ @ cdecl -arch=win64 ??1_Concurrent_vector_base_v4@details@Concurrency@@IEAA@XZ(ptr) _Concurrent_vector_base_v4_dtor
+@@ -1141,12 +1141,12 @@
+ @ cdecl -arch=win64 ?_Addfac@_Locimp@locale@std@@AEAAXPEAVfacet@23@_K@Z(ptr ptr long) locale__Locimp__Addfac
+ @ cdecl -arch=win32 ?_Addstd@ios_base@std@@SAXPAV12@@Z(ptr) ios_base_Addstd
+ @ cdecl -arch=win64 ?_Addstd@ios_base@std@@SAXPEAV12@@Z(ptr) ios_base_Addstd
+-@ stub -arch=arm ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAAXXZ
+-@ stub -arch=i386 ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXXZ
+-@ stub -arch=win64 ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXXZ
+-@ stub -arch=arm ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAAXABV123@@Z
+-@ stub -arch=i386 ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXABV123@@Z
+-@ stub -arch=win64 ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXAEBV123@@Z
++@ cdecl -arch=arm ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAAXXZ(ptr) _Concurrent_queue_iterator_base_v4__Advance
++@ thiscall -arch=i386 ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXXZ(ptr) _Concurrent_queue_iterator_base_v4__Advance
++@ cdecl -arch=win64 ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXXZ(ptr) _Concurrent_queue_iterator_base_v4__Advance
++@ cdecl -arch=arm ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAAXABV123@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4__Assign
++@ thiscall -arch=i386 ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXABV123@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4__Assign
++@ cdecl -arch=win64 ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXAEBV123@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4__Assign
+ @ stub ?_Atexit@@YAXP6AXXZ@Z
+ @ extern ?_BADOFF@std@@3_JB std_BADOFF
+ @ extern ?_Byte_reverse_table@details@Concurrency@@3QBEB byte_reverse_table
+--- a/dlls/msvcp120/msvcp120.spec
++++ b/dlls/msvcp120/msvcp120.spec
+@@ -274,9 +274,9 @@
+ @ cdecl -arch=arm ??0_Concurrent_queue_base_v4@details@Concurrency@@IAA@I@Z(ptr long) _Concurrent_queue_base_v4_ctor
+ @ thiscall -arch=i386 ??0_Concurrent_queue_base_v4@details@Concurrency@@IAE@I@Z(ptr long) _Concurrent_queue_base_v4_ctor
+ @ cdecl -arch=win64 ??0_Concurrent_queue_base_v4@details@Concurrency@@IEAA@_K@Z(ptr long) _Concurrent_queue_base_v4_ctor
+-@ stub -arch=arm ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAA@ABV_Concurrent_queue_base_v4@12@@Z
+-@ stub -arch=i386 ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@ABV_Concurrent_queue_base_v4@12@@Z
+-@ stub -arch=win64 ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@AEBV_Concurrent_queue_base_v4@12@@Z
++@ cdecl -arch=arm ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAA@ABV_Concurrent_queue_base_v4@12@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4_ctor
++@ thiscall -arch=i386 ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@ABV_Concurrent_queue_base_v4@12@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4_ctor
++@ cdecl -arch=win64 ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@AEBV_Concurrent_queue_base_v4@12@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4_ctor
+ @ cdecl -arch=arm ??0_Container_base12@std@@QAA@ABU01@@Z(ptr ptr) _Container_base12_copy_ctor
+ @ thiscall -arch=i386 ??0_Container_base12@std@@QAE@ABU01@@Z(ptr ptr) _Container_base12_copy_ctor
+ @ cdecl -arch=win64 ??0_Container_base12@std@@QEAA@AEBU01@@Z(ptr ptr) _Container_base12_copy_ctor
+@@ -472,9 +472,9 @@
+ @ cdecl -arch=arm ??1_Concurrent_queue_base_v4@details@Concurrency@@MAA@XZ(ptr) _Concurrent_queue_base_v4_dtor
+ @ thiscall -arch=i386 ??1_Concurrent_queue_base_v4@details@Concurrency@@MAE@XZ(ptr) _Concurrent_queue_base_v4_dtor
+ @ cdecl -arch=win64 ??1_Concurrent_queue_base_v4@details@Concurrency@@MEAA@XZ(ptr) _Concurrent_queue_base_v4_dtor
+-@ stub -arch=arm ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAA@XZ
+-@ stub -arch=i386 ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@XZ
+-@ stub -arch=win64 ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@XZ
++@ cdecl -arch=arm ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAA@XZ(ptr) _Concurrent_queue_iterator_base_v4_dtor
++@ thiscall -arch=i386 ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@XZ(ptr) _Concurrent_queue_iterator_base_v4_dtor
++@ cdecl -arch=win64 ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@XZ(ptr) _Concurrent_queue_iterator_base_v4_dtor
+ @ cdecl -arch=arm ??1_Concurrent_vector_base_v4@details@Concurrency@@IAA@XZ(ptr) _Concurrent_vector_base_v4_dtor
+ @ thiscall -arch=i386 ??1_Concurrent_vector_base_v4@details@Concurrency@@IAE@XZ(ptr) _Concurrent_vector_base_v4_dtor
+ @ cdecl -arch=win64 ??1_Concurrent_vector_base_v4@details@Concurrency@@IEAA@XZ(ptr) _Concurrent_vector_base_v4_dtor
+@@ -1106,12 +1106,12 @@
+ @ cdecl -arch=win64 ?_Addfac@_Locimp@locale@std@@AEAAXPEAVfacet@23@_K@Z(ptr ptr long) locale__Locimp__Addfac
+ @ cdecl -arch=win32 ?_Addstd@ios_base@std@@SAXPAV12@@Z(ptr) ios_base_Addstd
+ @ cdecl -arch=win64 ?_Addstd@ios_base@std@@SAXPEAV12@@Z(ptr) ios_base_Addstd
+-@ stub -arch=arm ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAAXXZ
+-@ stub -arch=i386 ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXXZ
+-@ stub -arch=win64 ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXXZ
+-@ stub -arch=arm ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAAXABV123@@Z
+-@ stub -arch=i386 ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXABV123@@Z
+-@ stub -arch=win64 ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXAEBV123@@Z
++@ cdecl -arch=arm ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAAXXZ(ptr) _Concurrent_queue_iterator_base_v4__Advance
++@ thiscall -arch=i386 ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXXZ(ptr) _Concurrent_queue_iterator_base_v4__Advance
++@ cdecl -arch=win64 ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXXZ(ptr) _Concurrent_queue_iterator_base_v4__Advance
++@ cdecl -arch=arm ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAAXABV123@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4__Assign
++@ thiscall -arch=i386 ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXABV123@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4__Assign
++@ cdecl -arch=win64 ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXAEBV123@@Z(ptr ptr) _Concurrent_queue_iterator_base_v4__Assign
+ @ stub ?_Atexit@@YAXP6AXXZ@Z
+ @ extern ?_BADOFF@std@@3_JB std_BADOFF
+ @ extern ?_Byte_reverse_table@details@Concurrency@@3QBEB byte_reverse_table
+--- a/dlls/msvcp120_app/msvcp120_app.spec
++++ b/dlls/msvcp120_app/msvcp120_app.spec
+@@ -274,9 +274,9 @@
+ @ cdecl -arch=arm ??0_Concurrent_queue_base_v4@details@Concurrency@@IAA@I@Z(ptr long) msvcp120.??0_Concurrent_queue_base_v4@details@Concurrency@@IAA@I@Z
+ @ thiscall -arch=i386 ??0_Concurrent_queue_base_v4@details@Concurrency@@IAE@I@Z(ptr long) msvcp120.??0_Concurrent_queue_base_v4@details@Concurrency@@IAE@I@Z
+ @ cdecl -arch=win64 ??0_Concurrent_queue_base_v4@details@Concurrency@@IEAA@_K@Z(ptr long) msvcp120.??0_Concurrent_queue_base_v4@details@Concurrency@@IEAA@_K@Z
+-@ stub -arch=arm ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAA@ABV_Concurrent_queue_base_v4@12@@Z
+-@ stub -arch=i386 ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@ABV_Concurrent_queue_base_v4@12@@Z
+-@ stub -arch=win64 ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@AEBV_Concurrent_queue_base_v4@12@@Z
++@ cdecl -arch=arm ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAA@ABV_Concurrent_queue_base_v4@12@@Z(ptr ptr) msvcp120.??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAA@ABV_Concurrent_queue_base_v4@12@@Z
++@ thiscall -arch=i386 ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@ABV_Concurrent_queue_base_v4@12@@Z(ptr ptr) msvcp120.??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@ABV_Concurrent_queue_base_v4@12@@Z
++@ cdecl -arch=win64 ??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@AEBV_Concurrent_queue_base_v4@12@@Z(ptr ptr) msvcp120.??0_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@AEBV_Concurrent_queue_base_v4@12@@Z
+ @ cdecl -arch=arm ??0_Container_base12@std@@QAA@ABU01@@Z(ptr ptr) msvcp120.??0_Container_base12@std@@QAA@ABU01@@Z
+ @ thiscall -arch=i386 ??0_Container_base12@std@@QAE@ABU01@@Z(ptr ptr) msvcp120.??0_Container_base12@std@@QAE@ABU01@@Z
+ @ cdecl -arch=win64 ??0_Container_base12@std@@QEAA@AEBU01@@Z(ptr ptr) msvcp120.??0_Container_base12@std@@QEAA@AEBU01@@Z
+@@ -472,9 +472,9 @@
+ @ cdecl -arch=arm ??1_Concurrent_queue_base_v4@details@Concurrency@@MAA@XZ(ptr) msvcp120.??1_Concurrent_queue_base_v4@details@Concurrency@@MAA@XZ
+ @ thiscall -arch=i386 ??1_Concurrent_queue_base_v4@details@Concurrency@@MAE@XZ(ptr) msvcp120.??1_Concurrent_queue_base_v4@details@Concurrency@@MAE@XZ
+ @ cdecl -arch=win64 ??1_Concurrent_queue_base_v4@details@Concurrency@@MEAA@XZ(ptr) msvcp120.??1_Concurrent_queue_base_v4@details@Concurrency@@MEAA@XZ
+-@ stub -arch=arm ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAA@XZ
+-@ stub -arch=i386 ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@XZ
+-@ stub -arch=win64 ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@XZ
++@ cdecl -arch=arm ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAA@XZ(ptr) msvcp120.??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAA@XZ
++@ thiscall -arch=i386 ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@XZ(ptr) msvcp120.??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAE@XZ
++@ cdecl -arch=win64 ??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@XZ(ptr) msvcp120.??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@XZ
+ @ cdecl -arch=arm ??1_Concurrent_vector_base_v4@details@Concurrency@@IAA@XZ(ptr) msvcp120.??1_Concurrent_vector_base_v4@details@Concurrency@@IAA@XZ
+ @ thiscall -arch=i386 ??1_Concurrent_vector_base_v4@details@Concurrency@@IAE@XZ(ptr) msvcp120.??1_Concurrent_vector_base_v4@details@Concurrency@@IAE@XZ
+ @ cdecl -arch=win64 ??1_Concurrent_vector_base_v4@details@Concurrency@@IEAA@XZ(ptr) msvcp120.??1_Concurrent_vector_base_v4@details@Concurrency@@IEAA@XZ
+@@ -1106,12 +1106,12 @@
+ @ cdecl -arch=win64 ?_Addfac@_Locimp@locale@std@@AEAAXPEAVfacet@23@_K@Z(ptr ptr long) msvcp120.?_Addfac@_Locimp@locale@std@@AEAAXPEAVfacet@23@_K@Z
+ @ cdecl -arch=win32 ?_Addstd@ios_base@std@@SAXPAV12@@Z(ptr) msvcp120.?_Addstd@ios_base@std@@SAXPAV12@@Z
+ @ cdecl -arch=win64 ?_Addstd@ios_base@std@@SAXPEAV12@@Z(ptr) msvcp120.?_Addstd@ios_base@std@@SAXPEAV12@@Z
+-@ stub -arch=arm ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAAXXZ
+-@ stub -arch=i386 ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXXZ
+-@ stub -arch=win64 ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXXZ
+-@ stub -arch=arm ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAAXABV123@@Z
+-@ stub -arch=i386 ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXABV123@@Z
+-@ stub -arch=win64 ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXAEBV123@@Z
++@ cdecl -arch=arm ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAAXXZ(ptr) msvcp120.?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAAXXZ
++@ thiscall -arch=i386 ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXXZ(ptr) msvcp120.?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXXZ
++@ cdecl -arch=win64 ?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXXZ(ptr) msvcp120.?_Advance@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXXZ
++@ cdecl -arch=arm ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAAXABV123@@Z(ptr ptr) msvcp120.?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAAXABV123@@Z
++@ thiscall -arch=i386 ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXABV123@@Z(ptr ptr) msvcp120.?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IAEXABV123@@Z
++@ cdecl -arch=win64 ?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXAEBV123@@Z(ptr ptr) msvcp120.?_Assign@_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAAXAEBV123@@Z
+ @ stub ?_Atexit@@YAXP6AXXZ@Z
+ @ extern ?_BADOFF@std@@3_JB msvcp120.?_BADOFF@std@@3_JB
+ @ extern ?_Byte_reverse_table@details@Concurrency@@3QBEB msvcp120.?_Byte_reverse_table@details@Concurrency@@3QBEB

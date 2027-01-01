@@ -18,6 +18,10 @@ the commit message says why.
   ignores the quit request, Silo force-closes it and used to shut its whole bottle down too, which also closed any
   other Silo game open in that bottle. Now the bottle is shut down only if no other game is running in it; otherwise a
   game that ignores the quit request stays open and is closed from its own menu or with Force Quit.
+- **Games that walk a Concurrency::concurrent_queue no longer stop on a missing Wine function.** Wine never implemented
+  the queue's iterator, and swapping two queues did nothing; a program that used either crashed or silently kept the
+  wrong contents (Forza Horizon 6 showed its FHE21 crash). Both are now in Wine (patch 0063). **Needs the Wine
+  reinstalled** once the new Wine build is out.
 
 ## 0.9.0
 
