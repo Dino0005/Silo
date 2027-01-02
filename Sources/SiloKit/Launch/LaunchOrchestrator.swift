@@ -207,10 +207,6 @@ public struct LaunchOrchestrator: Sendable {
                 environment["SILO_REAL_D3D11"] = dosPath(for: WineRuntimeLayout(wineBinary: wine)
                     .windowsModulesDir.appendingPathComponent(GraphicsLinker.depthFixRealModuleName))
             }
-            if graphics == .dxmt, DepthFix.isGodOfWar(gameExe) {
-                environment["DXMT_CONFIG"] = [environment["DXMT_CONFIG"], "d3d11.depthEqualAsGreaterEqual=False"]
-                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ";")
-            }
             // The Uncharted, Forza Horizon 6 and Spider-Man 2 fixes (`UnchartedFix`, `ForzaHorizon6Fix`, `SpiderMan2Fix`, already in the bottle's system32
             // when these are set): the game's d3d12 becomes Silo's proxy there, which reaches D3DMetal through the
             // renamed copy in the runtime. Spider-Man 2's also reads its shaders from Silo's folder.
@@ -249,6 +245,17 @@ public struct LaunchOrchestrator: Sendable {
             } else {
                 environment["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "1"
             }
+        }
+
+        // God of War on DXMT, on every Wine: DXMT builds up to dxmt-v0.81-cx26.3.0 carry Silo's old patch 0003, whose
+        // profile runs every read-only EQUAL depth test as GREATER_EQUAL for `GoW.exe` and draws leaves and grass as
+        // solid cards. The depth fix's proxy replaced it (only the stencil references that need it), so it is switched
+        // off here, with the fix on or off. This used to sit in the overlay block above, which an ARM64 Wine skips: its
+        // own DXMT kept 0003 on (leaves as cards on ARM64, 2027-01-02). 0003 is gone from the DXMT series now; the key
+        // stays for the DXMT already installed, and a DXMT without the option ignores it.
+        if graphics == .dxmt, DepthFix.isGodOfWar(gameExe) {
+            environment["DXMT_CONFIG"] = [environment["DXMT_CONFIG"], "d3d11.depthEqualAsGreaterEqual=False"]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ";")
         }
 
         // The hand-over socket for the alt-loader host (`AltLoaderSession`): Wine's `send_to_cx_loader`

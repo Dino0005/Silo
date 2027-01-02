@@ -107,9 +107,9 @@ public struct EnvFlags: Codable, Sendable, Hashable {
     /// prepass — on Metal a few pixels round differently between the two passes and fail EQUAL (God of War
     /// 2018's white specks, verified on both backends 2026-10-12). On another game it can draw through things.
     ///
-    /// GPTK: Silo's own d3d11 proxy goes in the bottle's system32 and the launch uses `d3d11=n,b`
-    /// (`GraphicsLinker.installDepthFixProxy`, `LaunchOrchestrator.makePlan`). DXMT: DXMT's own
-    /// `d3d11.depthEqualAsGreaterEqual` option (Silo's DXMT patch 0003) via `DXMT_CONFIG`. Like
+    /// On both backends Silo's own d3d11 proxy goes in the bottle's system32 and the launch uses `d3d11=n,b`
+    /// (`GraphicsLinker.installDepthFixProxy`, `LaunchOrchestrator.makePlan`); on DXMT the old all-draws option of
+    /// Silo's former DXMT patch 0003 is switched off (`DXMT_CONFIG`) for a DXMT that still carries it. Like
     /// `mediaFoundationNative`, nothing is emitted from `environment(graphics:)`: it's applied in `makePlan`,
     /// which knows the runtime. God of War only (`DepthFix`): on by default, and does nothing for any other game.
     public var depthFix: Bool

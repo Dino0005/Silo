@@ -21,8 +21,10 @@ culling split is Silo's; the code is ours. Everything else is passed through.
   had moved aside). Other games in the same bottle keep `d3d11=b` and load the builtin — measured.
 - `LaunchOrchestrator.makePlan` adds `d3d11=n,b` after the backend's overrides and sets `SILO_REAL_D3D11` to
   the copy's `Z:` path (a bottle not booted by that runtime has no placeholder for the name → load by name
-  fails with 126). Under DXMT, God of War also gets `DXMT_CONFIG=d3d11.depthEqualAsGreaterEqual=False`: Silo's
-  DXMT patch 0003 changes the test for every draw (grass solid) and DXMT's profile turns it on for `GoW.exe`.
+  fails with 126). Under DXMT, on every Wine (ARM64 too), God of War also gets
+  `DXMT_CONFIG=d3d11.depthEqualAsGreaterEqual=False`: Silo's former DXMT patch 0003 (dropped 2027-01-02) changes the
+  test for every draw (grass and leaves solid) and its profile turns it on for `GoW.exe`, so a DXMT built with it
+  must have it switched off.
 
 Environment the proxy reads: `SILO_REAL_D3D11`, `SILO_DEPTH_EQUAL_FIX=0` (disable, for A/B),
 `SILO_DEPTH_FIX_REFS` (`all`, `none` or a list), `SILO_DEPTH_FIX_CULLED_REFS` (`none` or a list), `SILO_DEPTH_FIX_LOG=<DOS path>` (log file; off when unset — it

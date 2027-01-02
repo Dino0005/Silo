@@ -207,6 +207,18 @@ struct DepthFixTests {
         }
     }
 
+    @Test("An ARM64 Wine (its own DXMT, no overlay): God of War's DXMT profile option is switched off there too")
+    func planARM64DXMT() throws {
+        let arm64 = backend().usingARM64Wine(name: "wine-arm64", binary: URL(fileURLWithPath: "/a/bin/wine"))
+        for depthFix in [true, false] {
+            var cfg = GameConfig(appID: 220)
+            cfg.envFlags.depthFix = depthFix
+            let env = try LaunchOrchestrator.makePlan(
+                config: cfg, backend: arm64, graphics: .dxmt, gameExe: exe, prefix: prefix, logURL: log).environment
+            #expect(env["DXMT_CONFIG"] == "d3d11.depthEqualAsGreaterEqual=False")
+        }
+    }
+
     // MARK: - The copy at a fixed place, for NotProton
 
     @Test("stageDepthFixProxy puts the proxy at depth-fix/d3d11.dll, leaves it alone when current, follows an update")

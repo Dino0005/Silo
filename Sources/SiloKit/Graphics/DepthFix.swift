@@ -5,8 +5,8 @@ import Foundation
 /// passes and fail it — white specks on characters. On both backends Silo's d3d11 proxy (`Proxy/d3d11-depth-fix`) runs
 /// that test as GREATER_EQUAL for the characters and small objects (stencil references 0x01 and 0x03), and for 0x05 only
 /// while faces are culled — rocks, not the two-sided grass and leaf cards: applied to every draw it painted those as
-/// solid cards — what DXMT's own `d3d11.depthEqualAsGreaterEqual`
-/// (Silo's DXMT patch 0003) does, so that one is now switched off for God of War. On another game the
+/// solid cards — what `d3d11.depthEqualAsGreaterEqual` of Silo's former DXMT patch 0003 does, so a DXMT that still
+/// carries it has it switched off for God of War (0003 left the DXMT series 2027-01-02). On another game the
 /// same change can draw things through walls, so it is offered and applied for God of War only (user, 2026-11-23) —
 /// the Steam release and the GOG one alike: both start `GoW.exe`.
 public enum DepthFix {
